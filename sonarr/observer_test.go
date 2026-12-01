@@ -124,8 +124,9 @@ func TestObserverNumbersAttemptsPerArrapiCall(t *testing.T) {
 	}
 }
 
-// TestObserverProbeReportsItsAnswer pins that a detection probe reports as the
-// outbound call it is, with its answer's status.
+// TestObserverProbeReportsItsAnswer pins that each detection probe reports as the
+// outbound call it is, and that a probe whose answer was accepted carries no status,
+// as httpclient.Do's own success does.
 func TestObserverProbeReportsItsAnswer(t *testing.T) {
 	f := newFake().sonarr5(v5)
 	w := &watcher{}
@@ -141,6 +142,34 @@ func TestObserverProbeReportsItsAnswer(t *testing.T) {
 		if a.Err != nil || a.Status != 0 {
 			t.Errorf("probe %d = %+v, want an accepted answer, which carries no status", i, a)
 		}
+	}
+}
+
+// TestObserverRetriedProbeReportsItsStatus pins that a probe arrapi retried is one
+// call of two attempts, the first carrying the status and the error its answer came
+// with and the wait before the retry. A read's detection retries a transient probe
+// answer under the client's attempt budget, where Info sends each probe once.
+func TestObserverRetriedProbeReportsItsStatus(t *testing.T) {
+	f := newFake().sonarr4(v4)
+	f.on("GET /api", ans(503, v4, ""), ans(200, v4, apiBody("v3")))
+	w := &watcher{}
+	c := newClient(t, f, WithObserver(w.observer()))
+
+	if _, err := c.Series(t.Context()); err != nil {
+		t.Fatalf("Series: %v", err)
+	}
+	wantRequests(t, f, join([]string{"GET /api"}, detectV4, []string{v4Series})...)
+	if want := []int{2, 1, 1}; !slices.Equal(w.calls(), want) {
+		t.Errorf("calls = %v attempts each, want the retried probe, the status probe and the read: %v", w.calls(), want)
+	}
+	if want := []int{1, 2, 1, 1}; !slices.Equal(w.numbers(), want) {
+		t.Errorf("attempt numbers = %v, want %v", w.numbers(), want)
+	}
+	if a := w.attempts[0]; a.Status != http.StatusServiceUnavailable || a.Err == nil || a.Wait == 0 {
+		t.Errorf("the probe's first attempt = %+v, want the 503, its error and the wait before the retry", a)
+	}
+	if o := w.outcomes[0]; o.Attempts != 2 || o.Err != nil {
+		t.Errorf("the probe's outcome = %+v, want two attempts and no error: the retry answered", o)
 	}
 }
 

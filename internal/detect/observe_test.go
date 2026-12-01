@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -380,6 +381,69 @@ type hintErr struct {
 }
 
 func (e hintErr) RetryAfterHint() time.Duration { return e.hint }
+
+// TestObserverFillsEveryRecordField is the census that holds arrapi's records to
+// httpclient's own shape: a call scripted to fill every field of httpclient.Attempt
+// and httpclient.Outcome leaves none of them zero across its records. A field either
+// type gains, which is httpclient's owner's to add, stays zero here and fails this
+// test, so the upgrade that brings it answers whether arrapi must fill it too.
+func TestObserverFillsEveryRecordField(t *testing.T) {
+	own, _, _ := loopDetections()
+	// The 429 fills Status, RetryAfter and the Wait before the retry; the timeout
+	// after it fills Cause, which no status answer carries.
+	results := []transport.Result{
+		{
+			Err: statusErr(429, 30*time.Second), Verdict: transport.VerdictStatus,
+			Next: transport.NextRetry, Sent: true,
+		},
+		{
+			Err:     &url.Error{Op: "Get", URL: base + series, Err: context.DeadlineExceeded},
+			Verdict: transport.VerdictTransport, Next: transport.NextDone, Sent: true,
+		},
+	}
+	send := func(context.Context, *transport.Detection) transport.Result {
+		// The attempt takes time, so its Duration is not zero.
+		time.Sleep(time.Millisecond)
+		r := results[0]
+		if len(results) > 1 {
+			results = results[1:]
+		}
+		return r
+	}
+	synctest.Test(t, func(t *testing.T) {
+		w := &watcher{}
+		b := watchBudget(2)
+		b.obs = w.observer()
+		if err := loop(t.Context(), b, own, true, send, nil); err == nil {
+			t.Fatal("the call succeeded, want the timeout")
+		}
+		if len(w.attempts) != 2 || len(w.outcomes) != 1 {
+			t.Fatalf("records = %+v / %+v, want two attempts and one outcome", w.attempts, w.outcomes)
+		}
+		if got := unfilled(w.attempts); len(got) != 0 {
+			t.Errorf("httpclient.Attempt fields zero in every record: %v; want each one filled", got)
+		}
+		if got := unfilled(w.outcomes); len(got) != 0 {
+			t.Errorf("httpclient.Outcome fields zero in every record: %v; want each one filled", got)
+		}
+	})
+}
+
+// unfilled names the fields of T that are zero in every one of records.
+func unfilled[T any](records []T) []string {
+	var out []string
+	typ := reflect.TypeFor[T]()
+	for i := range typ.NumField() {
+		filled := false
+		for _, rec := range records {
+			filled = filled || !reflect.ValueOf(rec).Field(i).IsZero()
+		}
+		if !filled {
+			out = append(out, typ.Field(i).Name)
+		}
+	}
+	return out
+}
 
 // TestObserverRedactsTheRequestURL pins that an attempt's and an outcome's error have
 // passed through httpclient.LogSafeError, so a *url.Error's raw request URL, which a
