@@ -1,12 +1,14 @@
 package sonarr
 
 import (
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/cplieger/arrapi/v3"
 	"github.com/cplieger/go/httpclient"
 )
 
@@ -62,6 +64,16 @@ func (w *watcher) lastOutcome(t *testing.T) httpclient.Outcome {
 		t.Fatal("no call was reported")
 	}
 	return w.outcomes[len(w.outcomes)-1]
+}
+
+// checkOpts are the options a Check in these tests runs with: f as its transport and
+// o as its observer.
+func checkOpts(f *fake, o httpclient.Observer) []Option {
+	return []Option{
+		WithHTTPClient(&http.Client{Transport: f}),
+		WithLogger(slog.New(slog.DiscardHandler)),
+		WithObserver(o),
+	}
 }
 
 // TestObserverNumbersAttemptsPerArrapiCall pins the whole point of WithObserver: a
@@ -129,6 +141,79 @@ func TestObserverProbeReportsItsAnswer(t *testing.T) {
 		if a.Err != nil || a.Status != 0 {
 			t.Errorf("probe %d = %+v, want an accepted answer, which carries no status", i, a)
 		}
+	}
+}
+
+// TestObserverRefusedProbeReportsNoError pins the record of a probe arrapi refused
+// after reading its answer: the checks run on an answer the probe accepted, so the
+// call is reported as the success it was while the method fails.
+func TestObserverRefusedProbeReportsNoError(t *testing.T) {
+	f := newFake().sonarr4(v4)
+	f.on("GET /api/v3/system/status", ans(200, v4, statusBody("Radarr", vRadarr)))
+	w := &watcher{}
+	c := newClient(t, f, WithObserver(w.observer()))
+
+	_, err := c.Info(t.Context())
+	wantUnsupported(t, err, arrapi.ReasonWrongApp)
+	wantRequests(t, f, detectV4...)
+	if want := []int{1, 1}; !slices.Equal(w.calls(), want) {
+		t.Errorf("calls = %v attempts each, want one probe call per arm: %v", w.calls(), want)
+	}
+	for i, o := range w.outcomes {
+		if o.Err != nil {
+			t.Errorf("probe call %d outcome = %+v, want no error: the server answered it", i, o)
+		}
+	}
+	for i, a := range w.attempts {
+		if a.Err != nil || a.Status != 0 {
+			t.Errorf("probe %d = %+v, want an accepted answer, which carries no status", i, a)
+		}
+	}
+}
+
+// TestObserverCallSendingNothingReportsNothing pins that a call ended before any
+// request reports no Outcome at all, rather than one with no attempt.
+func TestObserverCallSendingNothingReportsNothing(t *testing.T) {
+	tests := []struct {
+		call func(*testing.T, *fake, httpclient.Observer) error
+		name string
+	}{
+		{
+			name: "Check refuses the key",
+			call: func(t *testing.T, f *fake, o httpclient.Observer) error {
+				_, err := Check(t.Context(), fakeBase, "a+b", checkOpts(f, o)...)
+				return err
+			},
+		},
+		{
+			name: "Check refuses the URL",
+			call: func(t *testing.T, f *fake, o httpclient.Observer) error {
+				_, err := Check(t.Context(), "sonarr.test", testKey, checkOpts(f, o)...)
+				return err
+			},
+		},
+		{
+			name: "a search refuses its argument",
+			call: func(t *testing.T, f *fake, o httpclient.Observer) error {
+				_, err := newClient(t, f, WithObserver(o)).SeasonReleases(t.Context(), SeasonRef{SeriesID: 0, Number: 1})
+				return err
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFake().sonarr4(v4)
+			w := &watcher{}
+			if err := tc.call(t, f, w.observer()); err == nil {
+				t.Fatal("the call succeeded, want the refusal before any request")
+			}
+			if got := f.requests(); len(got) != 0 {
+				t.Errorf("requests = %q, want none", got)
+			}
+			if len(w.attempts) != 0 || len(w.outcomes) != 0 {
+				t.Errorf("records = %+v / %+v, want none: nothing was sent", w.attempts, w.outcomes)
+			}
+		})
 	}
 }
 
