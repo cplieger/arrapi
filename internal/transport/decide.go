@@ -21,18 +21,19 @@ const (
 // End is how one attempt ended, as endAttempt selected it.
 type End struct {
 	Header    http.Header // EndAnswer: the answer's header
-	Kind      EndKind
+	Kind      endKind
 	Code      int  // EndAnswer: the answer's status
 	Transient bool // EndTransport: httpclient.IsTransient of the safe error
 	HopFailed bool // EndTransport: a header-less 301, 302, 303, 307 or 308 whose hop failed marked the detection stale; never set for an unanchored probe
 }
 
-// EndKind is the kind of an attempt's terminal outcome.
-type EndKind int
+// endKind is the kind of an attempt's terminal outcome. Callers name its values,
+// never the type.
+type endKind int
 
 // The kinds of terminal outcome.
 const (
-	EndAnswer    EndKind = iota + 1 // an answer, a redirect net/http discarded after a malformed Location included
+	EndAnswer    endKind = iota + 1 // an answer, a redirect net/http discarded after a malformed Location included
 	EndNotSent                      // the send check refused the attempt or one of its hops
 	EndTransport                    // a transport error, a refused redirect included
 )

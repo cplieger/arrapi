@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math/rand/v2"
 	"net/http"
 	"reflect"
@@ -41,6 +42,8 @@ func (*quotingType) UnmarshalJSON(b []byte) error {
 	}
 	return nil
 }
+
+var _ json.Unmarshaler = (*quotingType)(nil)
 
 // decodeBody runs readInto over an accepted 200 GET of decodePath answering body with
 // the given Content-Type.
@@ -219,5 +222,25 @@ func TestDecodeErrorFieldThroughTheDecoder(t *testing.T) {
 		if cause := errors.Unwrap(err); cause == nil || cause.Error() != want.cause {
 			t.Errorf("decode(%q) Err = %v, want %q", body, cause, want.cause)
 		}
+	}
+}
+
+// TestDecodeKeyedMapFills pins the decode the field paths above come out of: a
+// well-formed answer fills the map, under the same keys whose bad values the paths
+// above name, so each of those paths names a field the decoder really walked.
+func TestDecodeKeyedMapFills(t *testing.T) {
+	c := internalClient(t, "unrelated-client-key")
+	var out decodeKeyed
+	body := []byte(`{"byName":{"":{"count":1},"count":{"count":2},"a.b":{"count":3},"2024abcdef":{"count":4},"12":{"count":5}}}`)
+	readErr, err := decodeBody(c, body, "application/json", &out)
+	if readErr != nil || err != nil {
+		t.Fatalf("readInto(%q) = %v, %v; want no error", body, readErr, err)
+	}
+	want := map[string]decodeInner{
+		"": {Count: 1}, "count": {Count: 2}, "a.b": {Count: 3},
+		"2024abcdef": {Count: 4}, "12": {Count: 5},
+	}
+	if !maps.Equal(out.ByName, want) {
+		t.Errorf("ByName = %v, want %v", out.ByName, want)
 	}
 }
