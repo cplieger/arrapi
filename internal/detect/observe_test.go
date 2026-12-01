@@ -1,0 +1,404 @@
+package detect
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/cplieger/arrapi/v3/internal/transport"
+	"github.com/cplieger/go/httpclient"
+)
+
+// watcher records what the calls under test reported, in order.
+type watcher struct {
+	attempts []httpclient.Attempt
+	outcomes []httpclient.Outcome
+	mu       sync.Mutex
+}
+
+func (w *watcher) observer() httpclient.Observer {
+	return httpclient.Observer{
+		Attempt: func(a httpclient.Attempt) {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			w.attempts = append(w.attempts, a)
+		},
+		Outcome: func(o httpclient.Outcome) {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			w.outcomes = append(w.outcomes, o)
+		},
+	}
+}
+
+// numbers is the Number of each attempt reported, in order.
+func (w *watcher) numbers() []int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	out := make([]int, 0, len(w.attempts))
+	for _, a := range w.attempts {
+		out = append(out, a.Number)
+	}
+	return out
+}
+
+// waits is the Wait of each attempt reported, in order.
+func (w *watcher) waits() []time.Duration {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	out := make([]time.Duration, 0, len(w.attempts))
+	for _, a := range w.attempts {
+		out = append(out, a.Wait)
+	}
+	return out
+}
+
+// watched runs one scripted call with an observer and returns what it reported.
+func watched(ctx context.Context, b budget, d *transport.Detection, ran bool, s *script, m *mover) (*watcher, error) {
+	w := &watcher{}
+	b.obs = w.observer()
+	return w, loop(ctx, b, d, ran, s.send, m)
+}
+
+func watchBudget(attempts int) budget {
+	return budget{logger: slog.New(slog.DiscardHandler), app: AppSonarr, base: time.Second, attempts: attempts}
+}
+
+// TestObserverPairsEveryCall walks the paths the attempt loop can end on and pins
+// that each reports one attempt per pass, numbered from 1 within the call, and one
+// outcome whose Attempts is how many attempts were reported. The last attempt
+// carries no wait unless arrapi had already started one when the step after it ended
+// the call.
+func TestObserverPairsEveryCall(t *testing.T) {
+	own, inst, fromRun := loopDetections()
+	runErr := errors.New("detection failed")
+	refused := changedErr("5.0.0.1")
+	tests := []struct {
+		name        string
+		accept      func(*transport.Detection) error
+		runErr      error
+		installed   []*transport.Detection
+		results     []transport.Result
+		wantNumbers []int
+		attempts    int
+		ran         bool
+		mutation    bool
+		probe       bool
+		sleptLast   bool // the call ended after the wait its last attempt reported
+	}{
+		{
+			name: "an accepted read", attempts: 3,
+			results: []transport.Result{rOK()}, wantNumbers: []int{1},
+		},
+		{
+			name: "a command sent once", mutation: true, ran: true, attempts: 3,
+			results: []transport.Result{rHeadered(503, transport.NextDone)}, wantNumbers: []int{1},
+		},
+		{
+			name: "a retry then a success", attempts: 3,
+			results: []transport.Result{rHeadered(503, transport.NextRetry), rOK()}, wantNumbers: []int{1, 2},
+		},
+		{
+			name: "the attempt budget exhausted", attempts: 3,
+			results: []transport.Result{rHeadered(503, transport.NextRetry)}, wantNumbers: []int{1, 2, 3},
+		},
+		{
+			name: "a probe retried", probe: true, attempts: 3,
+			results: []transport.Result{rHeadered(502, transport.NextRetry), rOK()}, wantNumbers: []int{1, 2},
+		},
+		{
+			name: "a self-marked retry after a run", ran: true, attempts: 3,
+			results: []transport.Result{rHeaderless(2), rOK()}, wantNumbers: []int{1, 2},
+		},
+		{
+			name: "a move that runs a detection", attempts: 3,
+			results: []transport.Result{rHeaderless(2), rOK()}, wantNumbers: []int{1, 2},
+		},
+		{
+			name: "a move that reuses an installed detection", attempts: 3, installed: []*transport.Detection{inst},
+			results: []transport.Result{rChanged(), rOK()}, wantNumbers: []int{1, 2},
+		},
+		{
+			name: "the detection bound ends the call", ran: true, attempts: 3,
+			results: []transport.Result{rChanged()}, wantNumbers: []int{1},
+		},
+		{
+			name: "a move whose run fails", attempts: 3, runErr: runErr,
+			results: []transport.Result{rHeaderless(2)}, wantNumbers: []int{1}, sleptLast: true,
+		},
+		{
+			name: "a move a pinned read refuses", attempts: 3, installed: []*transport.Detection{inst},
+			accept:  func(*transport.Detection) error { return refused },
+			results: []transport.Result{rChanged()}, wantNumbers: []int{1},
+		},
+		{
+			name: "the budget exhausted on a move", attempts: 2,
+			results: []transport.Result{rHeaderless(2), rHeaderless(5)}, wantNumbers: []int{1, 2},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := &script{results: slices.Clone(tc.results), start: time.Now()}
+				m := &scriptedMover{installed: slices.Clone(tc.installed), fromRun: fromRun, runErr: tc.runErr, start: s.start}
+				var d *transport.Detection
+				var mv *mover
+				if !tc.probe {
+					d = own
+				}
+				if !tc.probe && !tc.mutation {
+					mv = m.mover()
+					mv.accept = tc.accept
+				}
+				w, _ := watched(t.Context(), watchBudget(tc.attempts), d, tc.ran, s, mv)
+				if s.overflow {
+					t.Fatalf("the loop did not end after %d attempts: %q", maxPasses, s.sentOn)
+				}
+				if got := w.numbers(); !slices.Equal(got, tc.wantNumbers) {
+					t.Errorf("attempt numbers = %v, want %v", got, tc.wantNumbers)
+				}
+				if len(s.sentOn) != len(tc.wantNumbers) {
+					t.Errorf("%d attempts sent (%q) but %d reported", len(s.sentOn), s.sentOn, len(tc.wantNumbers))
+				}
+				if len(w.outcomes) != 1 {
+					t.Fatalf("outcomes = %v, want one", w.outcomes)
+				}
+				if w.outcomes[0].Attempts != len(tc.wantNumbers) {
+					t.Errorf("Outcome.Attempts = %d, want %d", w.outcomes[0].Attempts, len(tc.wantNumbers))
+				}
+				if slept := w.attempts[len(w.attempts)-1].Wait != 0; slept != tc.sleptLast {
+					t.Errorf("the last attempt's Wait = %v, want a wait: %t", w.attempts[len(w.attempts)-1].Wait, tc.sleptLast)
+				}
+				for _, a := range w.attempts {
+					if a.Start.IsZero() {
+						t.Errorf("attempt %d has no Start", a.Number)
+					}
+				}
+			})
+		})
+	}
+}
+
+// TestObserverOutcomeErr pins that the outcome carries the error the call returned,
+// and nil when it succeeded.
+func TestObserverOutcomeErr(t *testing.T) {
+	own, _, fromRun := loopDetections()
+	failed := rHeadered(503, transport.NextRetry)
+	t.Run("a success", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			s := &script{results: []transport.Result{failed, rOK()}, start: time.Now()}
+			m := &scriptedMover{fromRun: fromRun, start: s.start}
+			w, err := watched(t.Context(), watchBudget(3), own, false, s, m.mover())
+			if err != nil || w.outcomes[0].Err != nil {
+				t.Errorf("call err = %v, Outcome.Err = %v; want both nil", err, w.outcomes[0].Err)
+			}
+		})
+	})
+	t.Run("a failure", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			s := &script{results: []transport.Result{failed}, start: time.Now()}
+			m := &scriptedMover{fromRun: fromRun, start: s.start}
+			w, err := watched(t.Context(), watchBudget(2), own, false, s, m.mover())
+			if err == nil || w.outcomes[0].Err != err {
+				t.Errorf("Outcome.Err = %v, want the call's error %v", w.outcomes[0].Err, err)
+			}
+		})
+	})
+}
+
+// TestObserverWaits pins Attempt.Wait as the sleep arrapi starts before its next
+// attempt, zero on a call's last, and kept by an attempt whose wait a context cut
+// short.
+func TestObserverWaits(t *testing.T) {
+	own, inst, fromRun := loopDetections()
+	rateLimited := func() transport.Result {
+		r := rHeadered(429, transport.NextRetry)
+		r.Err = statusErr(429, 2*time.Second)
+		return r
+	}
+	t.Run("the Retry-After of the attempt it follows", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			s := &script{results: []transport.Result{rateLimited(), rOK()}, start: time.Now()}
+			m := &scriptedMover{fromRun: fromRun, start: s.start}
+			w, err := watched(t.Context(), watchBudget(3), own, false, s, m.mover())
+			want := []time.Duration{2 * time.Second, 0}
+			if got := w.waits(); err != nil || !slices.Equal(got, want) {
+				t.Errorf("waits = %v (%v), want %v", got, err, want)
+			}
+		})
+	})
+	t.Run("zero before a move onto another detection", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			s := &script{results: []transport.Result{rChanged(), rOK()}, start: time.Now()}
+			m := &scriptedMover{installed: []*transport.Detection{inst}, fromRun: fromRun, start: s.start}
+			w, err := watched(t.Context(), watchBudget(3), own, false, s, m.mover())
+			want := []time.Duration{0, 0}
+			if got := w.waits(); err != nil || !slices.Equal(got, want) {
+				t.Errorf("waits = %v (%v), want %v", got, err, want)
+			}
+		})
+	})
+	t.Run("kept by the attempt a context cut short", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+			defer cancel()
+			s := &script{results: []transport.Result{rateLimited(), rOK()}, start: time.Now()}
+			m := &scriptedMover{fromRun: fromRun, start: s.start}
+			w, err := watched(ctx, watchBudget(3), own, false, s, m.mover())
+			want := []time.Duration{2 * time.Second}
+			if got := w.waits(); !slices.Equal(got, want) {
+				t.Errorf("waits = %v, want %v", got, want)
+			}
+			if !errors.Is(err, context.DeadlineExceeded) || w.outcomes[0].Err != err || w.outcomes[0].Attempts != 1 {
+				t.Errorf("call err = %v, outcome = %+v; want the context's error after one attempt", err, w.outcomes[0])
+			}
+		})
+	})
+	t.Run("zero when the context had already ended", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		s := &script{results: []transport.Result{rateLimited(), rOK()}, start: time.Now()}
+		m := &scriptedMover{fromRun: fromRun, start: s.start}
+		w, err := watched(ctx, watchBudget(3), own, false, s, m.mover())
+		if got := w.waits(); !slices.Equal(got, []time.Duration{0}) {
+			t.Errorf("waits = %v, want [0]", got)
+		}
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("call err = %v, want ctx.Err()", err)
+		}
+	})
+}
+
+// TestObserverCarriesTheAnswer pins that an attempt reports the status and capped
+// Retry-After its error carries, and zero for both when it succeeded, which is what
+// httpclient.Do reports from the error its function returned. Cause is
+// httpclient.CauseOf of the reported error.
+func TestObserverCarriesTheAnswer(t *testing.T) {
+	own, _, fromRun := loopDetections()
+	timeout := &url.Error{Op: "Get", URL: "http://arr.test/api/v3/series", Err: context.DeadlineExceeded}
+	tests := []struct {
+		name           string
+		result         transport.Result
+		wantStatus     int
+		wantRetryAfter time.Duration
+		wantCause      httpclient.Cause
+	}{
+		{
+			name:   "an accepted answer carries no status, as Do's own success does",
+			result: transport.Result{Verdict: transport.VerdictAccept, Next: transport.NextDone, Sent: true},
+		},
+		{
+			name:   "an attributed 404 to a by-id read is not a failure either",
+			result: transport.Result{Verdict: transport.VerdictAbsent, Next: transport.NextDone, Sent: true},
+		},
+		{
+			name: "a rate limit", wantStatus: http.StatusTooManyRequests, wantRetryAfter: 30 * time.Second,
+			result: transport.Result{
+				Err: statusErr(429, 30*time.Second), Verdict: transport.VerdictStatus,
+				Next: transport.NextDone, Sent: true,
+			},
+		},
+		{
+			name: "a failure without a Retry-After", wantStatus: http.StatusServiceUnavailable,
+			result: transport.Result{
+				Err: statusErr(503, 0), Verdict: transport.VerdictStatus, Next: transport.NextDone, Sent: true,
+			},
+		},
+		{
+			name: "a transport error names its cause", wantCause: httpclient.CauseTimeout,
+			result: transport.Result{Err: timeout, Verdict: transport.VerdictTransport, Next: transport.NextDone, Sent: true},
+		},
+		{
+			name: "a refused send carries no answer",
+			result: transport.Result{
+				Err: changedErr("5.0.0.1"), Verdict: transport.VerdictRefused, Next: transport.NextDone,
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &script{results: []transport.Result{tc.result}, start: time.Now()}
+			m := &scriptedMover{fromRun: fromRun, start: s.start}
+			w, _ := watched(t.Context(), watchBudget(1), own, true, s, m.mover())
+			if len(w.attempts) != 1 {
+				t.Fatalf("attempts = %v, want one", w.attempts)
+			}
+			a := w.attempts[0]
+			if a.Status != tc.wantStatus || a.RetryAfter != tc.wantRetryAfter || a.Cause != tc.wantCause {
+				t.Errorf("status %d, Retry-After %v, cause %v; want %d, %v and %v",
+					a.Status, a.RetryAfter, a.Cause, tc.wantStatus, tc.wantRetryAfter, tc.wantCause)
+			}
+		})
+	}
+}
+
+// TestObserverRedactsTheRequestURL pins that an attempt's and an outcome's error have
+// passed through httpclient.LogSafeError, so a *url.Error's raw request URL, which a
+// transport failure carries, never reaches the observer.
+func TestObserverRedactsTheRequestURL(t *testing.T) {
+	own, _, fromRun := loopDetections()
+	const raw = "http://user:pass@arr.test/api/v3/series?apikey=" + string(testKey)
+	failed := transport.Result{
+		Err:     &url.Error{Op: "Get", URL: raw, Err: errors.New("dial tcp: connection refused")},
+		Verdict: transport.VerdictTransport, Next: transport.NextDone, Sent: true,
+	}
+	s := &script{results: []transport.Result{failed}, start: time.Now()}
+	m := &scriptedMover{fromRun: fromRun, start: s.start}
+	w, err := watched(t.Context(), watchBudget(1), own, true, s, m.mover())
+	if err == nil {
+		t.Fatal("the call succeeded, want the attempt's error")
+	}
+	for name, got := range map[string]error{"attempt": w.attempts[0].Err, "outcome": w.outcomes[0].Err} {
+		if got == nil {
+			t.Fatalf("%s error is nil, want the transport failure", name)
+		}
+		if strings.Contains(got.Error(), "arr.test") || strings.Contains(got.Error(), string(testKey)) {
+			t.Errorf("%s error = %q, want no URL and no key", name, got)
+		}
+		if !strings.Contains(got.Error(), "connection refused") {
+			t.Errorf("%s error = %q, want the failure's cause", name, got)
+		}
+	}
+}
+
+// TestObserverNilFuncIsSkipped pins that an Observer with one func set reports
+// through it alone, and that the zero Observer reports nothing.
+func TestObserverNilFuncIsSkipped(t *testing.T) {
+	own, _, fromRun := loopDetections()
+	run := func(t *testing.T, obs httpclient.Observer) {
+		t.Helper()
+		s := &script{results: []transport.Result{rHeadered(503, transport.NextRetry), rOK()}, start: time.Now()}
+		m := &scriptedMover{fromRun: fromRun, start: s.start}
+		b := watchBudget(3)
+		b.base, b.obs = time.Millisecond, obs
+		if err := loop(t.Context(), b, own, false, s.send, m.mover()); err != nil {
+			t.Fatalf("call: %v", err)
+		}
+		if len(s.sentOn) != 2 {
+			t.Fatalf("attempts sent = %q, want two", s.sentOn)
+		}
+	}
+	t.Run("the outcome alone", func(t *testing.T) {
+		var got []httpclient.Outcome
+		run(t, httpclient.Observer{Outcome: func(o httpclient.Outcome) { got = append(got, o) }})
+		if len(got) != 1 || got[0].Attempts != 2 {
+			t.Errorf("outcomes = %v, want one of two attempts", got)
+		}
+	})
+	t.Run("the attempts alone", func(t *testing.T) {
+		var got []httpclient.Attempt
+		run(t, httpclient.Observer{Attempt: func(a httpclient.Attempt) { got = append(got, a) }})
+		if len(got) != 2 {
+			t.Errorf("attempts = %v, want two", got)
+		}
+	})
+	t.Run("the zero Observer", func(t *testing.T) { run(t, httpclient.Observer{}) })
+}
