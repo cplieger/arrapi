@@ -74,9 +74,8 @@ func watchBudget(attempts int) budget {
 
 // TestObserverPairsEveryCall walks the paths the attempt loop can end on and pins
 // that each reports one attempt per pass, numbered from 1 within the call, and one
-// outcome whose Attempts is how many attempts were reported. The last attempt
-// carries no wait unless arrapi had already started one when the step after it ended
-// the call.
+// outcome whose Attempts is how many attempts were reported. The call's last attempt
+// carries no wait on every one of them, as httpclient.Do's does.
 func TestObserverPairsEveryCall(t *testing.T) {
 	own, inst, fromRun := loopDetections()
 	runErr := errors.New("detection failed")
@@ -92,7 +91,6 @@ func TestObserverPairsEveryCall(t *testing.T) {
 		ran         bool
 		mutation    bool
 		probe       bool
-		sleptLast   bool // the call ended after the wait its last attempt reported
 	}{
 		{
 			name: "an accepted read", attempts: 3,
@@ -132,7 +130,7 @@ func TestObserverPairsEveryCall(t *testing.T) {
 		},
 		{
 			name: "a move whose run fails", attempts: 3, runErr: runErr,
-			results: []transport.Result{rHeaderless(2)}, wantNumbers: []int{1}, sleptLast: true,
+			results: []transport.Result{rHeaderless(2)}, wantNumbers: []int{1},
 		},
 		{
 			name: "a move a pinned read refuses", attempts: 3, installed: []*transport.Detection{inst},
@@ -174,8 +172,8 @@ func TestObserverPairsEveryCall(t *testing.T) {
 				if w.outcomes[0].Attempts != len(tc.wantNumbers) {
 					t.Errorf("Outcome.Attempts = %d, want %d", w.outcomes[0].Attempts, len(tc.wantNumbers))
 				}
-				if slept := w.attempts[len(w.attempts)-1].Wait != 0; slept != tc.sleptLast {
-					t.Errorf("the last attempt's Wait = %v, want a wait: %t", w.attempts[len(w.attempts)-1].Wait, tc.sleptLast)
+				if last := w.attempts[len(w.attempts)-1]; last.Wait != 0 {
+					t.Errorf("the last attempt's Wait = %v, want none: the call ended on it", last.Wait)
 				}
 				for _, a := range w.attempts {
 					if a.Start.IsZero() {
@@ -262,6 +260,24 @@ func TestObserverWaits(t *testing.T) {
 			}
 		})
 	})
+	t.Run("zero on the last attempt when a failed detection followed its wait", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			runErr := errors.New("detection failed")
+			s := &script{results: []transport.Result{rHeaderless(2)}, start: time.Now()}
+			m := &scriptedMover{fromRun: fromRun, runErr: runErr, start: s.start}
+			start := time.Now()
+			w, err := watched(t.Context(), watchBudget(3), own, false, s, m.mover())
+			if !errors.Is(err, runErr) {
+				t.Fatalf("call err = %v, want the detection run's error", err)
+			}
+			if time.Since(start) == 0 {
+				t.Error("the call slept no time, want the wait it took before the move")
+			}
+			if got := w.waits(); !slices.Equal(got, []time.Duration{0}) {
+				t.Errorf("waits = %v, want [0]: no attempt followed that wait", got)
+			}
+		})
+	})
 	t.Run("zero when the context had already ended", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
@@ -322,6 +338,21 @@ func TestObserverCarriesTheAnswer(t *testing.T) {
 				Err: changedErr("5.0.0.1"), Verdict: transport.VerdictRefused, Next: transport.NextDone,
 			},
 		},
+		{
+			name:           "a hint above the cap is capped, as Do caps every hint it reads",
+			wantRetryAfter: httpclient.RetryAfterCap,
+			result: transport.Result{
+				Err:     hintErr{error: errors.New("slow down"), hint: 2 * httpclient.RetryAfterCap},
+				Verdict: transport.VerdictStatus, Next: transport.NextDone, Sent: true,
+			},
+		},
+		{
+			name: "a negative hint reads as none",
+			result: transport.Result{
+				Err:     hintErr{error: errors.New("slow down"), hint: -time.Second},
+				Verdict: transport.VerdictStatus, Next: transport.NextDone, Sent: true,
+			},
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -339,6 +370,16 @@ func TestObserverCarriesTheAnswer(t *testing.T) {
 		})
 	}
 }
+
+// hintErr carries an uncapped Retry-After hint, which no arrapi error can: a
+// *arrapi.StatusError's is clamped where it is built. Only another implementer of
+// httpclient.RetryAfterHint could reach an attempt with one.
+type hintErr struct {
+	error
+	hint time.Duration
+}
+
+func (e hintErr) RetryAfterHint() time.Duration { return e.hint }
 
 // TestObserverRedactsTheRequestURL pins that an attempt's and an outcome's error have
 // passed through httpclient.LogSafeError, so a *url.Error's raw request URL, which a

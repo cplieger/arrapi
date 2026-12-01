@@ -65,8 +65,9 @@ type callState struct {
 // loop sends attempts until the budget table says Done; it is the only code that
 // retries a request or sends it again on another detection. d is the call's
 // detection, nil for a probe; ran says it came from a run the call led or joined.
-// Each pass opens an attempt and settles it with the wait that follows, and the call
-// ends on its outcome, so one loop call is one observed arrapi call.
+// Each pass opens an attempt and settles it with the wait that follows it, zero when
+// the call ends on it, and the call ends on its outcome, so one loop call is one
+// observed arrapi call.
 func loop(ctx context.Context, b budget, d *transport.Detection, ran bool,
 	send func(context.Context, *transport.Detection) transport.Result, m *mover,
 ) error {
@@ -80,12 +81,13 @@ func loop(ctx context.Context, b budget, d *transport.Detection, ran bool,
 			st.sends++
 		}
 		logChanged(b, r)
+		var wait time.Duration
 		var err error
 		switch {
 		case r.Next == transport.NextRetry:
-			err = st.retry(ctx, b, r)
+			wait, err = st.retry(ctx, b, r)
 		case r.Next == transport.NextFresh && m != nil:
-			err = st.fresh(ctx, b, r, m)
+			wait, err = st.fresh(ctx, b, r, m)
 		default:
 			if r.Err == nil && st.passes > 1 {
 				b.logger.Debug("arrapi succeeded after retry", "attempts", st.sends)
@@ -93,6 +95,9 @@ func loop(ctx context.Context, b budget, d *transport.Detection, ran bool,
 			st.ob.settle(0)
 			return st.ob.finish(r.Err)
 		}
+		// The attempt is settled here, where the loop knows whether another follows:
+		// a sleep no attempt follows is not the attempt's wait.
+		st.ob.settle(wait)
 		if err != nil {
 			return st.ob.finish(err)
 		}
@@ -100,15 +105,15 @@ func loop(ctx context.Context, b budget, d *transport.Detection, ran bool,
 }
 
 // retry is L2: wait, then send again on the same detection, or on the self mark the
-// attempt's Result carries; on the detection as drawn when it carries none.
-func (st *callState) retry(ctx context.Context, b budget, r transport.Result) error {
+// attempt's Result carries; on the detection as drawn when it carries none. It
+// returns the wait to report on the attempt it followed.
+func (st *callState) retry(ctx context.Context, b budget, r transport.Result) (time.Duration, error) {
 	if st.sends >= b.attempts {
-		st.ob.settle(0)
-		return st.exhausted(ctx, b, r, boundAttempts)
+		return 0, st.exhausted(ctx, b, r, boundAttempts)
 	}
 	delay, err := st.wait(ctx, r)
 	if err != nil {
-		return err
+		return delay, err
 	}
 	if st.cur != nil && st.cur.SelfMark() != 0 {
 		if r.SelfMark != 0 {
@@ -118,22 +123,21 @@ func (st *callState) retry(ctx context.Context, b budget, r transport.Result) er
 		}
 	}
 	st.logRetry(b, r, delay, false)
-	return nil
+	return delay, nil
 }
 
-// fresh is L3 to L8: the detection the attempt was sent on is stale.
-func (st *callState) fresh(ctx context.Context, b budget, r transport.Result, m *mover) error {
+// fresh is L3 to L8: the detection the attempt was sent on is stale. Like retry, it
+// returns the wait to report on the attempt it followed.
+func (st *callState) fresh(ctx context.Context, b budget, r transport.Result, m *mover) (time.Duration, error) {
 	if st.sends >= b.attempts {
-		st.ob.settle(0)
-		return st.exhausted(ctx, b, r, boundAttempts)
+		return 0, st.exhausted(ctx, b, r, boundAttempts)
 	}
 	own := r.SelfMark != 0 && (r.Verdict == transport.VerdictUnidentified || r.Verdict == transport.VerdictTransport)
 	if !own {
 		// L6 to L8 move at once: outside evidence means the answer may be another
 		// server's, so it neither delays the move nor lends it its Retry-After.
-		st.ob.settle(0)
 		if err := ctx.Err(); err != nil {
-			return err
+			return 0, err
 		}
 		return st.move(ctx, b, r, m, 0)
 	}
@@ -141,55 +145,56 @@ func (st *callState) fresh(ctx context.Context, b budget, r transport.Result, m 
 	// after it.
 	delay, err := st.wait(ctx, r)
 	if err != nil {
-		return err
+		return delay, err
 	}
 	if st.ran || st.reused {
 		st.cur = st.drawn.UnderSelfMark(r.SelfMark)
 		st.logRetry(b, r, delay, false)
-		return nil
+		return delay, nil
 	}
 	return st.move(ctx, b, r, m, delay)
 }
 
 // move reuses an installed current detection once, else leads or joins the call's
-// one run; with both spent the call is Done. Its callers have settled the attempt,
-// so the exhaustion below reports none of its own.
-func (st *callState) move(ctx context.Context, b budget, r transport.Result, m *mover, delay time.Duration) error {
+// one run; with both spent the call is Done. An ending returns no wait, since no
+// attempt follows the sleep delay may hold.
+func (st *callState) move(ctx context.Context, b budget, r transport.Result, m *mover,
+	delay time.Duration,
+) (time.Duration, error) {
 	if !st.reused {
 		if d := m.current(); d != nil {
 			if err := m.admit(d); err != nil {
-				return err
+				return 0, err
 			}
 			st.reused = true
 			st.cur, st.drawn = d, d
 			st.logRetry(b, r, delay, true)
-			return nil
+			return delay, nil
 		}
 	}
 	if st.ran {
-		return st.exhausted(ctx, b, r, boundDetection)
+		return 0, st.exhausted(ctx, b, r, boundDetection)
 	}
 	st.logRetry(b, r, delay, true)
 	d, err := m.run(ctx)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if err := m.admit(d); err != nil {
-		return err
+		return 0, err
 	}
 	st.ran = true
 	st.cur, st.drawn = d, d
-	return nil
+	return delay, nil
 }
 
-// wait settles the attempt with the sleep before an L2 retry or an own header-less
-// Fresh (L3 to L5) and takes it: the attempt's Retry-After when positive, else the
-// doubling jittered backoff. The report comes before the sleep, so an attempt whose
-// wait a context cuts short still carries it; a context already ended ends the call
-// with no wait.
+// wait sleeps before an L2 retry or an own header-less Fresh (L3 to L5) and returns
+// the delay it took: the attempt's Retry-After when positive, else the doubling
+// jittered backoff. The delay comes back with a context's error too, so an attempt
+// whose wait the context cut short still carries it; a context already ended ends
+// the call with no wait.
 func (st *callState) wait(ctx context.Context, r transport.Result) (time.Duration, error) {
 	if err := ctx.Err(); err != nil {
-		st.ob.settle(0)
 		return 0, err
 	}
 	d := httpclient.JitteredBackoff(st.backoff)
@@ -197,7 +202,6 @@ func (st *callState) wait(ctx context.Context, r transport.Result) (time.Duratio
 		d = h.RetryAfterHint()
 	}
 	st.backoff = httpclient.SafeDouble(st.backoff)
-	st.ob.settle(d)
 	return d, httpclient.SleepCtx(ctx, d)
 }
 

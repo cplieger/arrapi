@@ -50,19 +50,21 @@ func (o *observation) end(r transport.Result) {
 	a.Status, a.RetryAfter, a.Cause = transport.StatusCode(r.Err), retryAfterOf(r.Err), httpclient.CauseOf(a.Err)
 }
 
-// retryAfterOf is the Retry-After err carries, already capped at
-// httpclient.RetryAfterCap where arrapi builds the error; 0 when it carries none.
+// retryAfterOf is the Retry-After err carries, clamped to [0,
+// httpclient.RetryAfterCap] as httpclient reads it from a Do attempt's error; 0 when
+// it carries none.
 func retryAfterOf(err error) time.Duration {
 	h, ok := errors.AsType[httpclient.RetryAfterHint](err)
 	if !ok {
 		return 0
 	}
-	return h.RetryAfterHint()
+	return min(max(h.RetryAfterHint(), 0), httpclient.RetryAfterCap)
 }
 
 // settle reports the open attempt with the wait that follows it, zero when the call
-// ends on it. The loop calls it once per attempt, before it sleeps, so an attempt
-// whose wait a canceled context cuts short is still reported with that wait.
+// ends on it. The loop calls it once per attempt, once it knows whether another
+// follows, except for an attempt whose wait a canceled context cut short: that one
+// keeps its wait, as httpclient.Attempt.Wait documents.
 func (o *observation) settle(wait time.Duration) {
 	if o.on && o.obs.Attempt != nil {
 		o.attempt.Wait = wait

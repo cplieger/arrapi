@@ -8,7 +8,7 @@ This page sets out how arrapi detects the server's API, sends, retries, bounds a
 - The API key must not be empty or only whitespace, and may hold only letters, digits, `.`, `_` and `-`. A key Sonarr or Radarr generates is 32 hex digits and always passes. A key you set by hand (`Sonarr__Auth__ApiKey`, `Radarr__Auth__ApiKey` or `ApiKey` in `config.xml`), which the server accepts as written, must use only these characters, or `New` refuses it. `sonarr.New` and `radarr.New` return an error instead of a client when a check fails. The error names the rule, never the URL or the key.
 - `New` sends no request and starts no goroutine. The first call detects the API.
 - `APIKey` is its own type, so a URL variable and a key variable cannot be swapped without a compile error. An untyped string literal still converts to it.
-- No exported function takes or returns an httpclient type, so building a client needs no httpclient import.
+- Observing calls is the one place an httpclient type appears: `WithObserver` takes an `httpclient.Observer` ([Observing calls](#observing-calls)). Nothing else arrapi exports takes or returns one, so a client you do not observe needs no httpclient import.
 
 ## Detection
 
@@ -122,11 +122,11 @@ arrapi runs its own retry loop above your `*http.Client`, because which outcomes
 
 - `Attempt.Number` counts within the arrapi call: 1 for its first attempt, 2 for the retry after it. A call that moves to another detection goes on counting.
 - `Outcome.Attempts` is how many attempts were reported. A command and an interactive search are sent once, so each reports one attempt and `Attempts` of 1.
-- `Attempt.Wait` is the sleep arrapi starts before its next attempt, and zero when the call ends on that attempt. An attempt whose wait your context cuts short keeps it, and the `Outcome` carries the context's error; so does one whose wait finished before the detection arrapi then ran failed.
+- `Attempt.Wait` is the sleep arrapi starts before its next attempt, and zero when the call ends on that attempt, whether or not a sleep had already run. An attempt whose wait your context cuts short keeps it, and the `Outcome` carries the context's error.
 - `Attempt.Status` is the status its error carries, and `Attempt.RetryAfter` that error's `Retry-After` capped at 60 seconds. Both are zero for an attempt that succeeded and for one that never reached the server, as they are for `httpclient.Do`, which reads them from the error its function returned. An attributed 404 to a by-id read is a success: the item is gone, not the call.
 - `Attempt.Err` and `Outcome.Err` have passed through `httpclient.LogSafeError`, and are the errors arrapi returns, so no record holds the URL or the key. `Attempt.Cause` is `httpclient.CauseOf` of that error.
 
-The funcs run on the goroutine that made the call, outside any lock, so they must return quickly and must not call back into the client. Concurrent calls report concurrently, and a detection a read runs mid-call reports its probes between that read's attempts, so a func that keeps state must synchronize. A nil func is skipped and the zero `Observer` reports nothing.
+The funcs run on the goroutine that made the call, outside any lock, so they must return quickly and must not call back into the client. Concurrent calls report concurrently, and a read that detects mid-call reports that detection's probes as calls of their own, interleaved with its own records, so a func that keeps state must synchronize. A nil func is skipped and the zero `Observer` reports nothing.
 
 Setting it does not touch an observer you installed on your own transport: dropping that one is yours to do, and arrapi disabling a seam you installed would be worse than counting twice.
 
