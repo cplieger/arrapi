@@ -186,6 +186,32 @@ func TestObserverPairsEveryCall(t *testing.T) {
 	}
 }
 
+// TestObserverReportsARefusedSend pins what a read reports for a pass the send check
+// refused before the request left the client: an attempt, as httpclient.Do reports a
+// function that failed before sending, and no spend against the attempt budget, so
+// Outcome.Attempts can be higher than the budget while the sends stay under it.
+func TestObserverReportsARefusedSend(t *testing.T) {
+	own, inst, fromRun := loopDetections()
+	s := &script{results: []transport.Result{rRefused(""), rOK()}, start: time.Now()}
+	m := &scriptedMover{installed: []*transport.Detection{inst}, fromRun: fromRun, start: s.start}
+	w, err := watched(t.Context(), watchBudget(1), own, false, s, m.mover())
+	if err != nil {
+		t.Fatalf("call: %v", err)
+	}
+	if got := w.numbers(); !slices.Equal(got, []int{1, 2}) {
+		t.Errorf("attempt numbers = %v, want [1 2]: the refused pass is an attempt too", got)
+	}
+	if s.sends != 1 {
+		t.Errorf("attempts sent = %d, want one: the refused attempt never left the client", s.sends)
+	}
+	if len(w.outcomes) != 1 {
+		t.Fatalf("outcomes = %+v, want one", w.outcomes)
+	}
+	if w.outcomes[0].Attempts != 2 {
+		t.Errorf("Outcome.Attempts = %d, want 2 on a budget of 1", w.outcomes[0].Attempts)
+	}
+}
+
 // TestObserverOutcomeErr pins that the outcome carries the error the call returned,
 // and nil when it succeeded.
 func TestObserverOutcomeErr(t *testing.T) {
