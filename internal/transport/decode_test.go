@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -20,11 +21,26 @@ type siteRecord struct {
 	ID    int        `json:"id"`
 }
 
-// shapeToken refuses every value with an error of its own type, as an UnmarshalJSON
-// method of any other type than the decoder's does.
-type shapeToken struct{}
+// shapeToken decodes a history event word to its enum value, as a real history
+// event token does: "grabbed" is 1 and "failed" is 2. Any other value, quoted or
+// not, is refused with an error of its own type, which the decoder's own errors are
+// not. It maps two words rather than one so an assertion on the decoded value proves
+// the token's bytes were read, not merely that UnmarshalJSON ran.
+type shapeToken int
 
-func (*shapeToken) UnmarshalJSON([]byte) error { return errors.New("refused") }
+func (s *shapeToken) UnmarshalJSON(b []byte) error {
+	switch string(b) {
+	case `"grabbed"`:
+		*s = 1
+	case `"failed"`:
+		*s = 2
+	default:
+		return errors.New("refused")
+	}
+	return nil
+}
+
+var _ json.Unmarshaler = (*shapeToken)(nil)
 
 // wantCause is the Err a DecodeError carries: kind "syntax" at offset, kind "type"
 // with its kind word, field and Go type, or kind "" for nil.
@@ -110,6 +126,48 @@ func TestDecodeErrorAtEverySite(t *testing.T) {
 				t.Errorf("sent %d requests, want 1", n)
 			}
 		})
+	}
+}
+
+// TestAcceptedAnswerFillsEveryField pins the decode the sites above fail: a
+// well-formed answer fills every field of the wire type, the date, the list and the
+// self-decoding token included, so each failing site above names a field the decoder
+// really walked. Two rows carrying different tokens pin that the token's bytes
+// decide its value.
+func TestAcceptedAnswerFillsEveryField(t *testing.T) {
+	f := newFake(t, nil)
+	c := newClient(t, f.srv.URL, transport.Config{})
+	d := detect(t, c, f, v4)
+	f.set(reply(200, v4, `[{"id":7,"date":"2024-03-04T05:06:07Z","tags":[1,2],"shape":"grabbed"},`+
+		`{"id":8,"date":"2024-03-05T05:06:07Z","tags":[3],"shape":"failed"}]`))
+	var out []siteRecord
+	res := c.GetJSON(t.Context(), d, "/api/v3/episode?seriesId=1", transport.MaxListBytes, &out)
+	if !res.Accepted() {
+		t.Fatalf("GetJSON = (verdict %v, err %v), want an accepted answer", res.Verdict, res.Err)
+	}
+	if len(out) != 2 {
+		t.Fatalf("decoded %d records, want 2", len(out))
+	}
+	rec := out[0]
+	wantDate := time.Date(2024, 3, 4, 5, 6, 7, 0, time.UTC)
+	if !rec.Date.Equal(wantDate) {
+		t.Errorf("Date = %v, want %v", rec.Date, wantDate)
+	}
+	wantTags := []int{1, 2}
+	if !slices.Equal(rec.Tags, wantTags) {
+		t.Errorf("Tags = %v, want %v", rec.Tags, wantTags)
+	}
+	const wantShape shapeToken = 1
+	if rec.Shape != wantShape {
+		t.Errorf("Shape = %d, want %d: the token's UnmarshalJSON did not read \"grabbed\"", rec.Shape, wantShape)
+	}
+	const wantID = 7
+	if rec.ID != wantID {
+		t.Errorf("ID = %d, want %d", rec.ID, wantID)
+	}
+	const wantSecondShape shapeToken = 2
+	if out[1].Shape != wantSecondShape {
+		t.Errorf("Shape of the second record = %d, want %d: the token's UnmarshalJSON did not read \"failed\"", out[1].Shape, wantSecondShape)
 	}
 }
 

@@ -1,6 +1,7 @@
 package transport_test
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"reflect"
@@ -145,6 +146,8 @@ func (k *token) UnmarshalJSON(b []byte) error {
 	}
 	return nil
 }
+
+var _ json.Unmarshaler = (*token)(nil)
 
 type wireNested struct {
 	wireExtra
