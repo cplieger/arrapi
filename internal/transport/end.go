@@ -153,9 +153,9 @@ func (c *Client) send(ctx context.Context, a *attempt) (Meta, Result) {
 	if end.Kind == EndAnswer {
 		meta.AppVersion, meta.Major, _ = ParseAppVersion(end.Header)
 	}
-	sent := t.sent()
+	sent := t.sentOn()
 	verdict, next := Decide(sent, a.call, end)
-	r := Result{Path: t.path, Verdict: verdict, Next: next, Sent: t.dispatched, SelfMark: t.heldSelfMark()}
+	r := Result{Path: t.path, Verdict: verdict, Next: next, Sent: t.charged, SelfMark: t.heldSelfMark()}
 	switch verdict {
 	case VerdictAccept:
 		if a.call == CallMutation {

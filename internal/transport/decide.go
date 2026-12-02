@@ -74,7 +74,7 @@ type Result struct {
 	Path     string // the attempt's path as its errors carry it
 	Verdict  Verdict
 	Next     Next
-	Sent     bool   // the attempt reached dispatch; false when arrapi refused it before, or could not build its request
+	Sent     bool   // the call's retry budget charges this attempt; false when arrapi refused it before, or could not build its request
 	SelfMark uint64 // the epoch the attempt's own header-less answer stored at its admitted epoch; 0 otherwise
 }
 
