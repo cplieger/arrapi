@@ -172,7 +172,7 @@ func (c *Client) send(ctx context.Context, a *attempt) (Meta, Result) {
 	case VerdictAbsent:
 		discardBody(resp)
 	case VerdictStatus, VerdictUnidentified:
-		r.Err = c.capture(end.Code, resp, t.path, attributed(verdict, a.call))
+		r.Err = c.answerErr(a, verdict, end, resp, t.path)
 	case VerdictChanged:
 		r.Err = c.changed(sent, end, resp, t.path, isSuccess(a.call, end.Code))
 	case VerdictNoHeader:

@@ -159,6 +159,18 @@ func TestCommandSentVerdict(t *testing.T) {
 				return c.Post(t.Context(), det, cmdPath, commandBody)
 			},
 		},
+		"a header-less 502": {
+			unknown: true, commands: 1,
+			send: func(t *testing.T, f *fake) transport.Result {
+				return answeredCommand(t, f, reply(http.StatusBadGateway, "", "bad gateway"))
+			},
+		},
+		"a header-less 504": {
+			unknown: true, commands: 1,
+			send: func(t *testing.T, f *fake) transport.Result {
+				return answeredCommand(t, f, reply(http.StatusGatewayTimeout, "", "gateway timeout"))
+			},
+		},
 		"a 2xx from another version": {
 			unknown: true, commands: 1,
 			send: func(t *testing.T, f *fake) transport.Result {
