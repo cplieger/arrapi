@@ -9,6 +9,7 @@ This page sets out how arrapi detects the server's API, sends, retries, bounds a
 - The API key must not be empty or only whitespace, and may hold only letters, digits, `.`, `_` and `-`. A key Sonarr or Radarr generates is 32 hex digits and always passes. A key you set by hand (`Sonarr__Auth__ApiKey`, `Radarr__Auth__ApiKey` or `ApiKey` in `config.xml`), which the server accepts as written, must use only these characters, or `New` refuses it. `sonarr.New` and `radarr.New` return an error instead of a client when a check fails. The error names the rule, never the URL or the key.
 - `New` sends no request and starts no goroutine. The first call detects the API.
 - `APIKey` is its own type, so a URL variable and a key variable cannot be swapped without a compile error. An untyped string literal still converts to it.
+- `APIKey` renders `[redacted]` for every `fmt` verb, `%#v` and a struct holding one included, and carries the same text into a `slog` record; the empty key renders as the empty string, and a string conversion is the only route to the key. Its JSON form is the key itself and is unchanged: `APIKey` has no `MarshalJSON`, so a settings file that marshals one decodes the key it wrote.
 - Observing calls is the one place an httpclient type appears: `WithObserver` takes an `httpclient.Observer` ([Observing calls](#observing-calls)). Nothing else arrapi exports takes or returns one, so a client you do not observe needs no httpclient import.
 
 ## Detection

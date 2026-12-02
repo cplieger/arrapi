@@ -138,7 +138,7 @@ func (c *Client) send(ctx context.Context, a *attempt) (Meta, Result) {
 		err = c.leaving(fmt.Errorf("arrapi: build request %s: %w", t.path, httpclient.LogSafeError(err)))
 		return Meta{}, Result{Err: err, Path: t.path, Verdict: VerdictTransport, Next: NextDone}
 	}
-	req.Header.Set(headerAPIKey, string(c.key))
+	req.Header.Set(headerAPIKey, c.key.Reveal())
 	req.Header.Set("User-Agent", userAgent)
 	client := c.data
 	if a.call == CallMutation {

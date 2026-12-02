@@ -1,7 +1,34 @@
 package arrapi
 
-// APIKey is a server's API key, sent as X-Api-Key.
+import (
+	"fmt"
+	"io"
+	"log/slog"
+
+	"github.com/cplieger/go/masked"
+)
+
+// APIKey is a server's API key, sent as X-Api-Key. Every printing route renders the
+// redaction text, or "" for the empty key; a string conversion is the only route to
+// the key, and its JSON form is the key itself.
 type APIKey string
+
+// redactedText is masked's rendering of a secret, so a change of that text in masked
+// reaches arrapi.
+func (k APIKey) redactedText() string { return masked.NewSecret(string(k)).LogValue().String() }
+
+// String renders the redaction text.
+func (k APIKey) String() string { return k.redactedText() }
+
+// GoString renders the redaction text.
+func (k APIKey) GoString() string { return k.redactedText() }
+
+// Format renders the redaction text for every verb fmt routes here, so a holder
+// printed with any verb carries no key.
+func (k APIKey) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, k.redactedText()) }
+
+// LogValue renders the redaction text.
+func (k APIKey) LogValue() slog.Value { return slog.StringValue(k.redactedText()) }
 
 // API is the wire generation a client reads.
 type API string

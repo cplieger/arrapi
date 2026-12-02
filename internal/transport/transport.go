@@ -14,6 +14,7 @@ import (
 
 	"github.com/cplieger/arrapi/v3"
 	"github.com/cplieger/go/httpclient"
+	"github.com/cplieger/go/masked"
 )
 
 const (
@@ -30,7 +31,7 @@ type Client struct {
 	// afterCompare, set only by internal tests before the client sends, runs between
 	// the observer's comparison of an answer with the State and its store or anchor.
 	afterCompare func()
-	key          arrapi.APIKey
+	key          masked.Secret
 	base         string // the configured base URL without a trailing slash
 	basePath     string // its escaped path without a trailing slash
 	origin       string // scheme://host[:port] of base, presented
@@ -47,7 +48,7 @@ func New(baseURL string, key arrapi.APIKey, cfg Config) (*Client, error) {
 		return nil, err
 	}
 	c := &Client{
-		key:      key,
+		key:      masked.NewSecret(string(key)),
 		base:     strings.TrimRight(baseURL, "/"),
 		basePath: strings.TrimRight(u.EscapedPath(), "/"),
 		cfg:      cfg.resolved(),
