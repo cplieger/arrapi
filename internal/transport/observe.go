@@ -15,15 +15,16 @@ import (
 // that called client.Do owns every field but the two connection witnesses, which
 // net/http/httptrace may set from another goroutine.
 type tag struct {
-	det       *Detection // a data request's or command's detection
-	run       *ProbeRun  // a probe's run
-	rec       *redirectRecord
-	path      string // the attempt's path as errors and the State carry it (attempt.shown)
-	admitted  uint64 // the epoch the send check admits the attempt at
-	selfMark  uint64 // the self mark the attempt holds while it equals admitted
-	gotten    atomic.Bool
-	delivered atomic.Bool
-	left      bool // a request of the attempt was handed to the next RoundTripper
+	det        *Detection // a data request's or command's detection
+	run        *ProbeRun  // a probe's run
+	rec        *redirectRecord
+	path       string // the attempt's path as errors and the State carry it (attempt.shown)
+	admitted   uint64 // the epoch the send check admits the attempt at
+	selfMark   uint64 // the self mark the attempt holds while it equals admitted
+	gotten     atomic.Bool
+	delivered  atomic.Bool
+	left       bool // a request of the attempt was handed to the next RoundTripper
+	dispatched bool // the attempt reached dispatch, so the call's budget charges it (Result.Sent)
 }
 
 // trace witnesses whether net/http got a connection for a request of the attempt.
@@ -101,8 +102,12 @@ func (o *observer) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	if err := req.Context().Err(); err != nil {
 		// Returned here rather than by net/http's own context check, which fires
-		// before getConn and so leaves no httptrace event to read it from.
+		// before getConn and so leaves no httptrace event to read it from. The
+		// attempt reached dispatch and its own bound ended it, so it is charged: a
+		// retry the budget leaves uncharged never exhausts while the caller's
+		// context is alive.
 		closeBody(req)
+		t.dispatched = true
 		return nil, err
 	}
 	if !t.unanchoredProbe() {
@@ -115,7 +120,7 @@ func (o *observer) RoundTrip(req *http.Request) (*http.Response, error) {
 	if t.left && t.rec != nil {
 		t.rec.forwarded = true
 	}
-	t.left = true
+	t.left, t.dispatched = true, true
 	resp, err := o.next.RoundTrip(req)
 	if err != nil {
 		return nil, err

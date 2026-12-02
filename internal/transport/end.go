@@ -155,7 +155,7 @@ func (c *Client) send(ctx context.Context, a *attempt) (Meta, Result) {
 	}
 	sent := t.sent()
 	verdict, next := Decide(sent, a.call, end)
-	r := Result{Path: t.path, Verdict: verdict, Next: next, Sent: t.left, SelfMark: t.heldSelfMark()}
+	r := Result{Path: t.path, Verdict: verdict, Next: next, Sent: t.dispatched, SelfMark: t.heldSelfMark()}
 	switch verdict {
 	case VerdictAccept:
 		if a.call == CallMutation {
