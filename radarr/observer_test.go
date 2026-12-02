@@ -1,12 +1,14 @@
 package radarr
 
 import (
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/cplieger/arrapi/v3"
 	"github.com/cplieger/go/httpclient"
 )
 
@@ -131,5 +133,35 @@ func TestObserverNeverRendersTheKey(t *testing.T) {
 		if o.Err != nil && strings.Contains(o.Err.Error(), string(testKey)) {
 			t.Errorf("outcome error = %q, want no key", o.Err)
 		}
+	}
+}
+
+// TestObserverReadsTheCommandVerdict pins that a command's verdict reaches an
+// observer's records: httpclient.LogSafeError keeps every branch of the join, so the
+// last Attempt.Err and the Outcome.Err both answer errors.Is, while Attempt.Cause
+// still names the refused connection. No record field carries it.
+func TestObserverReadsTheCommandVerdict(t *testing.T) {
+	f := newFake().radarr(vRadarr)
+	w := &watcher{}
+	d := &refusingDialer{}
+	// The command's own detection answers first and trips the dialer on its last
+	// probe, so the refused dial the records carry is the command's.
+	f.on("GET /api/v3/system/status", then(func() { d.refuse.Store(true) }, ans(200, vRadarr, statusBody("Radarr", vRadarr))))
+	c := liveClient(t, f, WithHTTPClient(d.client()), WithObserver(w.observer()))
+	if err := c.RescanMovie(t.Context(), 7); !errors.Is(err, arrapi.ErrCommandNotSent) {
+		t.Fatalf("RescanMovie = %v, want ErrCommandNotSent", err)
+	}
+	if len(w.attempts) == 0 || len(w.outcomes) == 0 {
+		t.Fatal("the command reported no attempt or no outcome")
+	}
+	last := w.attempts[len(w.attempts)-1]
+	if !errors.Is(last.Err, arrapi.ErrCommandNotSent) {
+		t.Errorf("Attempt.Err = %v, want ErrCommandNotSent", last.Err)
+	}
+	if last.Cause != httpclient.CauseRefused {
+		t.Errorf("Attempt.Cause = %v, want CauseRefused, which the join keeps reachable", last.Cause)
+	}
+	if o := w.outcomes[len(w.outcomes)-1]; !errors.Is(o.Err, arrapi.ErrCommandNotSent) {
+		t.Errorf("Outcome.Err = %v, want ErrCommandNotSent", o.Err)
 	}
 }

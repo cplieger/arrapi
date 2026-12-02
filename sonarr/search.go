@@ -16,8 +16,8 @@ var (
 
 // SeriesSearch asks Sonarr to search its indexers for the series' wanted episodes, in
 // its monitored seasons, and grab what the series' quality profile accepts. It is sent
-// as RescanSeries is, at most once, so an unattributable 2xx wraps
-// arrapi.ErrCommandOutcomeUnknown. It returns the id of the command that runs the
+// as RescanSeries is, at most once, so it carries the same two verdicts on whether the
+// server may have run it. It returns the id of the command that runs the
 // search (an equal one's when already queued or running), or 0 when the accepted answer
 // held no command id of 1 or more, which the client's logger records. A seriesID below
 // 1 is refused before any request.

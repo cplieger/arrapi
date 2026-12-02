@@ -25,6 +25,7 @@ type End struct {
 	Code      int  // EndAnswer: the answer's status
 	Transient bool // EndTransport: httpclient.IsTransient of the safe error
 	HopFailed bool // EndTransport: a header-less 301, 302, 303, 307 or 308 whose hop failed marked the detection stale; never set for an unanchored probe
+	Unsent    bool // EndNotSent, EndTransport: no request byte of the attempt was written
 }
 
 // endKind is the kind of an attempt's terminal outcome. Callers name its values,

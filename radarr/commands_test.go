@@ -428,3 +428,28 @@ func TestCommandNotSentAfterContradiction(t *testing.T) {
 		})
 	}
 }
+
+// TestCommandNotSentOnARefusedDial pins the certainly-not-sent verdict through the
+// public API: a command whose dial never connected provably never left the client, so
+// the sibling verdict stays silent and the server received nothing.
+func TestCommandNotSentOnARefusedDial(t *testing.T) {
+	for _, name := range []string{"RescanMovie", "Grab"} {
+		t.Run(name, func(t *testing.T) {
+			cmd := commands[name]
+			f := newFake().radarr(vRadarr)
+			d := &refusingDialer{}
+			// The command's own detection answers first and trips the dialer on its
+			// last probe, so the refused dial under test is the command's.
+			f.on("GET /api/v3/system/status", then(func() { d.refuse.Store(true) }, ans(200, vRadarr, statusBody("Radarr", vRadarr))))
+			c := liveClient(t, f, WithHTTPClient(d.client()))
+			if _, err := cmd.send(t.Context(), c); !errors.Is(err, arrapi.ErrCommandNotSent) {
+				t.Fatalf("%s = %v, want ErrCommandNotSent", name, err)
+			} else if errors.Is(err, arrapi.ErrCommandOutcomeUnknown) {
+				t.Errorf("%s = %v, which also reads as an unknown outcome", name, err)
+			}
+			if n := count(f, cmd.route()); n != 0 {
+				t.Errorf("the server received %d commands, want none", n)
+			}
+		})
+	}
+}

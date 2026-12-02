@@ -1,8 +1,6 @@
 package sonarr
 
 import (
-	"log/slog"
-	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -69,17 +67,4 @@ func TestTwoClientsKeepTheirOwnDetection(t *testing.T) {
 		t.Fatalf("other client's Series: %v", err)
 	}
 	wantRequests(t, f5, v5Series)
-}
-
-// liveClient returns a Client of f served by an httptest.Server.
-func liveClient(t *testing.T, f *fake) *Client {
-	t.Helper()
-	srv := httptest.NewServer(f)
-	t.Cleanup(srv.Close)
-	c, err := New(srv.URL, testKey, WithLogger(slog.New(slog.DiscardHandler)))
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	t.Cleanup(c.Close)
-	return c
 }
