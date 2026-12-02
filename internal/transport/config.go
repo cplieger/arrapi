@@ -4,17 +4,20 @@ import (
 	"log/slog"
 	"net/http"
 	"time"
+
+	"github.com/cplieger/go/httpclient"
 )
 
 // Config is the resolved client configuration the service packages' options fill.
 // New applies the defaults and clamps; the zero value is valid.
 type Config struct {
-	HTTPClient  *http.Client  // nil: the default pooled client with the redirect policy of redirect.go
-	Logger      *slog.Logger  // nil: slog.Default()
-	MaxAttempts int           // < 1: the default 3
-	BaseDelay   time.Duration // <= 0: 1s
-	Timeout     time.Duration // <= 0: 120s
-	LogErrText  bool          // a record's error attribute is the error's text; false: its class
+	HTTPClient  *http.Client        // nil: the default pooled client with the redirect policy of redirect.go
+	Logger      *slog.Logger        // nil: slog.Default()
+	Observer    httpclient.Observer // the attempt loop reports each call's attempts and outcome to it; the zero value reports nothing
+	MaxAttempts int                 // < 1: the default 3
+	BaseDelay   time.Duration       // <= 0: 1s
+	Timeout     time.Duration       // <= 0: 120s
+	LogErrText  bool                // a record's error attribute is the error's text; false: its class
 }
 
 const (

@@ -1,0 +1,342 @@
+package sonarr
+
+import (
+	"log/slog"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/cplieger/arrapi/v3"
+	"github.com/cplieger/go/httpclient"
+)
+
+// watcher records what the calls under test reported, in order.
+type watcher struct {
+	attempts []httpclient.Attempt
+	outcomes []httpclient.Outcome
+	mu       sync.Mutex
+}
+
+func (w *watcher) observer() httpclient.Observer {
+	return httpclient.Observer{
+		Attempt: func(a httpclient.Attempt) {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			w.attempts = append(w.attempts, a)
+		},
+		Outcome: func(o httpclient.Outcome) {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			w.outcomes = append(w.outcomes, o)
+		},
+	}
+}
+
+// numbers is the Number of each attempt reported, in order.
+func (w *watcher) numbers() []int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	out := make([]int, 0, len(w.attempts))
+	for _, a := range w.attempts {
+		out = append(out, a.Number)
+	}
+	return out
+}
+
+// calls is the Attempts of each outcome reported, in order: one entry per call.
+func (w *watcher) calls() []int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	out := make([]int, 0, len(w.outcomes))
+	for _, o := range w.outcomes {
+		out = append(out, o.Attempts)
+	}
+	return out
+}
+
+func (w *watcher) lastOutcome(t *testing.T) httpclient.Outcome {
+	t.Helper()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if len(w.outcomes) == 0 {
+		t.Fatal("no call was reported")
+	}
+	return w.outcomes[len(w.outcomes)-1]
+}
+
+// checkOpts are the options a Check in these tests runs with: f as its transport and
+// o as its observer.
+func checkOpts(f *fake, o httpclient.Observer) []Option {
+	return []Option{
+		WithHTTPClient(&http.Client{Transport: f}),
+		WithLogger(slog.New(slog.DiscardHandler)),
+		WithObserver(o),
+	}
+}
+
+// TestObserverNumbersAttemptsPerArrapiCall pins the whole point of WithObserver: a
+// read arrapi retried is one call of two attempts, numbered 1 and 2, while an observer
+// on the caller's own transport sees each HTTP try as a call of its own, attempt 1 of
+// 1. Each detection probe is a call too, and installing arrapi's observer does not
+// stop the caller's.
+func TestObserverNumbersAttemptsPerArrapiCall(t *testing.T) {
+	f := newFake().sonarr4(v4)
+	f.on(v4Series, ans(503, v4, ""), ans(200, v4, v4SeriesList))
+	arr, tr := &watcher{}, &watcher{}
+	// MaxAttempts -1 is httpclient's try-once, so only arrapi's loop retries and the
+	// two observers see the same four round trips.
+	caller := &http.Client{Transport: httpclient.NewRetryRoundTripper(f, httpclient.TransportConfig{
+		Observer: tr.observer(), MaxAttempts: -1,
+	})}
+	c := newClient(t, f, WithHTTPClient(caller), WithObserver(arr.observer()))
+
+	got, err := c.Series(t.Context())
+	if err != nil {
+		t.Fatalf("Series: %v", err)
+	}
+	wantTitle(t, got, "Sonarr Four Show")
+	wantRequests(t, f, join(detectV4, []string{v4Series, v4Series})...)
+
+	// Two probes of one attempt each, then the read's two.
+	if want := []int{1, 1, 2}; !slices.Equal(arr.calls(), want) {
+		t.Errorf("arrapi calls = %v attempts each, want %v", arr.calls(), want)
+	}
+	if want := []int{1, 1, 1, 2}; !slices.Equal(arr.numbers(), want) {
+		t.Errorf("arrapi attempt numbers = %v, want %v", arr.numbers(), want)
+	}
+	if want := []int{1, 1, 1, 1}; !slices.Equal(tr.calls(), want) {
+		t.Errorf("transport calls = %v attempts each, want one try each: %v", tr.calls(), want)
+	}
+	if want := []int{1, 1, 1, 1}; !slices.Equal(tr.numbers(), want) {
+		t.Errorf("transport attempt numbers = %v, want %v", tr.numbers(), want)
+	}
+	if o := arr.outcomes[2]; o.Err != nil {
+		t.Errorf("the read's Outcome.Err = %v, want nil", o.Err)
+	}
+	if a := arr.attempts[2]; a.Status != http.StatusServiceUnavailable || a.Err == nil || a.Wait == 0 {
+		t.Errorf("the read's first attempt = %+v, want a 503, its error and the wait before the retry", a)
+	}
+	// A succeeded attempt carries no status, as httpclient.Do's own does.
+	if a := arr.attempts[3]; a.Status != 0 || a.Err != nil || a.Wait != 0 {
+		t.Errorf("the read's second attempt = %+v, want no status, no error and no wait", a)
+	}
+}
+
+// TestObserverProbeReportsItsAnswer pins that each detection probe reports as the
+// outbound call it is, and that a probe whose answer was accepted carries no status,
+// as httpclient.Do's own success does.
+func TestObserverProbeReportsItsAnswer(t *testing.T) {
+	f := newFake().sonarr5(v5)
+	w := &watcher{}
+	c := newClient(t, f, WithObserver(w.observer()))
+	if _, err := c.Info(t.Context()); err != nil {
+		t.Fatalf("Info: %v", err)
+	}
+	wantRequests(t, f, detectV5...)
+	if want := []int{1, 1}; !slices.Equal(w.calls(), want) {
+		t.Errorf("calls = %v attempts each, want one probe call per arm: %v", w.calls(), want)
+	}
+	for i, a := range w.attempts {
+		if a.Err != nil || a.Status != 0 {
+			t.Errorf("probe %d = %+v, want an accepted answer, which carries no status", i, a)
+		}
+	}
+}
+
+// TestObserverRetriedProbeReportsItsStatus pins that a probe arrapi retried is one
+// call of two attempts, the first carrying the status and the error its answer came
+// with and the wait before the retry. A read's detection retries a transient probe
+// answer under the client's attempt budget, where Info sends each probe once.
+func TestObserverRetriedProbeReportsItsStatus(t *testing.T) {
+	f := newFake().sonarr4(v4)
+	f.on("GET /api", ans(503, v4, ""), ans(200, v4, apiBody("v3")))
+	w := &watcher{}
+	c := newClient(t, f, WithObserver(w.observer()))
+
+	if _, err := c.Series(t.Context()); err != nil {
+		t.Fatalf("Series: %v", err)
+	}
+	wantRequests(t, f, join([]string{"GET /api"}, detectV4, []string{v4Series})...)
+	if want := []int{2, 1, 1}; !slices.Equal(w.calls(), want) {
+		t.Errorf("calls = %v attempts each, want the retried probe, the status probe and the read: %v", w.calls(), want)
+	}
+	if want := []int{1, 2, 1, 1}; !slices.Equal(w.numbers(), want) {
+		t.Errorf("attempt numbers = %v, want %v", w.numbers(), want)
+	}
+	if a := w.attempts[0]; a.Status != http.StatusServiceUnavailable || a.Err == nil || a.Wait == 0 {
+		t.Errorf("the probe's first attempt = %+v, want the 503, its error and the wait before the retry", a)
+	}
+	if o := w.outcomes[0]; o.Attempts != 2 || o.Err != nil {
+		t.Errorf("the probe's outcome = %+v, want two attempts and no error: the retry answered", o)
+	}
+}
+
+// TestObserverRefusedProbeReportsNoError pins the record of a probe arrapi refused
+// after reading its answer: the checks run on an answer the probe accepted, so the
+// call is reported as the success it was while the method fails.
+func TestObserverRefusedProbeReportsNoError(t *testing.T) {
+	f := newFake().sonarr4(v4)
+	f.on("GET /api/v3/system/status", ans(200, v4, statusBody("Radarr", vRadarr)))
+	w := &watcher{}
+	c := newClient(t, f, WithObserver(w.observer()))
+
+	_, err := c.Info(t.Context())
+	wantUnsupported(t, err, arrapi.ReasonWrongApp)
+	wantRequests(t, f, detectV4...)
+	if want := []int{1, 1}; !slices.Equal(w.calls(), want) {
+		t.Errorf("calls = %v attempts each, want one probe call per arm: %v", w.calls(), want)
+	}
+	for i, o := range w.outcomes {
+		if o.Err != nil {
+			t.Errorf("probe call %d outcome = %+v, want no error: the server answered it", i, o)
+		}
+	}
+	for i, a := range w.attempts {
+		if a.Err != nil || a.Status != 0 {
+			t.Errorf("probe %d = %+v, want an accepted answer, which carries no status", i, a)
+		}
+	}
+}
+
+// TestObserverCallSendingNothingReportsNothing pins that a call ended before any
+// request reports no Outcome at all, rather than one with no attempt.
+func TestObserverCallSendingNothingReportsNothing(t *testing.T) {
+	tests := []struct {
+		call func(*testing.T, *fake, httpclient.Observer) error
+		name string
+	}{
+		{
+			name: "Check refuses the key",
+			call: func(t *testing.T, f *fake, o httpclient.Observer) error {
+				_, err := Check(t.Context(), fakeBase, "a+b", checkOpts(f, o)...)
+				return err
+			},
+		},
+		{
+			name: "Check refuses the URL",
+			call: func(t *testing.T, f *fake, o httpclient.Observer) error {
+				_, err := Check(t.Context(), "sonarr.test", testKey, checkOpts(f, o)...)
+				return err
+			},
+		},
+		{
+			name: "a search refuses its argument",
+			call: func(t *testing.T, f *fake, o httpclient.Observer) error {
+				_, err := newClient(t, f, WithObserver(o)).SeasonReleases(t.Context(), SeasonRef{SeriesID: 0, Number: 1})
+				return err
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFake().sonarr4(v4)
+			w := &watcher{}
+			if err := tc.call(t, f, w.observer()); err == nil {
+				t.Fatal("the call succeeded, want the refusal before any request")
+			}
+			if got := f.requests(); len(got) != 0 {
+				t.Errorf("requests = %q, want none", got)
+			}
+			if len(w.attempts) != 0 || len(w.outcomes) != 0 {
+				t.Errorf("records = %+v / %+v, want none: nothing was sent", w.attempts, w.outcomes)
+			}
+		})
+	}
+}
+
+// TestObserverSentOnceCallsReportOneAttempt pins Outcome.Attempts of 1 for a command
+// and for an interactive release search, both of which arrapi sends once and never
+// retries, so neither is reported with no attempt at all.
+func TestObserverSentOnceCallsReportOneAttempt(t *testing.T) {
+	const (
+		command = "POST /api/v3/command"
+		release = "GET /api/v3/release"
+	)
+	tests := []struct {
+		name  string
+		route string
+		call  func(*Client) error
+	}{
+		{
+			name: "a command", route: command,
+			call: func(c *Client) error { return c.RescanSeries(t.Context(), 7) },
+		},
+		{
+			name: "an interactive search", route: release,
+			call: func(c *Client) error {
+				_, err := c.SeasonReleases(t.Context(), SeasonRef{SeriesID: 7, Number: 1})
+				return err
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFake().sonarr4(v4)
+			// A 503 is the transient status a read would retry; neither of these is.
+			f.on(tc.route, ans(503, v4, ""))
+			w := &watcher{}
+			c := newClient(t, f, WithObserver(w.observer()))
+			if err := tc.call(c); err == nil {
+				t.Fatal("the call succeeded, want the 503")
+			}
+			if n := count(f, tc.route); n != 1 {
+				t.Errorf("%s sent %d times, want once", tc.route, n)
+			}
+			o := w.lastOutcome(t)
+			if o.Attempts != 1 || o.Err == nil {
+				t.Errorf("outcome = %+v, want one attempt and the call's error", o)
+			}
+			last := w.attempts[len(w.attempts)-1]
+			if last.Number != 1 || last.Status != http.StatusServiceUnavailable || last.Wait != 0 {
+				t.Errorf("attempt = %+v, want attempt 1, a 503 and no wait", last)
+			}
+		})
+	}
+}
+
+// TestObserverNeverRendersTheURLOrTheKey pins that no record reaches the observer
+// holding the request URL, which net/http's *url.Error carries, or the API key, which
+// a server can echo in an error body.
+func TestObserverNeverRendersTheURLOrTheKey(t *testing.T) {
+	tests := []struct {
+		name  string
+		step  step
+		carry string // the text the raw failure would render
+	}{
+		{name: "a failed dial renders no URL", step: dialFails, carry: "sonarr.test"},
+		{
+			name:  "an echoed key is redacted",
+			step:  ans(400, v4, `{"message":"unknown api key `+string(testKey)+`"}`),
+			carry: string(testKey),
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFake().sonarr4(v4)
+			f.on(v4Series, tc.step)
+			w := &watcher{}
+			c := newClient(t, f, WithObserver(w.observer()), WithMaxAttempts(1))
+			if _, err := c.Series(t.Context()); err == nil {
+				t.Fatal("Series succeeded, want the scripted failure")
+			}
+			if len(w.attempts) == 0 {
+				t.Fatal("no attempt was reported")
+			}
+			for _, a := range w.attempts {
+				if a.Err != nil && strings.Contains(a.Err.Error(), tc.carry) {
+					t.Errorf("attempt error = %q, want no %q", a.Err, tc.carry)
+				}
+			}
+			for _, o := range w.outcomes {
+				if o.Err != nil && strings.Contains(o.Err.Error(), tc.carry) {
+					t.Errorf("outcome error = %q, want no %q", o.Err, tc.carry)
+				}
+			}
+			if o := w.lastOutcome(t); o.Err == nil {
+				t.Error("the read's outcome carries no error")
+			}
+		})
+	}
+}

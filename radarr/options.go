@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/cplieger/arrapi/v3/internal/transport"
+	"github.com/cplieger/go/httpclient"
 )
 
 // Option configures a Client.
@@ -54,3 +55,15 @@ func WithLogger(l *slog.Logger) Option {
 // which can quote the server's message, an error answer's body or other text the
 // server sent, instead of its class; the default is false.
 func WithLoggedErrorText(on bool) Option { return func(o *options) { o.cfg.LogErrText = on } }
+
+// WithObserver reports each arrapi call to o as httpclient.Do reports its own: one
+// httpclient.Attempt per attempt, then one httpclient.Outcome. One call is one read,
+// command, interactive search or detection probe, and Attempt.Number counts within
+// it, so a call arrapi retried twice reports three attempts of one call. arrapi runs
+// its own retry loop, so an observer on the transport of a client passed to
+// WithHTTPClient sees each HTTP try as a call of its own; this option neither
+// replaces nor silences that one. o's funcs run on the calling goroutine and no
+// record holds the URL or the key; a nil func and the zero Observer report nothing.
+func WithObserver(o httpclient.Observer) Option {
+	return func(opt *options) { opt.cfg.Observer = o }
+}
