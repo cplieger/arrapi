@@ -136,16 +136,15 @@ func TestTransportErrorRendersOneLine(t *testing.T) {
 }
 
 func TestBuildRequestErrorCarriesNoURL(t *testing.T) {
-	const password = "pw-9c1e" // gitleaks:allow (fake password, redaction test fixture)
 	for name, path := range map[string]string{"invalid escape": "/api/v3/x%zz", "control byte": "/api/v3/x\x7f"} {
 		t.Run(name, func(t *testing.T) {
-			c := newClient(t, "http://user:"+password+"@sonarr:8989/sonarr", transport.Config{})
+			c := newClient(t, "http://sonarr:8989/sonarr", transport.Config{})
 			var out any
 			res := c.GetJSON(t.Context(), &transport.Detection{}, path, transport.MaxListBytes, &out)
 			if res.Err == nil {
 				t.Fatal("an unbuildable request returned no error")
 			}
-			assertChainClean(t, res.Err, password, "http://", "sonarr:8989")
+			assertChainClean(t, res.Err, string(testKey), "http://", "sonarr:8989")
 			if ue, ok := errors.AsType[*url.Error](res.Err); ok {
 				t.Errorf("a *url.Error survived: %v", ue)
 			}

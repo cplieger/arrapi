@@ -17,6 +17,7 @@ var (
 	errBaseURLAbsolute = errors.New("arrapi: baseURL must be an absolute http or https URL")
 	errBaseURLHost     = errors.New("arrapi: baseURL must have a host")
 	errBaseURLQuery    = errors.New("arrapi: baseURL must not carry a query or a fragment")
+	errBaseURLUserinfo = errors.New("arrapi: baseURL must not carry a user name or password: Sonarr and Radarr do not authenticate that way; remove the user info from the URL and pass the API key as the key argument")
 	errKeyEmpty        = errors.New("arrapi: key is empty")
 	errKeyAlphabet     = errors.New("arrapi: key may hold only letters, digits, '.', '_' and '-'")
 )
@@ -47,6 +48,9 @@ func validate(baseURL string, key arrapi.APIKey) (*url.URL, error) {
 	if strings.ContainsAny(baseURL, "?#") {
 		return nil, errBaseURLQuery
 	}
+	if u.User != nil {
+		return nil, errBaseURLUserinfo
+	}
 	if strings.TrimSpace(string(key)) == "" {
 		return nil, errKeyEmpty
 	}
@@ -54,6 +58,21 @@ func validate(baseURL string, key arrapi.APIKey) (*url.URL, error) {
 		return nil, errKeyAlphabet
 	}
 	return u, nil
+}
+
+// DropUserinfo returns baseURL with its user name and password removed, baseURL
+// unchanged when it carries none, and "" when it does not parse. The unchanged return
+// keeps every link built from a base URL without user info byte-identical.
+func DropUserinfo(baseURL string) string {
+	u, err := url.Parse(baseURL)
+	if err != nil {
+		return ""
+	}
+	if u.User == nil {
+		return baseURL
+	}
+	u.User = nil
+	return u.String()
 }
 
 // originOf renders scheme://host[:port] of u: no user info, and the port only when

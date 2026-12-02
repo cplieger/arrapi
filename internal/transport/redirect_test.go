@@ -318,6 +318,40 @@ func TestCallerPolicyStillRefusesMore(t *testing.T) {
 	}
 }
 
+// TestCallerPolicyRewritingTheURLIsRefused: a caller's CheckRedirect can rewrite
+// req.URL in place after arrapi's check has passed, and net/http forwards X-Api-Key on
+// the hop it then follows, so the origin is checked again once the hook returns.
+func TestCallerPolicyRewritingTheURLIsRefused(t *testing.T) {
+	other := newFake(t, reply(200, v4, `[]`))
+	elsewhere, err := url.Parse(crossHost(t, other) + "/api/v3/series")
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	f := newFake(t, nil)
+	hc := &http.Client{CheckRedirect: func(req *http.Request, _ []*http.Request) error {
+		*req.URL = *elsewhere
+		return nil
+	}}
+	c := newClient(t, f.srv.URL, transport.Config{HTTPClient: hc})
+	d := detect(t, c, f, v4)
+	f.set(redirectTo(302, "/moved/series", v4))
+	var out any
+	res := c.GetJSON(t.Context(), d, "/api/v3/series", transport.MaxListBytes, &out)
+	if res.Err == nil {
+		t.Fatal("the hop the caller's hook rewrote to another origin was followed")
+	}
+	assertRefused(t, res.Err, httpclient.RedirectOtherOrigin)
+	assertChainClean(t, res.Err, string(testKey))
+	if got := other.requests(); len(got) != 0 {
+		t.Errorf("the other origin saw %v", got)
+	}
+	for _, k := range other.seenKeys() {
+		if k != "" {
+			t.Errorf("the other origin received X-Api-Key %q", k)
+		}
+	}
+}
+
 // keepsKeyOnOrigin pins the redirect rule every read client gets, the exact origin of
 // RFC 6454 (scheme, host, effective port), and its hop cap, httpclient's default of 5
 // followed with the 6th refused.

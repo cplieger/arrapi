@@ -65,8 +65,10 @@ func (c *Client) GetByID(ctx context.Context, d *Detection, path string, out any
 // read into *out, at most limit bytes. Another media type, an empty body, or a body
 // over limit leaves *out nil and returns, as r.Err, an *arrapi.DecodeError or an
 // *arrapi.ResponseTooLargeError; VerdictAbsent, with a nil Err, is an attributed 404.
+// A file path embeds a name the server chose, so the path its errors and the State
+// carry is presented.
 func (c *Client) GetFile(ctx context.Context, d *Detection, path string, limit int64, mediaType string, out *[]byte) Result {
-	_, r := c.send(ctx, &attempt{call: CallReadByID, det: d, path: path, shown: stripQuery(path), method: http.MethodGet, media: mediaType, limit: limit, out: out})
+	_, r := c.send(ctx, &attempt{call: CallReadByID, det: d, path: path, shown: c.Present(stripQuery(path), ServerTextBytes), method: http.MethodGet, media: mediaType, limit: limit, out: out})
 	return r
 }
 

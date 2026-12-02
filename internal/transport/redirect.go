@@ -39,7 +39,12 @@ func readRedirectPolicy(caller func(*http.Request, []*http.Request) error) func(
 		if err := checkDefaultRedirect(req, via); err != nil {
 			return err
 		}
-		return caller(req, via)
+		if err := caller(req, via); err != nil {
+			return err
+		}
+		// A caller hook can rewrite req.URL in place, and net/http sends the hop it
+		// then follows with X-Api-Key.
+		return checkDefaultRedirect(req, via)
 	}
 }
 

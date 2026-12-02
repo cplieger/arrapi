@@ -42,3 +42,28 @@ func TestOptionsNilAndNonPositiveKeepDefaults(t *testing.T) {
 		t.Errorf("Config = %+v, want the defaults 3, 1s and 120s", cfg)
 	}
 }
+
+// TestNilOptionIsSkipped: a caller that builds its option slice conditionally can hold
+// a nil Option, which New and Check skip instead of panicking on.
+func TestNilOptionIsSkipped(t *testing.T) {
+	hc := &http.Client{Transport: newFake().radarr(vRadarr)}
+	t.Run("New", func(t *testing.T) {
+		c, err := New(fakeBase, testKey, WithHTTPClient(hc), nil, WithMaxAttempts(5))
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		t.Cleanup(c.Close)
+		if cfg := c.t.Config(); cfg.HTTPClient != hc || cfg.MaxAttempts != 5 {
+			t.Errorf("Config = %+v, want the options either side of the nil one applied", cfg)
+		}
+	})
+	t.Run("Check", func(t *testing.T) {
+		info, err := Check(t.Context(), fakeBase, testKey, WithHTTPClient(hc), nil, WithLogger(slog.New(slog.DiscardHandler)))
+		if err != nil {
+			t.Fatalf("Check: %v", err)
+		}
+		if info.Version != vRadarr {
+			t.Errorf("Info.Version = %q, want %q", info.Version, vRadarr)
+		}
+	})
+}

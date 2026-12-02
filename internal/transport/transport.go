@@ -37,10 +37,10 @@ type Client struct {
 	cfg          Config
 }
 
-// New validates baseURL (absolute http or https, a host, no query or fragment; a path
-// and user info are allowed) and key (not empty or whitespace; only letters, digits,
-// '.', '_' and '-'), and sends nothing. A validation error is one fixed sentence that
-// renders neither the URL nor the key.
+// New validates baseURL (absolute http or https, a host, no query or fragment, no user
+// name or password; a path is allowed) and key (not empty or whitespace; only letters,
+// digits, '.', '_' and '-'), and sends nothing. A validation error is one fixed
+// sentence that renders neither the URL nor the key.
 func New(baseURL string, key arrapi.APIKey, cfg Config) (*Client, error) {
 	u, err := validate(baseURL, key)
 	if err != nil {
@@ -76,12 +76,14 @@ func New(baseURL string, key arrapi.APIKey, cfg Config) (*Client, error) {
 }
 
 // pooledTransport is sized for a single server. The client it serves sets no
-// http.Client.Timeout: each attempt is bounded by its own context.
+// http.Client.Timeout: each attempt is bounded by its own context. It takes no Proxy,
+// the environment's included, because a proxy would carry the API key.
 func pooledTransport() *http.Transport {
 	return &http.Transport{
 		MaxIdleConns:        20,
 		MaxIdleConnsPerHost: 5,
 		IdleConnTimeout:     90 * time.Second,
+		TLSHandshakeTimeout: 10 * time.Second,
 	}
 }
 

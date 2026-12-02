@@ -18,7 +18,8 @@ func TestDefaultClientShape(t *testing.T) {
 			t.Fatalf("%s client Transport is %T, want the observer", name, hc.Transport)
 		}
 		pool, ok := obs.next.(*http.Transport)
-		if !ok || pool.MaxIdleConns != 20 || pool.MaxIdleConnsPerHost != 5 || pool.IdleConnTimeout != 90*time.Second {
+		if !ok || pool.MaxIdleConns != 20 || pool.MaxIdleConnsPerHost != 5 || pool.IdleConnTimeout != 90*time.Second ||
+			pool.TLSHandshakeTimeout != 10*time.Second || pool.Proxy != nil {
 			t.Errorf("%s client pool = %#v, want the pooled transport", name, obs.next)
 		}
 	}
