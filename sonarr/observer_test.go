@@ -1,6 +1,7 @@
 package sonarr
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -338,5 +339,35 @@ func TestObserverNeverRendersTheURLOrTheKey(t *testing.T) {
 				t.Error("the read's outcome carries no error")
 			}
 		})
+	}
+}
+
+// TestObserverReadsTheCommandVerdict pins that a command's verdict reaches an
+// observer's records: httpclient.LogSafeError keeps every branch of the join, so the
+// last Attempt.Err and the Outcome.Err both answer errors.Is, while Attempt.Cause
+// still names the refused connection. No record field carries it.
+func TestObserverReadsTheCommandVerdict(t *testing.T) {
+	f := newFake().sonarr4(v4)
+	w := &watcher{}
+	d := &refusingDialer{}
+	// The command's own detection answers first and trips the dialer on its last
+	// probe, so the refused dial the records carry is the command's.
+	f.on("GET /api/v3/system/status", then(func() { d.refuse.Store(true) }, ans(200, v4, statusBody("Sonarr", v4))))
+	c := liveClient(t, f, WithHTTPClient(d.client()), WithObserver(w.observer()))
+	if err := c.RescanSeries(t.Context(), 7); !errors.Is(err, arrapi.ErrCommandNotSent) {
+		t.Fatalf("RescanSeries = %v, want ErrCommandNotSent", err)
+	}
+	if len(w.attempts) == 0 {
+		t.Fatal("no attempt was reported")
+	}
+	last := w.attempts[len(w.attempts)-1]
+	if !errors.Is(last.Err, arrapi.ErrCommandNotSent) {
+		t.Errorf("Attempt.Err = %v, want ErrCommandNotSent", last.Err)
+	}
+	if last.Cause != httpclient.CauseRefused {
+		t.Errorf("Attempt.Cause = %v, want CauseRefused, which the join keeps reachable", last.Cause)
+	}
+	if o := w.lastOutcome(t); !errors.Is(o.Err, arrapi.ErrCommandNotSent) {
+		t.Errorf("Outcome.Err = %v, want ErrCommandNotSent", o.Err)
 	}
 }

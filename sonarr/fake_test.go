@@ -1,6 +1,7 @@
 package sonarr
 
 import (
+	"context"
 	"errors"
 	"io"
 	"log/slog"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -166,6 +168,42 @@ func redirectCode(code int, v, location string) step {
 // dialFails fails the request as a refused dial does.
 func dialFails(http.ResponseWriter, *http.Request) error {
 	return &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
+}
+
+// refusingDialer dials for real until refuse is set, after which every dial fails as
+// a refused connection does. It sits under net/http's own transport, which reports the
+// connection events arrapi's certainly-not-sent verdict rests on; dialFails replaces
+// the transport itself, so an attempt through it reports none.
+type refusingDialer struct{ refuse atomic.Bool }
+
+func (d *refusingDialer) client() *http.Client {
+	return &http.Client{Transport: &http.Transport{
+		DisableKeepAlives: true,
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if d.refuse.Load() {
+				return nil, &net.OpError{Op: "dial", Net: network, Err: syscall.ECONNREFUSED}
+			}
+			return (&net.Dialer{}).DialContext(ctx, network, addr)
+		},
+	}}
+}
+
+// liveClient serves f over a real listener and returns a client of it, with a 1 ms
+// backoff base and a discarding logger unless opts set others.
+func liveClient(t *testing.T, f *fake, opts ...Option) *Client {
+	t.Helper()
+	srv := httptest.NewServer(f)
+	t.Cleanup(srv.Close)
+	base := []Option{
+		WithBaseDelay(time.Millisecond),
+		WithLogger(slog.New(slog.DiscardHandler)),
+	}
+	c, err := New(srv.URL, testKey, append(base, opts...)...)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(c.Close)
+	return c
 }
 
 // held runs s once release is closed, or fails with the request's context.

@@ -665,3 +665,33 @@ func TestAttemptLoopRecords(t *testing.T) {
 		}
 	})
 }
+
+// TestAttemptLoopChargesAnUndispatchedAttempt pins the bound on an attempt whose own
+// timeout expired before the observer could dispatch it, with the caller's context
+// still alive: the budget charges it, so the call ends at MaxAttempts. A cancelled
+// caller context cannot stand in, since transient() ends such a call at once.
+func TestAttemptLoopChargesAnUndispatchedAttempt(t *testing.T) {
+	f := newFake()
+	serveSonarr4(f, v4)
+	c := newClient(t, f, transport.Config{MaxAttempts: 2, Timeout: time.Nanosecond, BaseDelay: time.Nanosecond})
+	own, _, _ := loopDetections()
+	var out []any
+	sends := 0
+	err := loop(t.Context(), budgetOf(c, AppSonarr), own, true,
+		func(ctx context.Context, d *transport.Detection) transport.Result {
+			if sends >= maxPasses {
+				return transport.Result{Verdict: transport.VerdictAccept, Next: transport.NextDone}
+			}
+			sends++
+			return c.GetJSON(ctx, d, series, transport.MaxListBytes, &out)
+		}, nil)
+	if err == nil {
+		t.Fatalf("the call succeeded after %d attempts, want the expired attempt's error", sends)
+	}
+	if t.Context().Err() != nil {
+		t.Error("the caller's context ended, so the case under test did not run")
+	}
+	if sends != 2 {
+		t.Errorf("attempts = %d, want the configured 2", sends)
+	}
+}

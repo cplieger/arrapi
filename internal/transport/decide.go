@@ -25,6 +25,7 @@ type End struct {
 	Code      int  // EndAnswer: the answer's status
 	Transient bool // EndTransport: httpclient.IsTransient of the safe error
 	HopFailed bool // EndTransport: a header-less 301, 302, 303, 307 or 308 whose hop failed marked the detection stale; never set for an unanchored probe
+	Unsent    bool // EndNotSent, EndTransport: no request byte of the attempt was written
 }
 
 // endKind is the kind of an attempt's terminal outcome. Callers name its values,
@@ -65,13 +66,15 @@ const (
 )
 
 // Result is one attempt's outcome. Err is the public error: nil on Accept and Absent,
-// except an accepted body over its cap or one that does not decode.
+// except an accepted body over its cap or one that does not decode. Sent is what the
+// call's retry budget charges, and is no proof that a request byte was written:
+// End.Unsent is that proof.
 type Result struct {
 	Err      error
 	Path     string // the attempt's path as its errors carry it
 	Verdict  Verdict
 	Next     Next
-	Sent     bool   // false when the send check refused the attempt's first request
+	Sent     bool   // the call's retry budget charges this attempt; false when arrapi refused it before, or could not build its request
 	SelfMark uint64 // the epoch the attempt's own header-less answer stored at its admitted epoch; 0 otherwise
 }
 

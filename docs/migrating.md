@@ -4,7 +4,7 @@ This page documents the changes a caller must act on when moving off `v3.2.0-dev
 
 ## Upgrading from v3.2.0-dev.20
 
-Five changes land together: a base URL may no longer carry credentials, an `arrapi.APIKey` no longer prints, a nil option is ignored instead of panicking, `WebURL` drops user info, and a redirect hook of yours can no longer move a request to another origin.
+Six changes land together: a base URL may no longer carry credentials, an `arrapi.APIKey` no longer prints, a failed command says whether the server may have run it, a nil option is ignored instead of panicking, `WebURL` drops user info, and a redirect hook of yours can no longer move a request to another origin.
 
 ### A base URL carrying a user name or password is refused
 
@@ -34,6 +34,29 @@ req.Header.Set("X-Api-Key", string(key)) // the key, where you mean it
 This reaches any caller that logs, prints or dumps a value holding the key. The JSON form does not change: `json.Marshal` of an `APIKey` still writes the key itself, and `json.Unmarshal` still reads it back, so a settings file an earlier version wrote still loads.
 
 Check: log a value holding your client's key at start-up and expect `[redacted]`.
+
+### A failed command says whether the server may have run it
+
+`arrapi.ErrCommandNotSent` is new. A command's error wraps it only when the request provably never left the client, so the command certainly did not run. `arrapi.ErrCommandOutcomeUnknown`, which already existed, covers every failure that may have reached the server.
+
+```go
+if _, err := c.RescanSeries(ctx, id); err != nil {
+	switch {
+	case errors.Is(err, arrapi.ErrCommandNotSent):
+		// certainly not run: send it again, or report the connection fault
+	case errors.Is(err, arrapi.ErrCommandOutcomeUnknown):
+		// may have run: do not send it again
+	}
+}
+```
+
+`ErrCommandOutcomeUnknown` now also covers a command answered with a 502 or 504 that carries no `X-Application-Version`, which it did not before. An intermediary writes those about an exchange it may have forwarded, so a caller that read such an answer as the server's own refusal, through its `*arrapi.StatusError`, takes the outcome-unknown path instead and must not send the command again.
+
+Each sentinel wraps the cause, so `errors.As` still reaches the `*arrapi.StatusError` or `*arrapi.ServerChangedError` underneath, and no read, by-id read or interactive search wraps either: a GET's repeat is safe. [Commands](request-behavior.md#commands) lists which failure gets which.
+
+Both verdicts answer for the command's own request. A command runs a fresh detection first, so a client pointed at a closed port fails in that detection and returns the probe's error, which carries neither sentinel.
+
+Check: pass `WithHTTPClient` an `*http.Client` on an `*http.Transport` that sets `DisableKeepAlives`, whose `DialContext` refuses connections once the detection's probe has answered, then expect `ErrCommandNotSent` from a rescan. Keep-alives have to be off, or the command reuses the connection the probe left in the transport's pool, dials nothing and reaches the server.
 
 ### A nil option is ignored
 

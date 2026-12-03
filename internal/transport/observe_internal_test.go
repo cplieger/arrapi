@@ -1,11 +1,15 @@
 package transport
 
 import (
+	"context"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 )
 
@@ -153,4 +157,76 @@ func TestUntaggedRequestIsNeverSent(t *testing.T) {
 	if err == nil || seen.Load() != 0 || !body.closed.Load() {
 		t.Errorf("RoundTrip = %v, server saw %d, body closed %v; want an error, nothing sent and the body closed", err, seen.Load(), body.closed.Load())
 	}
+}
+
+// refusedClient dials through net/http's own transport, which reports the httptrace
+// events the witness reads, and fails every dial as a refused connection does.
+func refusedClient() *http.Client {
+	return &http.Client{Transport: &http.Transport{
+		DialContext: func(_ context.Context, network, _ string) (net.Conn, error) {
+			return nil, &net.OpError{Op: "dial", Net: network, Err: syscall.ECONNREFUSED}
+		},
+	}}
+}
+
+// witness sends one command through c as send does, on a detection at the client's
+// own epoch, and returns the tag that watched it.
+func witness(ctx context.Context, t *testing.T, c *Client) *tag {
+	t.Helper()
+	tg := newTag("/api/v3/command", &Detection{Identity: Identity{App: "Sonarr", AppVersion: iv4}, Epoch: c.state.Load().Epoch}, nil)
+	req, err := http.NewRequestWithContext(httptrace.WithClientTrace(withTag(ctx, tg), tg.trace()), http.MethodPost, c.base+"/api/v3/command", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatalf("NewRequest: %v", err)
+	}
+	resp, _ := c.cmd.Do(req)
+	if resp != nil {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+	}
+	return tg
+}
+
+// TestUnsentWitnessesTheConnection pins the witness the certainly-not-sent verdict
+// rests on, independently of the error shape a command ends up carrying.
+func TestUnsentWitnessesTheConnection(t *testing.T) {
+	srv := httptest.NewServer(versioned(iv4, `{"id":7}`))
+	t.Cleanup(srv.Close)
+
+	t.Run("nothing was handed to the next RoundTripper", func(t *testing.T) {
+		c, err := New(srv.URL, "test-key", Config{})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		t.Cleanup(c.Close)
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		tg := witness(ctx, t, c)
+		if !tg.unsent() || tg.left {
+			t.Errorf("unsent() = %v with left %v, want true on a context canceled before dispatch", tg.unsent(), tg.left)
+		}
+	})
+
+	t.Run("a connection was asked for and never got", func(t *testing.T) {
+		c, err := New("http://sonarr.test:8989", "test-key", Config{HTTPClient: refusedClient()})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		t.Cleanup(c.Close)
+		tg := witness(t.Context(), t, c)
+		if !tg.unsent() || !tg.gotten.Load() || tg.delivered.Load() {
+			t.Errorf("unsent() = %v (gotten %v, delivered %v), want true on a refused dial", tg.unsent(), tg.gotten.Load(), tg.delivered.Load())
+		}
+	})
+
+	t.Run("an answered attempt", func(t *testing.T) {
+		c, err := New(srv.URL, "test-key", Config{})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		t.Cleanup(c.Close)
+		tg := witness(t.Context(), t, c)
+		if tg.unsent() || !tg.delivered.Load() {
+			t.Errorf("unsent() = %v (delivered %v), want false once a connection answered", tg.unsent(), tg.delivered.Load())
+		}
+	})
 }

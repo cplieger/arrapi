@@ -106,8 +106,8 @@ func (c *Client) releases(ctx context.Context, q releaseQuery) ([]Release, error
 // Grab asks Sonarr to grab one release from an interactive search it ran in the last
 // 30 minutes, named by the release's GUID and IndexerID, through Sonarr's own download
 // client and history. It runs a fresh detection, then sends the request at most once and
-// never through a redirect; a 2xx not attributable to the server wraps
-// arrapi.ErrCommandOutcomeUnknown. A refusal Sonarr explains is a *arrapi.GrabError
+// never through a redirect, with the same two verdicts as RescanSeries on whether Sonarr
+// may have grabbed it. A refusal Sonarr explains is a *arrapi.GrabError
 // whose Reason says why; Sonarr 5's GrabUnavailable message quotes Sonarr's download
 // error. A refusal's text is masked from the first magnet link it quotes to its end.
 // An empty guid or an indexerID below 1 is refused before any request.

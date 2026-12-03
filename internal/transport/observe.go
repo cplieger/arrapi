@@ -4,21 +4,47 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptrace"
+	"sync/atomic"
 
 	"github.com/cplieger/arrapi/v3"
 )
 
 // tag rides each attempt's context, which net/http copies onto every redirect hop,
 // so the observer can judge every request and response of the attempt. The goroutine
-// that called client.Do is the only one that touches it.
+// that called client.Do owns every field but the two connection witnesses, which
+// net/http/httptrace may set from another goroutine.
 type tag struct {
-	det      *Detection // a data request's or command's detection
-	run      *ProbeRun  // a probe's run
-	rec      *redirectRecord
-	path     string // the attempt's path as errors and the State carry it (attempt.shown)
-	admitted uint64 // the epoch the send check admits the attempt at
-	selfMark uint64 // the self mark the attempt holds while it equals admitted
-	left     bool   // a request of the attempt was handed to the next RoundTripper
+	det       *Detection // a data request's or command's detection
+	run       *ProbeRun  // a probe's run
+	rec       *redirectRecord
+	path      string // the attempt's path as errors and the State carry it (attempt.shown)
+	admitted  uint64 // the epoch the send check admits the attempt at
+	selfMark  uint64 // the self mark the attempt holds while it equals admitted
+	gotten    atomic.Bool
+	delivered atomic.Bool
+	left      bool // a request of the attempt was handed to the next RoundTripper
+	charged   bool // the call's retry budget charges this attempt (Result.Sent)
+}
+
+// trace witnesses whether net/http got a connection for a request of the attempt.
+// net/http calls both hooks inside Transport.getConn, which returns before roundTrip
+// does, so both witnesses are final once client.Do has returned.
+func (t *tag) trace() *httptrace.ClientTrace {
+	return &httptrace.ClientTrace{
+		GetConn: func(string) { t.gotten.Store(true) },
+		GotConn: func(httptrace.GotConnInfo) { t.delivered.Store(true) },
+	}
+}
+
+// unsent reports that no request byte of the attempt was written: either nothing was
+// handed to the next RoundTripper, or net/http asked for a connection and never got
+// one, and Request.write, the only writer of request bytes, runs only after getConn
+// succeeds. WroteRequest is not the witness: persistConn.roundTrip can return while
+// writeLoop is still writing, so its absence would be a race, not a proof. A
+// RoundTripper that reports no httptrace event is never certainly unsent.
+func (t *tag) unsent() bool {
+	return !t.left || (t.gotten.Load() && !t.delivered.Load())
 }
 
 // redirectRecord is the attempt's last 301, 302, 303, 307 or 308.
@@ -47,9 +73,9 @@ func (t *tag) unanchoredProbe() bool { return t.run != nil && !t.run.anchored }
 
 func (t *tag) holdsSelfMark() bool { return t.selfMark != 0 && t.selfMark == t.admitted }
 
-// sent is the Identity the attempt is judged against: its detection's, or its run's
+// sentOn is the Identity the attempt is judged against: its detection's, or its run's
 // running Identity.
-func (t *tag) sent() Identity {
+func (t *tag) sentOn() Identity {
 	if t.det != nil {
 		return t.det.Identity
 	}
@@ -74,17 +100,26 @@ func (o *observer) RoundTrip(req *http.Request) (*http.Response, error) {
 		closeBody(req)
 		return nil, errUntagged
 	}
+	if err := req.Context().Err(); err != nil {
+		// Returned here rather than by net/http's own context check, which fires
+		// before getConn and so leaves no httptrace event to read it from. The
+		// budget charges the attempt: a retry it leaves uncharged never exhausts
+		// while the caller's context is alive.
+		closeBody(req)
+		t.charged = true
+		return nil, err
+	}
 	if !t.unanchoredProbe() {
 		if s := o.c.state.Load(); s.Epoch != t.admitted {
 			closeBody(req)
 			t.rec = nil
-			return nil, &notSentError{err: o.c.ChangedError(s, t.sent().AppVersion)}
+			return nil, &notSentError{err: o.c.ChangedError(s, t.sentOn().AppVersion)}
 		}
 	}
 	if t.left && t.rec != nil {
 		t.rec.forwarded = true
 	}
-	t.left = true
+	t.left, t.charged = true, true
 	resp, err := o.next.RoundTrip(req)
 	if err != nil {
 		return nil, err

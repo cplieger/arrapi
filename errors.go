@@ -271,10 +271,22 @@ func (e *ServerChangedError) Unwrap() error {
 	return e.Status
 }
 
-// ErrCommandOutcomeUnknown is wrapped by a command's error when the server answered 2xx
-// but the answer cannot be attributed to the server the command was sent to: it may
-// have run, and it was not re-sent.
+// ErrCommandOutcomeUnknown is the fail-open verdict: it is wrapped by a command's
+// error when no answer came back attributed to the server the command was sent to and
+// nothing proves the request never left, so the command may have run, and it was not
+// re-sent. It covers a reply lost after the request went out, a write cut short, a
+// header-less 502 or 504, and an attempt through a caller's http.Client whose
+// RoundTripper reports no connection event, since no observation is not a proof. An
+// attributed non-success answer carries neither verdict: its *StatusError is the outcome.
 var ErrCommandOutcomeUnknown = errors.New("arrapi: the command's outcome is unknown and it was not re-sent")
+
+// ErrCommandNotSent is wrapped by a command's error only on positive proof that the
+// request never left the process, so the command certainly did not run: either nothing
+// was handed to a round tripper, or the connection hooks fired for a dial that produced
+// no connection. A request that may have reached the server is never classified this
+// way, however unlikely its delivery, and neither is one whose transport reported
+// nothing either way; ErrCommandOutcomeUnknown is both of those cases.
+var ErrCommandNotSent = errors.New("arrapi: the command was not sent")
 
 // CheckReason says what a failed connection check found to fix.
 type CheckReason int

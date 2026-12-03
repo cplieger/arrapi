@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"strings"
 
 	"github.com/cplieger/arrapi/v3"
@@ -132,7 +133,7 @@ func (c *Client) send(ctx context.Context, a *attempt) (Meta, Result) {
 	if a.body != nil {
 		body = bytes.NewReader(a.body)
 	}
-	req, err := http.NewRequestWithContext(withTag(actx, t), a.method, c.base+a.path, body)
+	req, err := http.NewRequestWithContext(httptrace.WithClientTrace(withTag(actx, t), t.trace()), a.method, c.base+a.path, body)
 	if err != nil {
 		// net/url's parse error quotes the whole URL, the key a caller-built path can carry included.
 		err = c.leaving(fmt.Errorf("arrapi: build request %s: %w", t.path, httpclient.LogSafeError(err)))
@@ -152,9 +153,9 @@ func (c *Client) send(ctx context.Context, a *attempt) (Meta, Result) {
 	if end.Kind == EndAnswer {
 		meta.AppVersion, meta.Major, _ = ParseAppVersion(end.Header)
 	}
-	sent := t.sent()
+	sent := t.sentOn()
 	verdict, next := Decide(sent, a.call, end)
-	r := Result{Path: t.path, Verdict: verdict, Next: next, Sent: t.left, SelfMark: t.heldSelfMark()}
+	r := Result{Path: t.path, Verdict: verdict, Next: next, Sent: t.charged, SelfMark: t.heldSelfMark()}
 	switch verdict {
 	case VerdictAccept:
 		if a.call == CallMutation {
@@ -171,7 +172,7 @@ func (c *Client) send(ctx context.Context, a *attempt) (Meta, Result) {
 	case VerdictAbsent:
 		discardBody(resp)
 	case VerdictStatus, VerdictUnidentified:
-		r.Err = c.capture(end.Code, resp, t.path, attributed(verdict, a.call))
+		r.Err = c.answerErr(a, verdict, end, resp, t.path)
 	case VerdictChanged:
 		r.Err = c.changed(sent, end, resp, t.path, isSuccess(a.call, end.Code))
 	case VerdictNoHeader:
@@ -185,9 +186,40 @@ func (c *Client) send(ctx context.Context, a *attempt) (Meta, Result) {
 		}
 		r.Err = fmt.Errorf("%w: %w", arrapi.ErrCommandOutcomeUnknown, cause)
 	case VerdictRefused, VerdictTransport:
-		r.Err = endErr
+		r.Err = commandScoped(a.call, end.Unsent, endErr)
 	}
 	return meta, r
+}
+
+// commandScoped wraps cause in a command's verdict on whether the server may have run
+// it: certainly not sent when the attempt proved no request byte was written, outcome
+// unknown otherwise. Only a command gets one, because only a command's repeat is
+// unsafe: a read, a by-id read and an interactive search are GETs, and their cause
+// leaves transport as it is.
+func commandScoped(call Call, unsent bool, cause error) error {
+	switch {
+	case call != CallMutation:
+		return cause
+	case unsent:
+		return fmt.Errorf("%w: %w", arrapi.ErrCommandNotSent, cause)
+	}
+	return fmt.Errorf("%w: %w", arrapi.ErrCommandOutcomeUnknown, cause)
+}
+
+// answerErr is a non-success answer's *arrapi.StatusError. A command's header-less 502
+// or 504 carries it under ErrCommandOutcomeUnknown, because an intermediary writes
+// those about an exchange it may have forwarded (RFC 9110 15.6.3 and 15.6.5).
+func (c *Client) answerErr(a *attempt, verdict Verdict, end End, resp *http.Response, path string) error {
+	err := c.capture(end.Code, resp, path, attributed(verdict, a.call))
+	if verdict == VerdictUnidentified && gatewayAnswer(end.Code) {
+		return commandScoped(a.call, false, err)
+	}
+	return err
+}
+
+// gatewayAnswer reports whether code is an intermediary's own answer.
+func gatewayAnswer(code int) bool {
+	return code == http.StatusBadGateway || code == http.StatusGatewayTimeout
 }
 
 // changed builds the error of an answer from another server version: a failure is
@@ -241,7 +273,7 @@ func (c *Client) endAttempt(ctx, actx context.Context, t *tag, resp *http.Respon
 		return End{Kind: EndAnswer, Code: resp.StatusCode, Header: resp.Header}, resp, nil
 	}
 	if ns, ok := errors.AsType[*notSentError](err); ok {
-		return End{Kind: EndNotSent}, nil, ns.err
+		return End{Kind: EndNotSent, Unsent: t.unsent()}, nil, ns.err
 	}
 	safe := c.safeDoError(t.path, err)
 	switch {
@@ -249,7 +281,7 @@ func (c *Client) endAttempt(ctx, actx context.Context, t *tag, resp *http.Respon
 		// net/http returns the closed 3xx with the policy's refusal, which is never
 		// worth sending again.
 		c.markRecorded(t)
-		return End{Kind: EndTransport}, nil, safe
+		return End{Kind: EndTransport, Unsent: t.unsent()}, nil, safe
 	case t.rec != nil && !t.rec.forwarded:
 		// net/http could not parse Location and discarded the redirect before the
 		// policy saw it: the recorded 3xx is the answer.
@@ -257,7 +289,7 @@ func (c *Client) endAttempt(ctx, actx context.Context, t *tag, resp *http.Respon
 		return End{Kind: EndAnswer, Code: t.rec.code, Header: t.rec.header}, nil, nil
 	}
 	marked := markAttemptTimeout(ctx, actx, safe)
-	end := End{Kind: EndTransport, Transient: transient(ctx, marked)}
+	end := End{Kind: EndTransport, Transient: transient(ctx, marked), Unsent: t.unsent()}
 	if t.rec != nil && c.markRecorded(t) {
 		end.HopFailed = true
 	}
