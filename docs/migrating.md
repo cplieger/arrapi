@@ -4,7 +4,7 @@ This page documents the changes a caller must act on when moving off `v3.2.0-dev
 
 ## Upgrading from v3.2.0-dev.20
 
-Four changes land together: a base URL may no longer carry credentials, a nil option is ignored instead of panicking, `WebURL` drops user info, and a redirect hook of yours can no longer move a request to another origin.
+Five changes land together: a base URL may no longer carry credentials, an `arrapi.APIKey` no longer prints, a nil option is ignored instead of panicking, `WebURL` drops user info, and a redirect hook of yours can no longer move a request to another origin.
 
 ### A base URL carrying a user name or password is refused
 
@@ -21,6 +21,19 @@ c, err := sonarr.New("https://sonarr.local:8989", key)
 This reaches any caller whose base URL comes from a value a person types, such as a settings field or a configuration file, because whatever is typed arrives here. Sonarr and Radarr authenticate with the API key alone, so no deployment needs the user info kept. The refusal names the fault and the remedy in words and renders no part of the URL, so a start-up log records no password.
 
 Check: start with a base URL shaped `https://user:pass@host` and expect construction to fail, with the password absent from the message your app shows.
+
+### An `arrapi.APIKey` prints `[redacted]`
+
+An `APIKey` renders `[redacted]` through every `fmt` verb, inside a struct that holds one, and through `slog`. A string conversion is the only route to the key.
+
+```go
+slog.Info("configured", "key", key)  // before: the key; now: [redacted]
+req.Header.Set("X-Api-Key", string(key)) // the key, where you mean it
+```
+
+This reaches any caller that logs, prints or dumps a value holding the key. The JSON form does not change: `json.Marshal` of an `APIKey` still writes the key itself, and `json.Unmarshal` still reads it back, so a settings file an earlier version wrote still loads.
+
+Check: log a value holding your client's key at start-up and expect `[redacted]`.
 
 ### A nil option is ignored
 
