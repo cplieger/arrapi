@@ -134,7 +134,7 @@ func (c *Client) send(ctx context.Context, a *attempt) (Meta, Result) {
 	}
 	req, err := http.NewRequestWithContext(withTag(actx, t), a.method, c.base+a.path, body)
 	if err != nil {
-		// net/url's parse error quotes the whole URL, the base's user info included.
+		// net/url's parse error quotes the whole URL, the key a caller-built path can carry included.
 		err = c.leaving(fmt.Errorf("arrapi: build request %s: %w", t.path, httpclient.LogSafeError(err)))
 		return Meta{}, Result{Err: err, Path: t.path, Verdict: VerdictTransport, Next: NextDone}
 	}

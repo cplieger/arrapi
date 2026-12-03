@@ -24,6 +24,8 @@ Consider [golift/starr](https://github.com/golift/starr) if you need to edit med
 go get github.com/cplieger/arrapi/v3@latest
 ```
 
+[Upgrading](docs/migrating.md) says what a caller moving off `v3.2.0-dev.20` must act on. Read it before you move a pin.
+
 ## Usage
 
 ```go
@@ -133,6 +135,7 @@ arrapi reads a library, checks the connection, queues rescans and searches, and 
 
 - [Request behavior](docs/request-behavior.md) is for callers who tune retries and timeouts, bring their own HTTP client, run behind a reverse proxy or log errors.
 - [Data types](docs/data-model.md) is for callers who read episode orders, audio languages, history, file revisions or web links.
+- [Upgrading](docs/migrating.md) is for callers moving off the dev tag it names.
 
 ## Contributing
 
