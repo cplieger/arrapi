@@ -33,7 +33,7 @@ func (c *Client) mask(s string) string {
 // occurrences flags every byte of text an occurrence of the key covers, or returns nil
 // when the key does not occur.
 func (c *Client) occurrences(text string) []bool {
-	key := string(c.key)
+	key := c.key.Reveal()
 	var hit []bool
 	for from := 0; ; from++ {
 		i := strings.Index(text[from:], key)
@@ -55,7 +55,7 @@ func (c *Client) occurrences(text string) []bool {
 // fragments into another. s only shrinks, so it ends.
 func (c *Client) purge(s string) string {
 	for c.containsKey(s) {
-		s = strings.ReplaceAll(s, string(c.key), "")
+		s = strings.ReplaceAll(s, c.key.Reveal(), "")
 	}
 	return s
 }
@@ -66,13 +66,13 @@ func (c *Client) purge(s string) string {
 //deadset:ignore DS1102 -- read only by the fixture recorder, internal/fixturegen and the sonarr and radarr record tests
 func (c *Client) ContainsKey(s string) bool { return c.containsKey(s) }
 
-func (c *Client) containsKey(s string) bool { return strings.Contains(s, string(c.key)) }
+func (c *Client) containsKey(s string) bool { return strings.Contains(s, c.key.Reveal()) }
 
 // Present is the bounded single-line presentation of server text, for an error, a
 // Detection, Info or a log attribute: at most limit bytes, holding no occurrence of the
 // client's key. It masks with the marker Body uses (redactErrorBody owns Body's
 // multi-line form) and caps last, so a key straddling the cap is already gone.
 func (c *Client) Present(s string, limit int) string {
-	text, _ := textsafe.RedactSingleLineCapped(s, limit, cutMarker, string(c.key))
+	text, _ := textsafe.RedactSingleLineCapped(s, limit, cutMarker, c.key.Reveal())
 	return c.purge(text)
 }

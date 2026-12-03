@@ -20,7 +20,7 @@ func (c *Client) cutMarked(s string, limit int) string {
 // prefix of the key. Redaction matches only whole occurrences, so a cut through a key
 // leaves such a prefix as the tail.
 func (c *Client) trimTrailingKeyPrefix(s string) string {
-	key := string(c.key)
+	key := c.key.Reveal()
 	for {
 		k := min(len(key)-1, len(s))
 		for k >= 1 && !strings.HasSuffix(s, key[:k]) {

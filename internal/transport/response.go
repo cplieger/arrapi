@@ -54,7 +54,7 @@ func (c *Client) capture(code int, resp *http.Response, path string, attributed 
 // reports that bytes past the window were dropped. The text is raw, never presented.
 func (c *Client) readErrorWindow(body io.ReadCloser) (raw string, lost bool, err error) {
 	defer body.Close()
-	window := maxErrorBodyBytes + len(c.key)
+	window := maxErrorBodyBytes + len(c.key.Reveal())
 	data, err := io.ReadAll(io.LimitReader(body, int64(window)+1))
 	if err != nil {
 		return "", false, err
