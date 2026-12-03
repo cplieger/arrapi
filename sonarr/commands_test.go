@@ -451,3 +451,23 @@ func TestCommandNotSentOnARefusedDial(t *testing.T) {
 		})
 	}
 }
+
+// TestCommandUnreachableFromTheStartCarriesNoVerdict pins the precondition the
+// Upgrading page states: a command detects first, so a client that cannot connect at
+// all returns the detection probe's error, which answers neither verdict.
+func TestCommandUnreachableFromTheStartCarriesNoVerdict(t *testing.T) {
+	f := newFake().sonarr4(v4)
+	d := &refusingDialer{}
+	d.refuse.Store(true)
+	c := liveClient(t, f, WithHTTPClient(d.client()))
+	_, err := commands["RescanSeries"].send(t.Context(), c)
+	if err == nil {
+		t.Fatal("RescanSeries succeeded, want the detection probe's error")
+	}
+	if errors.Is(err, arrapi.ErrCommandNotSent) {
+		t.Errorf("RescanSeries = %v, which reads as a verdict on the command", err)
+	}
+	if errors.Is(err, arrapi.ErrCommandOutcomeUnknown) {
+		t.Errorf("RescanSeries = %v, which reads as a verdict on the command", err)
+	}
+}
