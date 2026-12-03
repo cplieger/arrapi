@@ -16,6 +16,8 @@ func TestSeriesWebURL(t *testing.T) {
 		{"dot-dot slug neutralized", "..", "https://sonarr.example.com", "https://sonarr.example.com/series/%2E%2E"},
 		{"single-dot slug neutralized", ".", "https://sonarr.example.com", "https://sonarr.example.com/series/%2E"},
 		{"url metacharacters in slug escaped", `a?b#c d"<`, "https://sonarr.example.com", "https://sonarr.example.com/series/a%3Fb%23c%20d%22%3C"},
+		{"user info dropped from the base", "the-show", "https://u:p@sonarr.example.com", "https://sonarr.example.com/series/the-show"},
+		{"unparseable base yields no link", "the-show", "http://exa%mple.com", ""},
 		{"empty base yields no link", "the-show", "", ""},
 		{"empty slug yields no link", "", "https://sonarr.example.com", ""},
 		{"empty base and slug yields no link", "", "", ""},

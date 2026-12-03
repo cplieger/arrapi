@@ -17,6 +17,9 @@ import (
 func Check(ctx context.Context, baseURL string, key arrapi.APIKey, opts ...Option) (Info, error) {
 	var o options
 	for _, opt := range opts {
+		if opt == nil {
+			continue
+		}
 		opt(&o)
 	}
 	c, err := New(baseURL, key, opts...)

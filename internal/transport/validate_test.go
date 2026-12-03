@@ -2,6 +2,7 @@ package transport_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"strings"
 	"testing"
@@ -9,6 +10,8 @@ import (
 	"github.com/cplieger/arrapi/v3"
 	"github.com/cplieger/arrapi/v3/internal/transport"
 )
+
+const userinfoRefusal = "arrapi: baseURL must not carry a user name or password: Sonarr and Radarr do not authenticate that way; remove the user info from the URL and pass the API key as the key argument"
 
 func TestNewValidation(t *testing.T) {
 	tests := []struct {
@@ -21,7 +24,9 @@ func TestNewValidation(t *testing.T) {
 		{"valid https", "https://radarr.example.com", testKey, ""},
 		{"trailing slash", "http://sonarr:8989/", testKey, ""},
 		{"reverse-proxy subpath", "https://host.example.com/sonarr", testKey, ""},
-		{"user info", "https://user:pass@host.example.com", testKey, ""},
+		{"user info", "https://user:pass@host.example.com", testKey, userinfoRefusal},
+		{"user name only", "https://user@host.example.com", testKey, userinfoRefusal},
+		{"empty user info", "https://@host.example.com", testKey, userinfoRefusal},
 		{"missing scheme", "sonarr:8989", testKey, "arrapi: baseURL must be an absolute http or https URL"},
 		{"relative", "/sonarr", testKey, "arrapi: baseURL must be an absolute http or https URL"},
 		{"empty", "", testKey, "arrapi: baseURL must be an absolute http or https URL"},
@@ -126,6 +131,24 @@ func TestNewErrorNeverRendersURLOrKey(t *testing.T) {
 			assertChainClean(t, err, tc.secrets...)
 		})
 	}
+}
+
+// TestNewRefusesUserinfoWithoutRenderingIt: the refusal fires at start-up, where a
+// rendered password would land in a log, so no rendering of it may carry one.
+func TestNewRefusesUserinfoWithoutRenderingIt(t *testing.T) {
+	const password = "zq7-correct-horse" // gitleaks:allow (fake password, redaction test fixture)
+	c, err := transport.New("https://u:"+password+"@host.example.com:8443/sonarr", testKey, transport.Config{})
+	if err == nil {
+		t.Fatal("New succeeded for a base URL carrying user info")
+	}
+	if c != nil {
+		t.Error("New returned a client beside its error")
+	}
+	if err.Error() != userinfoRefusal {
+		t.Errorf("New error = %q, want %q", err.Error(), userinfoRefusal)
+	}
+	assertNoNeedle(t, "%v", fmt.Sprintf("%v", err), password, "host.example.com")
+	assertChainClean(t, err, password, "host.example.com")
 }
 
 func TestBaseURLTrimsTrailingSlash(t *testing.T) {

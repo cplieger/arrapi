@@ -9,7 +9,7 @@ import (
 	"github.com/cplieger/go/httpclient"
 )
 
-// Option configures a Client.
+// Option configures a Client. A nil Option is ignored.
 type Option func(*options)
 
 type options struct{ cfg transport.Config }

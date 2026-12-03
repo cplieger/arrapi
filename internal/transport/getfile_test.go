@@ -184,3 +184,22 @@ func TestGetFileOtherVerdicts(t *testing.T) {
 		})
 	}
 }
+
+// TestGetFileErrorPathIsPresented: a cover path is built from a server-sent file name,
+// so the path GetFile's errors and the State carry is presented, as Probe's is.
+func TestGetFileErrorPathIsPresented(t *testing.T) {
+	f := newFake(t, nil)
+	c := newClient(t, f.srv.URL, transport.Config{})
+	d := detect(t, c, f, v4)
+	f.set(serveFile("text/html; charset=utf-8", "<html>"))
+	var out []byte
+	r := c.GetFile(t.Context(), d, "/api/v3/mediacover/41/"+string(testKey)+".jpg", 1<<20, "image/jpeg", &out)
+	de, ok := errors.AsType[*arrapi.DecodeError](r.Err)
+	if !ok {
+		t.Fatalf("GetFile err = %v (verdict %v), want *arrapi.DecodeError", r.Err, r.Verdict)
+	}
+	if want := "/api/v3/mediacover/41/[redacted].jpg"; de.Path != want {
+		t.Errorf("DecodeError.Path = %q, want %q", de.Path, want)
+	}
+	assertChainClean(t, r.Err, string(testKey))
+}
