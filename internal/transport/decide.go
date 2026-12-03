@@ -72,7 +72,7 @@ type Result struct {
 	Path     string // the attempt's path as its errors carry it
 	Verdict  Verdict
 	Next     Next
-	Sent     bool   // false when the send check refused the attempt's first request
+	Sent     bool   // false when no request of the attempt was handed to the transport: the send check refused it, or its context was already done
 	SelfMark uint64 // the epoch the attempt's own header-less answer stored at its admitted epoch; 0 otherwise
 }
 
