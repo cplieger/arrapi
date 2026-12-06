@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/cplieger/arrapi/v3/internal/transport"
-	"github.com/cplieger/go/httpclient"
+	"github.com/cplieger/go/httpclient/v2"
 )
 
 // watcher records what the calls under test reported, in order.

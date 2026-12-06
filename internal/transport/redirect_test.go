@@ -19,7 +19,7 @@ import (
 
 	"github.com/cplieger/arrapi/v3/internal/transport"
 	"github.com/cplieger/arrapi/v3/sonarr"
-	"github.com/cplieger/go/httpclient"
+	"github.com/cplieger/go/httpclient/v2"
 )
 
 // crossHost returns f's URL under the name localhost: another origin, though the

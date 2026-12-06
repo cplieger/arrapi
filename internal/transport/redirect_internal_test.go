@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/arrapi/v3"
-	"github.com/cplieger/go/httpclient"
+	"github.com/cplieger/go/httpclient/v2"
 )
 
 // refuseEveryHop makes the default policy refuse every hop with an untyped error, so

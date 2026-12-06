@@ -4,7 +4,7 @@ import (
 	"errors"
 
 	"github.com/cplieger/arrapi/v3"
-	"github.com/cplieger/go/httpclient"
+	"github.com/cplieger/go/httpclient/v2"
 )
 
 // The error classes a record's error attribute carries by default: arrapi's own words,
