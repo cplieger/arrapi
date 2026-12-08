@@ -8,9 +8,11 @@ import (
 	"github.com/cplieger/go/masked"
 )
 
-// APIKey is a server's API key, sent as X-Api-Key. Every printing route renders the
-// redaction text, or "" for the empty key; a string conversion is the only route to
-// the key, and its JSON form is the key itself.
+// APIKey is a server's API key, sent as X-Api-Key. fmt and slog render the redaction
+// text, or "" for the empty key, for an APIKey and for one fmt reaches through an
+// exported field, a slice or a map. Two routes carry the key: fmt prints an unexported
+// field without calling its methods, and the JSON form is the key itself, so a struct
+// holding one that slog's JSONHandler logs carries it.
 type APIKey string
 
 // redactedText is masked's rendering of a secret, so a change of that text in masked
@@ -23,8 +25,7 @@ func (k APIKey) String() string { return k.redactedText() }
 // GoString renders the redaction text.
 func (k APIKey) GoString() string { return k.redactedText() }
 
-// Format renders the redaction text for every verb fmt routes here, so a holder
-// printed with any verb carries no key.
+// Format renders the redaction text for every verb fmt routes here.
 func (k APIKey) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, k.redactedText()) }
 
 // LogValue renders the redaction text.

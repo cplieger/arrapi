@@ -31,6 +31,9 @@ func TestAPIKeyRendersTheRedactionTextForEveryVerb(t *testing.T) {
 			for name, got := range map[string]string{
 				"the key alone":   fmt.Sprintf(format, key),
 				"a struct holder": fmt.Sprintf(format, holder),
+				"a pointer":       fmt.Sprintf(format, &holder),
+				"a slice":         fmt.Sprintf(format, []arrapi.APIKey{key}),
+				"a map":           fmt.Sprintf(format, map[string]arrapi.APIKey{"sonarr": key}),
 			} {
 				if strings.Contains(got, keyText) {
 					t.Errorf("%s rendered %q, which holds the key", name, got)
@@ -65,14 +68,40 @@ func TestAPIKeyPrintingMethodsRedact(t *testing.T) {
 }
 
 func TestAPIKeyLogsTheRedactionText(t *testing.T) {
-	var buf bytes.Buffer
-	slog.New(slog.NewTextHandler(&buf, nil)).Info("probe", "key", arrapi.APIKey(keyText))
-	got := buf.String()
-	if strings.Contains(got, keyText) {
-		t.Errorf("the record %q holds the key", got)
+	key := arrapi.APIKey(keyText)
+	text := func(b *bytes.Buffer) *slog.Logger { return slog.New(slog.NewTextHandler(b, nil)) }
+	for name, log := range map[string]func(*bytes.Buffer){
+		"the key, text handler":  func(b *bytes.Buffer) { text(b).Info("probe", "key", key) },
+		"the key, JSON handler":  func(b *bytes.Buffer) { slog.New(slog.NewJSONHandler(b, nil)).Info("probe", "key", key) },
+		"a struct, text handler": func(b *bytes.Buffer) { text(b).Info("probe", "holder", struct{ Key arrapi.APIKey }{Key: key}) },
+	} {
+		var buf bytes.Buffer
+		log(&buf)
+		got := buf.String()
+		if strings.Contains(got, keyText) {
+			t.Errorf("%s: the record %q holds the key", name, got)
+		}
+		if !strings.Contains(got, redactionText) {
+			t.Errorf("%s: the record %q carries no redaction text", name, got)
+		}
 	}
-	if !strings.Contains(got, redactionText) {
-		t.Errorf("the record %q carries no redaction text", got)
+}
+
+// TestAPIKeyRoutesThatCarryTheKey pins the two routes the APIKey godoc names as
+// carrying the key, so the documentation and the behaviour cannot drift apart.
+func TestAPIKeyRoutesThatCarryTheKey(t *testing.T) {
+	key := arrapi.APIKey(keyText)
+	type unexported struct{ key arrapi.APIKey }
+	var buf bytes.Buffer
+	slog.New(slog.NewJSONHandler(&buf, nil)).Info("probe", "holder", struct{ Key arrapi.APIKey }{Key: key})
+	for name, got := range map[string]string{
+		"an unexported field through %v":  fmt.Sprintf("%v", unexported{key: key}),
+		"an unexported field through %+v": fmt.Sprintf("%+v", unexported{key: key}),
+		"a struct through slog's JSON":    buf.String(),
+	} {
+		if !strings.Contains(got, keyText) {
+			t.Errorf("%s rendered %q without the key: update the APIKey godoc, README and docs", name, got)
+		}
 	}
 }
 

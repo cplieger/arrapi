@@ -319,6 +319,51 @@ func TestDetectUnknownGeneration(t *testing.T) {
 	})
 }
 
+// TestDetectOtherGenerationPathCarriesNoToken pins that the status path of an announced
+// generation arrapi does not declare reaches no error text, Path field or State as the
+// server's token, while the request still goes to the real path.
+func TestDetectOtherGenerationPathCarriesNoToken(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status step
+		header string
+	}{
+		"a web page":           {header: "6.0.0.1", status: ans(200, "6.0.0.1", "<!doctype html><html></html>")},
+		"a 500":                {header: "6.0.0.1", status: ans(500, "6.0.0.1", "")},
+		"a 404":                {header: "6.0.0.1", status: ans(404, "6.0.0.1", "")},
+		"no version header":    {status: ans(200, "", statusBody("Sonarr", "6.0.0.1"))},
+		"a status with no app": {header: "6.0.0.1", status: ans(200, "6.0.0.1", `{"version":"6.0.0.1"}`)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake()
+			f.on("GET /api", ans(200, tc.header, apiBodyNoDeprecated("v42")))
+			f.on("GET /api/v42/system/status", tc.status)
+			c := newClient(t, f, transport.Config{MaxAttempts: 1})
+			_, err := run(t, c, arrapi.AppSonarr)
+			if err == nil {
+				t.Fatal("walkArms succeeded, want an error")
+			}
+			wantRequests(t, f, "GET /api", "GET /api/v42/system/status")
+			if strings.Contains(err.Error(), "v42") {
+				t.Errorf("the error text %q renders the server's generation token", err)
+			}
+			var path string
+			if se, ok := errors.AsType[*arrapi.StatusError](err); ok {
+				path = se.Path
+			} else if ue, ok := errors.AsType[*arrapi.UnsupportedAPIError](err); ok {
+				path = ue.Path
+			} else {
+				t.Fatalf("err = %v (%T), want a *StatusError or an *UnsupportedAPIError", err, err)
+			}
+			if path != shownOtherStatus {
+				t.Errorf("the error's Path = %q, want %q", path, shownOtherStatus)
+			}
+			if p := c.State().Path; p != shownOtherStatus {
+				t.Errorf("State().Path = %q, want %q", p, shownOtherStatus)
+			}
+		})
+	}
+}
+
 func TestDetectSonarr3Unsupported(t *testing.T) {
 	t.Run("api readable", func(t *testing.T) {
 		f := newFake()

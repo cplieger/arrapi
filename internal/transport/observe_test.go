@@ -112,7 +112,7 @@ func TestObserveStoresOnlyOnContradiction(t *testing.T) {
 		f := newFake(t, reply(404, "", ``))
 		c := newClient(t, f.srv.URL, transport.Config{})
 		before := c.State()
-		_, res := c.Probe(t.Context(), transport.NewProbeRun(), "/api", &out)
+		_, res := c.Probe(t.Context(), transport.NewProbeRun(), "/api", "/api", &out)
 		if c.State() != before || res.Verdict != transport.VerdictStatus {
 			t.Errorf("State %+v (verdict %v), want it unchanged and VerdictStatus", c.State(), res.Verdict)
 		}
@@ -122,7 +122,7 @@ func TestObserveStoresOnlyOnContradiction(t *testing.T) {
 		c := newClient(t, f.srv.URL, transport.Config{})
 		d := detect(t, c, f, v4)
 		f.set(reply(500, "", ``))
-		_, res := c.Probe(t.Context(), transport.AnchoredRun(d), "/api/v3/system/status", &out)
+		_, res := c.Probe(t.Context(), transport.AnchoredRun(d), "/api/v3/system/status", "/api/v3/system/status", &out)
 		if s := c.State(); s.Epoch != d.Epoch+1 || s.AppVersion != "" || res.Next != transport.NextDone {
 			t.Errorf("State %+v, Next %v; want the epoch advanced with no version and NextDone", s, res.Next)
 		}
@@ -217,7 +217,7 @@ func TestSelfMarkAdmitsOnlyOwnRetry(t *testing.T) {
 		{"another call's answer naming the detection's version", func(t *testing.T, f *fake, c *transport.Client, _ *transport.Detection) {
 			f.set(reply(200, v4, `{}`))
 			var o any
-			c.Probe(t.Context(), transport.NewProbeRun(), "/api", &o)
+			c.Probe(t.Context(), transport.NewProbeRun(), "/api", "/api", &o)
 		}},
 		{"a failed run's MarkUnknown", func(_ *testing.T, _ *fake, c *transport.Client, _ *transport.Detection) {
 			c.MarkUnknown("/api/v3/system/status")
@@ -279,7 +279,7 @@ func TestSelfMarkAdmitsOnlyOwnRetry(t *testing.T) {
 		c.MarkUnknown("/x")
 		f.set(reply(200, v4, `{}`))
 		var o any
-		c.Probe(t.Context(), transport.NewProbeRun(), "/api", &o)
+		c.Probe(t.Context(), transport.NewProbeRun(), "/api", "/api", &o)
 		fresh := *d
 		fresh.Epoch = c.State().Epoch
 		c.Install(fresh.UnderSelfMark(fresh.Epoch))
@@ -460,7 +460,7 @@ func TestHeaderlessRedirectJudgedWhereTheCallEnds(t *testing.T) {
 	t.Run("a read's failed hop marks and goes fresh", func(t *testing.T) {
 		c := newClient(t, "http://sonarr:8989", transport.Config{HTTPClient: &http.Client{Transport: hopFails(v4)}})
 		r := transport.NewProbeRun()
-		c.Probe(t.Context(), r, "/api", &out)
+		c.Probe(t.Context(), r, "/api", "/api", &out)
 		epoch, _ := r.Anchor()
 		d := &transport.Detection{Identity: transport.Identity{App: "Sonarr", AppVersion: v4}, Epoch: epoch}
 		res := c.GetJSON(t.Context(), d, "/api/v3/series", transport.MaxListBytes, &out)
@@ -475,9 +475,9 @@ func TestHeaderlessRedirectJudgedWhereTheCallEnds(t *testing.T) {
 	t.Run("an anchored probe's failed hop marks at once", func(t *testing.T) {
 		c := newClient(t, "http://sonarr:8989", transport.Config{HTTPClient: &http.Client{Transport: hopFails(v4)}})
 		r := transport.NewProbeRun()
-		c.Probe(t.Context(), r, "/api", &out)
+		c.Probe(t.Context(), r, "/api", "/api", &out)
 		epoch, _ := r.Anchor()
-		_, res := c.Probe(t.Context(), r, "/api/v3/system/status", &out)
+		_, res := c.Probe(t.Context(), r, "/api/v3/system/status", "/api/v3/system/status", &out)
 		if s := c.State(); s.Epoch != epoch+1 || res.Next != transport.NextDone {
 			t.Errorf("State %+v, Next %v; want the mark and NextDone", s, res.Next)
 		}
@@ -485,7 +485,7 @@ func TestHeaderlessRedirectJudgedWhereTheCallEnds(t *testing.T) {
 	t.Run("an unanchored probe's failed hop marks nothing", func(t *testing.T) {
 		c := newClient(t, "http://sonarr:8989", transport.Config{HTTPClient: &http.Client{Transport: hopFails(v4)}})
 		before := c.State()
-		_, res := c.Probe(t.Context(), transport.NewProbeRun(), "/api/v3/system/status", &out)
+		_, res := c.Probe(t.Context(), transport.NewProbeRun(), "/api/v3/system/status", "/api/v3/system/status", &out)
 		if c.State() != before || res.Next != transport.NextRetry {
 			t.Errorf("State %+v, Next %v; want it unchanged and row 13's NextRetry", c.State(), res.Next)
 		}
@@ -508,18 +508,18 @@ func TestMalformedLocationIsStatusError(t *testing.T) {
 			return c.GetByID(t.Context(), d, "/api/v3/series/1", &out)
 		}},
 		{"anchored probe header-less", "", transport.VerdictUnidentified, true, func(c *transport.Client, d *transport.Detection) transport.Result {
-			_, r := c.Probe(t.Context(), transport.AnchoredRun(d), "/api/v3/system/status", &out)
+			_, r := c.Probe(t.Context(), transport.AnchoredRun(d), "/api/v3/system/status", "/api/v3/system/status", &out)
 			return r
 		}},
 		{"unanchored probe header-less", "", transport.VerdictStatus, false, func(c *transport.Client, _ *transport.Detection) transport.Result {
-			_, r := c.Probe(t.Context(), transport.NewProbeRun(), "/api/v3/system/status", &out)
+			_, r := c.Probe(t.Context(), transport.NewProbeRun(), "/api/v3/system/status", "/api/v3/system/status", &out)
 			return r
 		}},
 		{"GetJSON from another version", v5, transport.VerdictChanged, true, func(c *transport.Client, d *transport.Detection) transport.Result {
 			return c.GetJSON(t.Context(), d, "/api/v3/series", transport.MaxListBytes, &out)
 		}},
 		{"anchored probe from another version", v5, transport.VerdictChanged, true, func(c *transport.Client, d *transport.Detection) transport.Result {
-			_, r := c.Probe(t.Context(), transport.AnchoredRun(d), "/api/v3/system/status", &out)
+			_, r := c.Probe(t.Context(), transport.AnchoredRun(d), "/api/v3/system/status", "/api/v3/system/status", &out)
 			return r
 		}},
 	} {
@@ -578,7 +578,7 @@ func TestSendCheckEachAttemptAndHop(t *testing.T) {
 	})
 	t.Run("an anchored probe", func(t *testing.T) {
 		f, c, d := contradicted(t)
-		_, res := c.Probe(t.Context(), transport.AnchoredRun(d), "/api/v3/system/status", &out)
+		_, res := c.Probe(t.Context(), transport.AnchoredRun(d), "/api/v3/system/status", "/api/v3/system/status", &out)
 		check(t, f, res, "/api/v3/tag")
 	})
 	t.Run("a hop", func(t *testing.T) {
@@ -599,7 +599,7 @@ func TestSendCheckEachAttemptAndHop(t *testing.T) {
 		c := newClient(t, f.srv.URL, transport.Config{})
 		r := transport.NewProbeRun()
 		f.set(reply(200, v4, `{}`))
-		c.Probe(t.Context(), r, "/api", &out)
+		c.Probe(t.Context(), r, "/api", "/api", &out)
 		epoch, _ := r.Anchor()
 		d := &transport.Detection{Identity: transport.Identity{App: "Sonarr", AppVersion: v4}, Epoch: epoch}
 		before := c.State()
@@ -647,7 +647,7 @@ func TestSendCheckDuringPendingRedirectHop(t *testing.T) {
 			c := newClient(t, "http://sonarr:8989", transport.Config{HTTPClient: &http.Client{Transport: rt}})
 			r := transport.NewProbeRun()
 			var out any
-			c.Probe(t.Context(), r, "/api", &out)
+			c.Probe(t.Context(), r, "/api", "/api", &out)
 			epoch, _ := r.Anchor()
 			d := &transport.Detection{Identity: transport.Identity{App: "Sonarr", AppVersion: v4}, Epoch: epoch}
 			c.Install(d)
@@ -690,11 +690,11 @@ func TestLaterProbeNotSentAfterContradiction(t *testing.T) {
 			old := detect(t, c, f, v4)
 			f.set(reply(200, v4, `{"current":"v3"}`))
 			r := transport.NewProbeRun()
-			c.Probe(t.Context(), r, "/api", &out)
+			c.Probe(t.Context(), r, "/api", "/api", &out)
 			f.set(tc.h)
 			c.GetJSON(t.Context(), old, "/api/v3/series", transport.MaxListBytes, &out)
 			f.reset()
-			_, res := c.Probe(t.Context(), r, "/api/v3/system/status", &out)
+			_, res := c.Probe(t.Context(), r, "/api/v3/system/status", "/api/v3/system/status", &out)
 			if res.Verdict != transport.VerdictRefused || res.Next != transport.NextDone || len(f.requests()) != 0 {
 				t.Errorf("status probe = (%v, %v), server saw %v; want refused and unsent", res.Verdict, res.Next, f.requests())
 			}
@@ -704,10 +704,10 @@ func TestLaterProbeNotSentAfterContradiction(t *testing.T) {
 		f := newFake(t, reply(200, v4, `{"current":"v3"}`))
 		c := newClient(t, f.srv.URL, transport.Config{})
 		r := transport.NewProbeRun()
-		c.Probe(t.Context(), r, "/api", &out)
+		c.Probe(t.Context(), r, "/api", "/api", &out)
 		f.set(reply(500, "", ``))
 		f.reset()
-		_, res := c.Probe(t.Context(), r, "/api/v3/system/status", &out)
+		_, res := c.Probe(t.Context(), r, "/api/v3/system/status", "/api/v3/system/status", &out)
 		if res.Verdict != transport.VerdictUnidentified || res.Next != transport.NextDone || len(f.requests()) != 1 {
 			t.Errorf("status probe = (%v, %v), server saw %v; want one request and NextDone", res.Verdict, res.Next, f.requests())
 		}
@@ -722,7 +722,7 @@ func TestEpochNotRevalidated(t *testing.T) {
 	f.set(reply(404, "", ``))
 	c.GetJSON(t.Context(), d, "/api/v3/episodefile", transport.MaxListBytes, &out)
 	f.set(reply(200, v4, `{}`))
-	c.Probe(t.Context(), transport.NewProbeRun(), "/api", &out)
+	c.Probe(t.Context(), transport.NewProbeRun(), "/api", "/api", &out)
 	if s := c.State(); s.AppVersion != v4 || s.Epoch != d.Epoch+2 {
 		t.Fatalf("State = %+v, want epoch %d naming %s again", s, d.Epoch+2, v4)
 	}
