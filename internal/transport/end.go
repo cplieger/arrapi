@@ -35,12 +35,12 @@ type attempt struct {
 	call   Call
 }
 
-// Probe sends one detection GET for run r and decodes a 1 MiB answer into out when
-// Decide accepts it, judged against the run's running Identity. A probe path can
-// embed a server's token, so the path its errors and the State carry is presented.
-func (c *Client) Probe(ctx context.Context, r *ProbeRun, path string, out any) (Meta, Result) {
-	shown := c.Present(stripQuery(path), ServerTextBytes)
-	return c.send(ctx, &attempt{call: CallProbe, run: r, path: path, shown: shown, method: http.MethodGet, limit: MaxObjectBytes, out: out})
+// Probe sends one detection GET of path for run r and decodes a 1 MiB answer into out
+// when Decide accepts it, judged against the run's running Identity. shown, without its
+// query, is the path its errors, logs and the State carry: a probe path can embed a
+// server's token, so the caller passes a shown path that holds none.
+func (c *Client) Probe(ctx context.Context, r *ProbeRun, path, shown string, out any) (Meta, Result) {
+	return c.send(ctx, &attempt{call: CallProbe, run: r, path: path, shown: stripQuery(shown), method: http.MethodGet, limit: MaxObjectBytes, out: out})
 }
 
 // GetJSON sends one attempt and decodes into out only when Decide accepts it; on any other verdict out is left untouched.

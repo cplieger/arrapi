@@ -30,16 +30,32 @@ type fake struct {
 func newFake(t *testing.T, h http.HandlerFunc) *fake {
 	t.Helper()
 	f := &fake{h: h}
-	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	f.srv = httptest.NewServer(f.handler())
+	t.Cleanup(f.srv.Close)
+	return f
+}
+
+// newH2Fake is newFake served over TLS with HTTP/2, and a client that trusts it and
+// speaks HTTP/2 to it.
+func newH2Fake(t *testing.T) (*fake, *http.Client) {
+	t.Helper()
+	f := &fake{}
+	f.srv = httptest.NewUnstartedServer(f.handler())
+	f.srv.EnableHTTP2 = true
+	f.srv.StartTLS()
+	t.Cleanup(f.srv.Close)
+	return f, f.srv.Client()
+}
+
+func (f *fake) handler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.log = append(f.log, r.Method+" "+r.URL.RequestURI())
 		f.keys = append(f.keys, r.Header.Get("X-Api-Key"))
 		h := f.h
 		f.mu.Unlock()
 		h(w, r)
-	}))
-	t.Cleanup(f.srv.Close)
-	return f
+	})
 }
 
 func (f *fake) set(h http.HandlerFunc) {
@@ -97,7 +113,7 @@ func detect(t *testing.T, c *transport.Client, f *fake, v string) *transport.Det
 	f.set(reply(200, v, `{"appName":"Sonarr","version":"`+v+`"}`))
 	r := transport.NewProbeRun()
 	var status struct{ AppName string }
-	meta, res := c.Probe(t.Context(), r, "/api/v3/system/status", &status)
+	meta, res := c.Probe(t.Context(), r, "/api/v3/system/status", "/api/v3/system/status", &status)
 	if res.Err != nil || res.Verdict != transport.VerdictAccept {
 		t.Fatalf("detection probe: %v (verdict %v)", res.Err, res.Verdict)
 	}

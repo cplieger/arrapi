@@ -3,6 +3,7 @@ package arrapi
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/cplieger/arrapi/v3/internal/decodehook"
@@ -35,7 +36,7 @@ func init() {
 type StatusError struct {
 	Message    string // the server's one-line message, key redacted (error-model "message", else ProblemDetails "title"); "" when none
 	Body       string // the capture: key redacted, sanitized keeping CR and LF (safe for a sink that escapes them), at most 64 KiB, ending in "..." when cut
-	Path       string
+	Path       string // the request path without its query; a detection probe of an announced generation arrapi does not declare reads /api/{current}/system/status
 	Code       int
 	retryAfter time.Duration
 	Attributed bool // the answer carried the X-Application-Version of the detection the request was sent on; false for a detection probe's answer and for the Status inside a *ServerChangedError
@@ -53,11 +54,10 @@ func (e *StatusError) Error() string {
 	return fmt.Sprintf("arrapi: %s: HTTP %d", textsafe.SanitizeSingleLine(e.Path), e.Code)
 }
 
-// IsTransient reports whether the status is worth sending again, by
-// httpclient.IsRetryableStatus: 408, 429, and 500 through 599 except 501, 505, 506,
-// 508, 510 and 511, which repeat on a retry. 600 and above are not.
+// IsTransient reports whether httpclient.Do retries e by default:
+// httpclient.IsRetryableStatus less 429, which only a rate-limit option retries.
 func (e *StatusError) IsTransient() bool {
-	return httpclient.IsRetryableStatus(e.Code)
+	return e.Code != http.StatusTooManyRequests && httpclient.IsRetryableStatus(e.Code)
 }
 
 // RetryAfterHint is the answer's capped Retry-After; 0 when it carried none.
@@ -219,7 +219,7 @@ type UnsupportedAPIError struct {
 	Version    string   // its version; "" when unknown
 	Current    string   // /api "current"; "" when /api was not readable
 	Want       string   // "Sonarr" or "Radarr"
-	Path       string   // the request path that answered, relative to the base URL
+	Path       string   // the request path that answered, relative to the base URL; /api/{current}/system/status for an announced generation arrapi does not declare
 	Deprecated []string // /api "deprecated": its well-formed tokens ("v" and 1 to 3 digits), at most 8
 	Reason     UnsupportedReason
 }

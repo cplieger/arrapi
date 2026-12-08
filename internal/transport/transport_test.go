@@ -29,7 +29,7 @@ func TestEveryRequestCarriesKeyAndUserAgent(t *testing.T) {
 	c := newClient(t, f.srv.URL, transport.Config{})
 	r := transport.NewProbeRun()
 	var out map[string]any
-	c.Probe(t.Context(), r, "/api", &out)
+	c.Probe(t.Context(), r, "/api", "/api", &out)
 	epoch, _ := r.Anchor()
 	d := &transport.Detection{Identity: transport.Identity{App: "Sonarr", AppVersion: v4}, Epoch: epoch}
 	c.GetJSON(t.Context(), d, "/api/v3/series", transport.MaxListBytes, &out)
@@ -66,7 +66,7 @@ func TestProbeMetaAppVersion(t *testing.T) {
 			f := newFake(t, tc.handler)
 			c := newClient(t, f.srv.URL, transport.Config{})
 			var out map[string]any
-			meta, res := c.Probe(t.Context(), transport.NewProbeRun(), "/api/v5/system/status", &out)
+			meta, res := c.Probe(t.Context(), transport.NewProbeRun(), "/api/v5/system/status", "/api/v5/system/status", &out)
 			if meta.AppVersion != tc.want || meta.Major != tc.major {
 				t.Errorf("Meta = %+v, want AppVersion %q major %d", meta, tc.want, tc.major)
 			}
@@ -195,7 +195,7 @@ func TestBodyCaps(t *testing.T) {
 		f := newFake(t, reply(200, v4, `"`+strings.Repeat("x", 1<<20)+`"`))
 		c := newClient(t, f.srv.URL, transport.Config{})
 		var out string
-		_, res := c.Probe(t.Context(), transport.NewProbeRun(), "/api", &out)
+		_, res := c.Probe(t.Context(), transport.NewProbeRun(), "/api", "/api", &out)
 		if _, ok := errors.AsType[*arrapi.ResponseTooLargeError](res.Err); !ok {
 			t.Errorf("error = %v, want *ResponseTooLargeError", res.Err)
 		}
@@ -392,7 +392,7 @@ func TestTimeouts(t *testing.T) {
 		}
 		r := transport.NewProbeRun()
 		var out any
-		c.Probe(t.Context(), r, "/api", &out)
+		c.Probe(t.Context(), r, "/api", "/api", &out)
 		epoch, _ := r.Anchor()
 		return c, &transport.Detection{Identity: transport.Identity{App: "Sonarr", AppVersion: v4}, Epoch: epoch}
 	}

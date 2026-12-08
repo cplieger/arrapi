@@ -50,7 +50,7 @@ func TestRefusedUpgradeNamesTheHTTPSURL(t *testing.T) {
 			t.Cleanup(c.Close)
 			r := NewProbeRun()
 			var out any
-			c.Probe(t.Context(), r, "/api", &out)
+			c.Probe(t.Context(), r, "/api", "/api", &out)
 			epoch, _ := r.Anchor()
 			d := &Detection{Identity: Identity{App: "Sonarr", AppVersion: iv4}, Epoch: epoch}
 			res := c.GetJSON(t.Context(), d, "/api/v3/series", MaxListBytes, &out)
@@ -93,7 +93,7 @@ func TestRefusalThatIsNotAnUpgradeNamesTheTarget(t *testing.T) {
 	t.Cleanup(c.Close)
 	r := NewProbeRun()
 	var out any
-	c.Probe(t.Context(), r, "/api", &out)
+	c.Probe(t.Context(), r, "/api", "/api", &out)
 	epoch, _ := r.Anchor()
 	d := &Detection{Identity: Identity{App: "Sonarr", AppVersion: iv4}, Epoch: epoch}
 	res := c.GetJSON(t.Context(), d, "/api/v3/series", MaxListBytes, &out)
@@ -126,7 +126,7 @@ func TestPolicyUseLastResponseIsTheAnswer(t *testing.T) {
 	t.Cleanup(c.Close)
 	r := NewProbeRun()
 	var out any
-	c.Probe(t.Context(), r, "/api", &out)
+	c.Probe(t.Context(), r, "/api", "/api", &out)
 	epoch, _ := r.Anchor()
 	d := &Detection{Identity: Identity{App: "Sonarr", AppVersion: iv4}, Epoch: epoch}
 	res := c.GetJSON(t.Context(), d, "/api/v3/series", MaxListBytes, &out)
@@ -162,7 +162,7 @@ func TestDefaultClientRefusesDowngrade(t *testing.T) {
 	c.data.Transport.(*observer).next.(*http.Transport).TLSClientConfig = srv.Client().Transport.(*http.Transport).TLSClientConfig
 	r := NewProbeRun()
 	var out any
-	if _, res := c.Probe(t.Context(), r, "/api", &out); res.Err != nil {
+	if _, res := c.Probe(t.Context(), r, "/api", "/api", &out); res.Err != nil {
 		t.Fatalf("probe over https: %v", res.Err)
 	}
 	epoch, _ := r.Anchor()

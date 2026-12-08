@@ -28,7 +28,7 @@ func TestEachMethodSendsOneAttempt(t *testing.T) {
 		"GetByID": c.GetByID(t.Context(), d, "/api/v3/series/1", &out),
 		"Post":    c.Post(t.Context(), d, "/api/v3/command", map[string]any{}),
 	}
-	_, results["Probe"] = c.Probe(t.Context(), transport.AnchoredRun(d), "/api/v3/system/status", &out)
+	_, results["Probe"] = c.Probe(t.Context(), transport.AnchoredRun(d), "/api/v3/system/status", "/api/v3/system/status", &out)
 	if n := len(f.requests()); n != 4 {
 		t.Errorf("server saw %d requests for four 503s, want 4: transport never retries", n)
 	}
@@ -153,7 +153,7 @@ func TestChangedCarriesTheFailureAsStatus(t *testing.T) {
 			return c.Post(t.Context(), d, "/api/v3/command", map[string]any{})
 		}},
 		{"row 12 anchored probe 500", 500, func(d *transport.Detection) transport.Result {
-			_, r := c.Probe(t.Context(), transport.AnchoredRun(d), "/api/v3/system/status", &out)
+			_, r := c.Probe(t.Context(), transport.AnchoredRun(d), "/api/v3/system/status", "/api/v3/system/status", &out)
 			return r
 		}},
 	}
@@ -287,7 +287,7 @@ func TestBodyReadFailureIsATransportOutcome(t *testing.T) {
 		}
 		r := transport.NewProbeRun()
 		var out any
-		c.Probe(t.Context(), r, "/api", &out)
+		c.Probe(t.Context(), r, "/api", "/api", &out)
 		epoch, _ := r.Anchor()
 		return c, &transport.Detection{Identity: transport.Identity{App: "Sonarr", AppVersion: v4}, Epoch: epoch}
 	}
@@ -374,7 +374,7 @@ func TestDiscardedBodyIsBounded(t *testing.T) {
 				c := newClient(t, "http://sonarr:8989", transport.Config{HTTPClient: &http.Client{Transport: rt}})
 				r := transport.NewProbeRun()
 				var out any
-				c.Probe(t.Context(), r, "/api", &out)
+				c.Probe(t.Context(), r, "/api", "/api", &out)
 				epoch, _ := r.Anchor()
 				d := &transport.Detection{Identity: transport.Identity{App: "Sonarr", AppVersion: v4}, Epoch: epoch}
 				armed.Store(true)
@@ -385,7 +385,7 @@ func TestDiscardedBodyIsBounded(t *testing.T) {
 				case transport.CallReadByID:
 					res = c.GetByID(t.Context(), d, "/api/v3/series/1", &out)
 				case transport.CallProbe:
-					_, res = c.Probe(t.Context(), transport.AnchoredRun(d), "/api/v3/system/status", &out)
+					_, res = c.Probe(t.Context(), transport.AnchoredRun(d), "/api/v3/system/status", "/api/v3/system/status", &out)
 				default:
 					res = c.GetJSON(t.Context(), d, "/api/v3/series", transport.MaxListBytes, &out)
 				}

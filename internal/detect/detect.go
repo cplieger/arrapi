@@ -19,6 +19,10 @@ const (
 	pathAPI      = "/api"
 	pathV5Status = "/api/v5/system/status"
 	pathV3Status = "/api/v3/system/status"
+	// shownOtherStatus is the status path of an announced generation arrapi does not
+	// declare as errors, logs and the State show it, so the server's token never renders;
+	// UnsupportedAPIError.Current carries the token itself.
+	shownOtherStatus = "/api/{current}/system/status"
 )
 
 // APIDoc is every member of GET /api detection reads.
@@ -58,10 +62,10 @@ func (o *probeOutcome) is404() bool {
 		(o.last.Verdict == transport.VerdictStatus || o.last.Verdict == transport.VerdictUnidentified)
 }
 
-func (p *prober) probe(ctx context.Context, path string, out any) *probeOutcome {
+func (p *prober) probe(ctx context.Context, path, shown string, out any) *probeOutcome {
 	o := &probeOutcome{}
 	o.err = loop(ctx, p.b, nil, false, func(ctx context.Context, _ *transport.Detection) transport.Result {
-		o.meta, o.last = p.t.Probe(ctx, p.r, path, out)
+		o.meta, o.last = p.t.Probe(ctx, p.r, path, shown, out)
 		return o.last
 	}, nil)
 	return o
@@ -96,7 +100,7 @@ func walkArms(ctx context.Context, t *transport.Client, r *transport.ProbeRun, a
 
 func (p *prober) walk(ctx context.Context) (*transport.Detection, error) {
 	var doc APIDoc
-	o := p.probe(ctx, pathAPI, &doc)
+	o := p.probe(ctx, pathAPI, pathAPI, &doc)
 	switch {
 	case o.verdictAccept() && o.err == nil:
 		var current string
@@ -115,11 +119,12 @@ func (p *prober) walk(ctx context.Context) (*transport.Detection, error) {
 // announced is arm A: the status path of the generation the server announced, so a
 // Radarr client pointed at a Sonarr 5 reads /api/v5/system/status and never /api/v3.
 func (p *prober) announced(ctx context.Context, ev evidence) (*transport.Detection, error) {
-	path := "/api/" + ev.current + "/system/status"
+	path, shown := "/api/"+ev.current+"/system/status", shownOtherStatus
+	if ev.current == string(arrapi.APIv3) || ev.current == string(arrapi.APIv5) {
+		shown = path
+	}
 	var st StatusDoc
-	o := p.probe(ctx, path, &st)
-	// The path holds a server token, so the copy an error carries is presented.
-	shown := present(p.t, path)
+	o := p.probe(ctx, path, shown, &st)
 	if o.is404() {
 		if n, _ := generation(ev.current); p.app == arrapi.AppSonarr && n >= 5 {
 			return nil, &arrapi.UnsupportedAPIError{
@@ -136,7 +141,7 @@ func (p *prober) announced(ctx context.Context, ev evidence) (*transport.Detecti
 func (p *prober) hidden(ctx context.Context) (*transport.Detection, error) {
 	if p.app == arrapi.AppSonarr {
 		var st StatusDoc
-		o := p.probe(ctx, pathV5Status, &st)
+		o := p.probe(ctx, pathV5Status, pathV5Status, &st)
 		if !o.is404() {
 			return p.status(o, st, pathV5Status, evidence{current: "v5"})
 		}
@@ -144,7 +149,7 @@ func (p *prober) hidden(ctx context.Context) (*transport.Detection, error) {
 	// On a Sonarr 5 behind a proxy that blocks /api/v5 this reaches its deprecated
 	// /api/v3; only appName and version are read, so the answer can be refused (arm F).
 	var st StatusDoc
-	o := p.probe(ctx, pathV3Status, &st)
+	o := p.probe(ctx, pathV3Status, pathV3Status, &st)
 	if o.is404() {
 		return nil, o.err
 	}

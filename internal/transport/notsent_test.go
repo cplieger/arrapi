@@ -222,6 +222,50 @@ func TestCommandSentVerdict(t *testing.T) {
 	}
 }
 
+// TestCommandSentVerdictOverHTTP2 is TestCommandSentVerdict's boundary on an HTTP/2
+// connection, where the HTTP/2 transport, not Transport.getConn, fires GotConn: a
+// command the server received is never certainly-not-sent.
+func TestCommandSentVerdictOverHTTP2(t *testing.T) {
+	tests := map[string]struct {
+		answer  http.HandlerFunc
+		unknown bool
+	}{
+		"a stream reset before any answer arrived": {
+			unknown: true,
+			answer:  func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) },
+		},
+		"an attributed 400": {answer: reply(http.StatusBadRequest, v4, `{"message":"no such series"}`)},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			f, hc := newH2Fake(t)
+			c := newClient(t, f.srv.URL, transport.Config{HTTPClient: hc})
+			det := detect(t, c, f, v4)
+			var proto atomic.Int32
+			f.set(func(w http.ResponseWriter, r *http.Request) {
+				proto.Store(int32(r.ProtoMajor))
+				tc.answer(w, r)
+			})
+			res := c.Post(t.Context(), det, cmdPath, commandBody)
+			if res.Err == nil {
+				t.Fatalf("the command succeeded, want an error (verdict %v)", res.Verdict)
+			}
+			if p := proto.Load(); p != 2 {
+				t.Fatalf("the command arrived over HTTP/%d, want HTTP/2", p)
+			}
+			if errors.Is(res.Err, arrapi.ErrCommandNotSent) {
+				t.Errorf("errors.Is(err, ErrCommandNotSent) = true for a command the server received: %v", res.Err)
+			}
+			if got := errors.Is(res.Err, arrapi.ErrCommandOutcomeUnknown); got != tc.unknown {
+				t.Errorf("errors.Is(err, ErrCommandOutcomeUnknown) = %v, want %v: %v", got, tc.unknown, res.Err)
+			}
+			if n := commands(f); n != 1 {
+				t.Errorf("the server received %d commands, want 1", n)
+			}
+		})
+	}
+}
+
 // answeredCommand posts one command to f answering with h, on a detection at v4.
 func answeredCommand(t *testing.T, f *fake, h http.HandlerFunc) transport.Result {
 	t.Helper()

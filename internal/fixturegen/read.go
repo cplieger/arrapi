@@ -41,7 +41,7 @@ type ErrorAnswer struct {
 // the recording instead of refusing a later read. A header-less answer ends d.
 func GetError(ctx context.Context, t *transport.Client, d *transport.Detection, path string, header bool) (ErrorAnswer, error) {
 	var discard json.RawMessage
-	meta, r := t.Probe(ctx, transport.AnchoredRun(d), path, &discard)
+	meta, r := t.Probe(ctx, transport.AnchoredRun(d), path, path, &discard)
 	if r.Verdict != transport.VerdictStatus && r.Verdict != transport.VerdictUnidentified {
 		if r.Err != nil {
 			return ErrorAnswer{}, r.Err

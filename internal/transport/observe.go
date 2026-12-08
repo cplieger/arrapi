@@ -28,8 +28,10 @@ type tag struct {
 }
 
 // trace witnesses whether net/http got a connection for a request of the attempt.
-// net/http calls both hooks inside Transport.getConn, which returns before roundTrip
-// does, so both witnesses are final once client.Do has returned.
+// net/http fires GetConn in Transport.getConn and GotConn once a connection can take
+// the request: HTTP/1 in getConn, HTTP/2 in its RoundTrip before the stream's first
+// frame. Both fire before Transport.RoundTrip returns, so both witnesses are final
+// once client.Do has returned.
 func (t *tag) trace() *httptrace.ClientTrace {
 	return &httptrace.ClientTrace{
 		GetConn: func(string) { t.gotten.Store(true) },
@@ -39,10 +41,11 @@ func (t *tag) trace() *httptrace.ClientTrace {
 
 // unsent reports that no request byte of the attempt was written: either nothing was
 // handed to the next RoundTripper, or net/http asked for a connection and never got
-// one, and Request.write, the only writer of request bytes, runs only after getConn
-// succeeds. WroteRequest is not the witness: persistConn.roundTrip can return while
-// writeLoop is still writing, so its absence would be a race, not a proof. A
-// RoundTripper that reports no httptrace event is never certainly unsent.
+// one, and no request byte is written before GotConn: HTTP/1's Request.write and
+// HTTP/2's frame writes both follow it. WroteRequest is not the witness:
+// persistConn.roundTrip can return while writeLoop is still writing, so its absence
+// would be a race, not a proof. A RoundTripper that reports no httptrace event is
+// never certainly unsent.
 func (t *tag) unsent() bool {
 	return !t.left || (t.gotten.Load() && !t.delivered.Load())
 }

@@ -72,7 +72,7 @@ func TestProbeStatusErrorNeverAttributed(t *testing.T) {
 	t.Run("an unanchored probe answered with a header", func(t *testing.T) {
 		f := newFake(t, reply(500, v4, ``))
 		c := newClient(t, f.srv.URL, transport.Config{})
-		_, res := c.Probe(t.Context(), transport.NewProbeRun(), "/api", &out)
+		_, res := c.Probe(t.Context(), transport.NewProbeRun(), "/api", "/api", &out)
 		if res.Verdict != transport.VerdictStatus {
 			t.Errorf("verdict %v, want VerdictStatus", res.Verdict)
 		}
@@ -85,11 +85,11 @@ func TestProbeStatusErrorNeverAttributed(t *testing.T) {
 		}))
 		c := newClient(t, f.srv.URL, transport.Config{})
 		r := transport.NewProbeRun()
-		c.Probe(t.Context(), r, "/api", &out)
+		c.Probe(t.Context(), r, "/api", "/api", &out)
 		if _, ok := r.Anchor(); !ok {
 			t.Fatal("the /api answer did not anchor the run")
 		}
-		_, res := c.Probe(t.Context(), r, "/api/v3/system/status", &out)
+		_, res := c.Probe(t.Context(), r, "/api/v3/system/status", "/api/v3/system/status", &out)
 		if res.Verdict != transport.VerdictStatus {
 			t.Errorf("verdict %v, want VerdictStatus", res.Verdict)
 		}

@@ -104,7 +104,7 @@ Check: start with a base URL shaped `https://user:pass@host` and expect construc
 
 ### An `arrapi.APIKey` prints `[redacted]`
 
-An `APIKey` renders `[redacted]` through every `fmt` verb, inside a struct that holds one, and through `slog`. A string conversion is the only route to the key.
+An `APIKey` renders `[redacted]` through every `fmt` verb and through `slog`, alone or in an exported field, a slice or a map that `fmt` prints. A struct that keeps the key in an unexported field still prints it, since `fmt` calls no method there, and `slog`'s JSON handler writes the key of a struct attribute holding one, since the JSON form is the key itself.
 
 ```go
 slog.Info("configured", "key", key)  // before: the key; now: [redacted]
@@ -113,7 +113,7 @@ req.Header.Set("X-Api-Key", string(key)) // the key, where you mean it
 
 This reaches any caller that logs, prints or dumps a value holding the key. The JSON form does not change: `json.Marshal` of an `APIKey` still writes the key itself, and `json.Unmarshal` still reads it back, so a settings file an earlier version wrote still loads.
 
-Check: log a value holding your client's key at start-up and expect `[redacted]`.
+Check: log your client's `APIKey` itself at start-up and expect `[redacted]`.
 
 ### A failed command says whether the server may have run it
 

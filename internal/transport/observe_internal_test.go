@@ -51,7 +51,7 @@ func TestAnchorIsTheComparedState(t *testing.T) {
 	}
 	t.Cleanup(c.Close)
 	var out any
-	c.Probe(t.Context(), NewProbeRun(), "/api", &out)
+	c.Probe(t.Context(), NewProbeRun(), "/api", "/api", &out)
 	if s := c.State(); s.Epoch != 1 || s.AppVersion != iv4 {
 		t.Fatalf("State = %+v, want epoch 1 at %s", s, iv4)
 	}
@@ -63,19 +63,19 @@ func TestAnchorIsTheComparedState(t *testing.T) {
 			storeFromOutside(c, iv5)
 		}
 	}
-	c.Probe(t.Context(), r, "/api", &out)
+	c.Probe(t.Context(), r, "/api", "/api", &out)
 	c.afterCompare = nil
 	if epoch, ok := r.Anchor(); !ok || epoch != 1 {
 		t.Errorf("Anchor() = (%d, %v), want the compared epoch 1", epoch, ok)
 	}
-	_, res := c.Probe(t.Context(), r, "/api/v3/system/status", &out)
+	_, res := c.Probe(t.Context(), r, "/api/v3/system/status", "/api/v3/system/status", &out)
 	if res.Verdict != VerdictRefused || statusSeen.Load() != 0 {
 		t.Errorf("status probe verdict %v, server saw %d status requests; want refused and none", res.Verdict, statusSeen.Load())
 	}
 
 	unidentified := NewProbeRun()
 	nothingAnswers.Store(true)
-	c.Probe(t.Context(), unidentified, "/api", &out)
+	c.Probe(t.Context(), unidentified, "/api", "/api", &out)
 	if _, ok := unidentified.Anchor(); ok {
 		t.Error("a run whose answers named no server reports an anchor")
 	}
