@@ -4,23 +4,21 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/cplieger/arrapi/v3"
-	"github.com/cplieger/go/httpclient"
 )
 
 // refuseEveryHop makes the default policy refuse every hop with an untyped error, so
-// the wrapper's text and its %w are judged apart from httpclient's reasons.
-func refuseEveryHop(t *testing.T) error {
+// the refusal arrapi builds is judged apart from httpclient's reasons.
+func refuseEveryHop(t *testing.T) {
 	t.Helper()
-	refusal := errors.New("refused by the stub policy")
 	saved := defaultRedirectPolicy
-	defaultRedirectPolicy = func(*http.Request, []*http.Request) error { return refusal }
+	defaultRedirectPolicy = func(*http.Request, []*http.Request) error {
+		return errors.New("refused by the stub policy")
+	}
 	t.Cleanup(func() { defaultRedirectPolicy = saved })
-	return refusal
 }
 
 func TestRefusedUpgradeNamesTheHTTPSURL(t *testing.T) {
@@ -28,14 +26,14 @@ func TestRefusedUpgradeNamesTheHTTPSURL(t *testing.T) {
 		name     string
 		basePath string
 		location string
-		want     string
+		url      string
 	}{
-		{"root base", "", "https://127.0.0.1:8443/api/v3/series", "change the url to https://127.0.0.1:8443: "},
-		{"base path kept", "/sonarr", "https://127.0.0.1:8443/sonarr/api/v3/series", "change the url to https://127.0.0.1:8443/sonarr: "},
+		{"root base", "", "https://127.0.0.1:8443/api/v3/series", "https://127.0.0.1:8443"},
+		{"base path kept", "/sonarr", "https://127.0.0.1:8443/sonarr/api/v3/series", "https://127.0.0.1:8443/sonarr"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			refusal := refuseEveryHop(t)
+			refuseEveryHop(t)
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("X-Application-Version", iv4)
 				if r.URL.Path == tc.basePath+"/api" {
@@ -59,18 +57,26 @@ func TestRefusedUpgradeNamesTheHTTPSURL(t *testing.T) {
 			if res.Err == nil {
 				t.Fatal("the upgrade was followed")
 			}
-			if !strings.HasPrefix(res.Err.Error(), "arrapi: /api/v3/series redirects to https://127.0.0.1:8443: ") || !strings.Contains(res.Err.Error(), tc.want) {
-				t.Errorf("Error() = %q, want the HTTPS fix %q", res.Err.Error(), tc.want)
+			want := "arrapi: /api/v3/series redirects to https://127.0.0.1:8443: change the url to " + tc.url
+			if res.Err.Error() != want {
+				t.Errorf("Error() = %q, want %q", res.Err.Error(), want)
 			}
-			if !errors.Is(res.Err, refusal) {
-				t.Errorf("Err = %v, want the policy's refusal reachable through errors.Is", res.Err)
+			refused, ok := errors.AsType[*arrapi.RedirectRefusedError](res.Err)
+			if !ok {
+				t.Fatalf("Err = %v, want a *arrapi.RedirectRefusedError reachable through errors.As", res.Err)
+			}
+			if refused.Reason != arrapi.RedirectHTTPSUpgrade {
+				t.Errorf("Reason = %v, want %v", refused.Reason, arrapi.RedirectHTTPSUpgrade)
+			}
+			if refused.URL != tc.url {
+				t.Errorf("URL = %q, want %q", refused.URL, tc.url)
 			}
 		})
 	}
 }
 
 func TestRefusalThatIsNotAnUpgradeNamesTheTarget(t *testing.T) {
-	refusal := refuseEveryHop(t)
+	refuseEveryHop(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Application-Version", iv4)
 		if r.URL.Path == "/api" {
@@ -91,9 +97,12 @@ func TestRefusalThatIsNotAnUpgradeNamesTheTarget(t *testing.T) {
 	epoch, _ := r.Anchor()
 	d := &Detection{Identity: Identity{App: "Sonarr", AppVersion: iv4}, Epoch: epoch}
 	res := c.GetJSON(t.Context(), d, "/api/v3/series", MaxListBytes, &out)
-	want := "arrapi: /api/v3/series redirect to " + srv.URL + " refused: refused by the stub policy"
-	if res.Err == nil || res.Err.Error() != want || !errors.Is(res.Err, refusal) {
-		t.Errorf("Err = %v, want %q wrapping the policy's refusal", res.Err, want)
+	want := "arrapi: /api/v3/series redirect to " + srv.URL + " refused"
+	if res.Err == nil || res.Err.Error() != want {
+		t.Errorf("Err = %v, want %q", res.Err, want)
+	}
+	if refused, ok := errors.AsType[*arrapi.RedirectRefusedError](res.Err); !ok || refused.Reason != arrapi.RedirectOtherOrigin {
+		t.Errorf("Err = %v, want a *arrapi.RedirectRefusedError for %v", res.Err, arrapi.RedirectOtherOrigin)
 	}
 }
 
@@ -162,8 +171,8 @@ func TestDefaultClientRefusesDowngrade(t *testing.T) {
 	if res.Err == nil {
 		t.Fatal("the downgrade was followed")
 	}
-	if _, ok := errors.AsType[*httpclient.RedirectRefusedError](res.Err); !ok {
-		t.Errorf("Err = %v, want httpclient's refusal reachable through errors.As", res.Err)
+	if _, ok := errors.AsType[*arrapi.RedirectRefusedError](res.Err); !ok {
+		t.Errorf("Err = %v, want arrapi's refusal reachable through errors.As", res.Err)
 	}
 	if n := plainHits.Load(); n != 0 {
 		t.Errorf("the http origin received %d requests, want none", n)

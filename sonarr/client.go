@@ -35,7 +35,7 @@ func New(baseURL string, key arrapi.APIKey, opts ...Option) (*Client, error) {
 		return nil, err
 	}
 	c := &Client{t: t, v4: sonarrV4APIv3{t: t}, v5: sonarrV5APIv5{t: t}}
-	c.s = detect.NewSession(t, detect.AppSonarr, c.engine)
+	c.s = detect.NewSession(t, arrapi.AppSonarr, c.engine)
 	return c, nil
 }
 

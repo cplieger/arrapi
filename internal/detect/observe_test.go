@@ -4,18 +4,21 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"reflect"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/cplieger/arrapi/v3"
 	"github.com/cplieger/arrapi/v3/internal/transport"
-	"github.com/cplieger/go/httpclient"
+	"github.com/cplieger/go/httpclient/v2"
 )
 
 // watcher records what the calls under test reported, in order.
@@ -70,7 +73,7 @@ func watched(ctx context.Context, b budget, d *transport.Detection, ran bool, s 
 }
 
 func watchBudget(attempts int) budget {
-	return budget{logger: slog.New(slog.DiscardHandler), app: AppSonarr, base: time.Second, attempts: attempts}
+	return budget{logger: slog.New(slog.DiscardHandler), app: arrapi.AppSonarr, base: time.Second, attempts: attempts}
 }
 
 // TestObserverPairsEveryCall walks the paths the attempt loop can end on and pins
@@ -473,12 +476,14 @@ func unfilled[T any](records []T) []string {
 
 // TestObserverRedactsTheRequestURL pins that an attempt's and an outcome's error have
 // passed through httpclient.LogSafeError, so a *url.Error's raw request URL, which a
-// transport failure carries, never reaches the observer.
+// transport failure carries, never reaches the observer, while the failure stays
+// reportable: its cause is reachable for errors.Is and httpclient.CauseOf names it.
 func TestObserverRedactsTheRequestURL(t *testing.T) {
 	own, _, fromRun := loopDetections()
 	const raw = "http://user:pass@arr.test/api/v3/series?apikey=" + string(testKey)
+	refused := &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
 	failed := transport.Result{
-		Err:     &url.Error{Op: "Get", URL: raw, Err: errors.New("dial tcp: connection refused")},
+		Err:     &url.Error{Op: "Get", URL: raw, Err: refused},
 		Verdict: transport.VerdictTransport, Next: transport.NextDone, Sent: true,
 	}
 	s := &script{results: []transport.Result{failed}, start: time.Now()}
@@ -494,9 +499,15 @@ func TestObserverRedactsTheRequestURL(t *testing.T) {
 		if strings.Contains(got.Error(), "arr.test") || strings.Contains(got.Error(), string(testKey)) {
 			t.Errorf("%s error = %q, want no URL and no key", name, got)
 		}
-		if !strings.Contains(got.Error(), "connection refused") {
-			t.Errorf("%s error = %q, want the failure's cause", name, got)
+		if !errors.Is(got, syscall.ECONNREFUSED) {
+			t.Errorf("%s error = %q, want the refusal reachable in its chain", name, got)
 		}
+		if c := httpclient.CauseOf(got); c != httpclient.CauseRefused {
+			t.Errorf("%s cause = %v, want %v", name, c, httpclient.CauseRefused)
+		}
+	}
+	if c := w.attempts[0].Cause; c != httpclient.CauseRefused {
+		t.Errorf("attempt Cause = %v, want %v", c, httpclient.CauseRefused)
 	}
 }
 

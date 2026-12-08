@@ -4,7 +4,7 @@
 
 arrapi gives your Go code typed clients for Sonarr and Radarr. They read a media library with its history, queue and tags, queue rescans and searches, retry brief failures and detect which Sonarr API the server speaks.
 
-It replaces the `net/http` calls, response types, version checks and retry loop you would write around a Sonarr or Radarr instance. It depends on [httpclient](https://github.com/cplieger/go/tree/main/httpclient) for redirect policy and backoff and on [textsafe](https://github.com/cplieger/go/tree/main/textsafe) for log-safe error text, both from the same author. It is licensed under Apache-2.0.
+It replaces the `net/http` calls, response types, version checks and retry loop you would write around a Sonarr or Radarr instance. It depends on [httpclient/v2](https://github.com/cplieger/go/tree/main/httpclient) for redirect policy and backoff and on [textsafe](https://github.com/cplieger/go/tree/main/textsafe) for log-safe error text, both from the same author. It is licensed under Apache-2.0.
 
 ## Why use it
 
@@ -88,7 +88,7 @@ The `radarr` package has the same shape: `radarr.New`, `Info`, `Movies` and so o
 - `MediaCoverURL` builds an image URL under your base URL, `MediaCover` reads that image's bytes with your key up to a limit you pass, and `Series.WebURL` and `Movie.WebURL` link to an item's web UI page.
 - `arrapi.TagIDs` and `arrapi.HasAnyTag` filter by tag label.
 - The options are `WithHTTPClient`, `WithMaxAttempts`, `WithBaseDelay`, `WithTimeout`, `WithLogger`, `WithLoggedErrorText` and `WithObserver`, in each package. A nil option is ignored, so a slice built by conditional appends needs no filtering.
-- Errors are `*arrapi.StatusError`, `*arrapi.ResponseTooLargeError`, `*arrapi.DecodeError`, `*arrapi.UnsupportedAPIError` with a reason and a fix, `*arrapi.ServerChangedError`, `*arrapi.CheckError`, `*arrapi.GrabError`, and `arrapi.ErrCommandNotSent` or `arrapi.ErrCommandOutcomeUnknown` on a command whose outcome the server did not confirm.
+- Errors are `*arrapi.StatusError`, `*arrapi.ResponseTooLargeError`, `*arrapi.DecodeError`, `*arrapi.RedirectRefusedError`, `*arrapi.UnsupportedAPIError` with a reason and a fix, `*arrapi.ServerChangedError`, `*arrapi.CheckError`, `*arrapi.GrabError`, and `arrapi.ErrCommandNotSent` or `arrapi.ErrCommandOutcomeUnknown` on a command whose outcome the server did not confirm.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/arrapi/v3). [Data types](docs/data-model.md) covers the normalized types, episode orders, audio languages, history, the command list, the queue and release searches.
 
@@ -107,8 +107,8 @@ A read can follow the server across an upgrade, so values from separate calls ca
 - Backoff starts at `WithBaseDelay` (default 1s) and doubles with jitter.
 - A 4xx other than 408 and 429, and a 501, 505, 506, 508, 510 or 511, fail at once.
 - The rescans, searches and grabs detect first, then send their request once, never through a redirect ([Commands](docs/request-behavior.md#commands)). An interactive release search is sent once too ([Release searches](docs/request-behavior.md#release-searches)).
-- arrapi logs its retry and detection records, and a search answer it could not read, through `slog`, labeled `arrapi`, to `slog.Default()` unless you pass `WithLogger`. It logs nothing else. By default no record carries free text the server sent. A failure's `error` attribute is a fixed class, such as `status` or `transport`, beside the app, the path and the status code. A version is the `X-Application-Version` header, digits and dots only. `WithLoggedErrorText(true)` logs the error's text instead, which can quote the server's message or an error body ([Logging](docs/request-behavior.md#logging)).
-- `WithObserver(httpclient.Observer{...})` reports one `httpclient.Attempt` per attempt and one `httpclient.Outcome` per call, with `Attempt.Number` counted within the arrapi call. arrapi runs its own retry loop, so an observer on your transport counts each HTTP try as a separate call; this one pairs them ([Observing calls](docs/request-behavior.md#observing-calls)).
+- arrapi logs its retry and detection records, and a search answer it could not read, through `slog`, labeled `arrapi`, to `slog.Default()` unless you pass `WithLogger`. It logs nothing else. By default no record carries free text the server sent. A failure's `error` attribute is a fixed class, such as `status` or `transport`, beside the app, the path and the status code. A version is the `X-Application-Version` header, digits and dots only. `WithLoggedErrorText(true)` logs the error's text instead, which a transport cause can make quote bytes the server sent ([Logging](docs/request-behavior.md#logging)).
+- `WithObserver(httpclient.Observer{...})`, from `github.com/cplieger/go/httpclient/v2`, reports one `httpclient.Attempt` per attempt and one `httpclient.Outcome` per call, with `Attempt.Number` counted within the arrapi call. arrapi runs its own retry loop, so an observer on your transport counts each HTTP try as a separate call; this one pairs them ([Observing calls](docs/request-behavior.md#observing-calls)).
 - One client is safe for concurrent use and starts no goroutines.
 
 [Request behavior](docs/request-behavior.md) has the full rules for retries, redirects, size limits and errors.

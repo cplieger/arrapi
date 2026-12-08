@@ -6,7 +6,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/cplieger/go/httpclient"
+	"github.com/cplieger/go/httpclient/v2"
 )
 
 // defaultRedirectPolicy is every read client's follow-or-refuse decision: the exact
@@ -15,7 +15,8 @@ var defaultRedirectPolicy = httpclient.RedirectPolicy(httpclient.WithSameOrigin(
 
 // redirectRefusedError is checkDefaultRedirect's error: the policy's refusal
 // plus what safeDoError needs to name the cap or the fix. It never leaves transport,
-// because target is a Location a server chose and can carry the key.
+// because target is a Location a server chose and can carry the key, and it wraps
+// nothing, so the policy's own refusal reaches no error arrapi returns.
 type redirectRefusedError struct {
 	cause    error
 	target   *url.URL
@@ -25,7 +26,6 @@ type redirectRefusedError struct {
 }
 
 func (e *redirectRefusedError) Error() string { return e.cause.Error() }
-func (e *redirectRefusedError) Unwrap() error { return e.cause }
 
 // readRedirectPolicy is the CheckRedirect of every probe and read: checkDefaultRedirect,
 // then the caller's own policy, if any, which can only refuse more. net/http forwards

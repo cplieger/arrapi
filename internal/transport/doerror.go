@@ -5,7 +5,8 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/cplieger/go/httpclient"
+	"github.com/cplieger/arrapi/v3"
+	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/textsafe"
 )
 
@@ -20,35 +21,25 @@ func (c *Client) safeDoError(path string, err error) error {
 	cause := httpclient.LogSafeError(err)
 	var safe error
 	if r, ok := errors.AsType[*redirectRefusedError](cause); ok {
-		target, refusal := c.Present(originOf(r.target), maxOriginBytes), c.redactRefusal(r.cause)
+		refused := &arrapi.RedirectRefusedError{
+			Path:     path,
+			Origin:   c.Present(originOf(r.target), maxOriginBytes),
+			Followed: r.followed,
+			Reason:   arrapi.RedirectOtherOrigin,
+		}
 		// The cap first: httpclient judges the count before the target, so a refused hop past
 		// the cap can also be an upgrade or another origin.
 		switch {
 		case r.tooMany:
-			safe = fmt.Errorf("arrapi: %s stopped after %d redirects: %w", path, r.followed, refusal)
+			refused.Reason = arrapi.RedirectTooMany
 		case r.upgrade:
-			safe = fmt.Errorf("arrapi: %s redirects to %s: change the url to %s%s: %w", path, target, target, c.basePath, refusal)
-		default:
-			safe = fmt.Errorf("arrapi: %s redirect to %s refused: %w", path, target, refusal)
+			refused.Reason, refused.URL = arrapi.RedirectHTTPSUpgrade, refused.Origin+c.basePath
 		}
+		safe = refused
 	} else {
-		safe = fmt.Errorf("arrapi: request %s: %w", path, c.redactRefusal(cause))
+		safe = fmt.Errorf("arrapi: request %s: %w", path, cause)
 	}
 	return c.leaving(safe)
-}
-
-// redactRefusal returns err, or, when err is httpclient's refusal of an origin that holds
-// the key (a server can put it in a redirect target's host), a copy whose Origin is
-// presented, so the chain stays typed for errors.As and renders no key. Only a direct
-// cause can be replaced; a refusal deeper in a chain is left to leaving.
-func (c *Client) redactRefusal(err error) error {
-	refused, ok := err.(*httpclient.RedirectRefusedError)
-	if !ok || !c.containsKey(refused.Origin) {
-		return err
-	}
-	redacted := *refused
-	redacted.Origin = c.Present(refused.Origin, maxOriginBytes)
-	return &redacted
 }
 
 // leaving is err as it leaves transport, rendering one line: a redacted copy of its
@@ -62,8 +53,9 @@ func (c *Client) leaving(err error) error {
 }
 
 // oneLineError renders its error's text with every rune unsafe in a single-line sink
-// a space: a transport cause can quote server bytes (crypto/x509's HostnameError joins
-// a certificate's DNS names as written). errors.Is and errors.As reach the error.
+// a space: a cause httpclient leaves unclassified, a failure reading a response body
+// for instance, can quote bytes the server sent. errors.Is and errors.As reach the
+// error.
 type oneLineError struct{ err error }
 
 func (e *oneLineError) Error() string { return textsafe.SanitizeSingleLine(e.err.Error()) }

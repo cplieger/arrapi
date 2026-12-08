@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/cplieger/arrapi/v3/internal/transport"
-	"github.com/cplieger/go/httpclient"
+	"github.com/cplieger/go/httpclient/v2"
 )
 
 // observation is one arrapi call's state on its way to its httpclient.Observer: the

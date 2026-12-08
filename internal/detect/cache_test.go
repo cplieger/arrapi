@@ -18,7 +18,7 @@ func TestCacheNoExpiry(t *testing.T) {
 		f := newFake()
 		serveSonarr4(f, v4)
 		c := newClient(t, f, transport.Config{})
-		cache := newCache(c, AppSonarr)
+		cache := newCache(c, arrapi.AppSonarr)
 		d, ran, err := cache.get(t.Context())
 		if err != nil || !ran {
 			t.Fatalf("first get = (ran %v, %v), want a run", ran, err)
@@ -40,7 +40,7 @@ func TestCacheSharesOneRun(t *testing.T) {
 		hold, release := releaser(t)
 		f.on("GET /api/v3/system/status", held(hold, ans(200, v4, statusBody("Sonarr", v4))))
 		c := newClient(t, f, transport.Config{})
-		cache := newCache(c, AppSonarr)
+		cache := newCache(c, arrapi.AppSonarr)
 		var got [3]*transport.Detection
 		var wg sync.WaitGroup
 		for i := range got {
@@ -72,7 +72,7 @@ func TestCacheCancelledWaiterReturnsItsOwnError(t *testing.T) {
 		hold, release := releaser(t)
 		f.on("GET /api/v3/system/status", held(hold, ans(200, v4, statusBody("Sonarr", v4))))
 		c := newClient(t, f, transport.Config{})
-		cache := newCache(c, AppSonarr)
+		cache := newCache(c, arrapi.AppSonarr)
 		leader := make(chan error, 1)
 		go func() { _, err := cache.run(t.Context()); leader <- err }()
 		synctest.Wait()
@@ -95,7 +95,7 @@ func TestCacheFailedRunInstallsNothing(t *testing.T) {
 	f := newFake()
 	serveRadarr(f, vR)
 	c := newClient(t, f, transport.Config{})
-	cache := newCache(c, AppSonarr)
+	cache := newCache(c, arrapi.AppSonarr)
 	if _, _, err := cache.get(t.Context()); err == nil {
 		t.Fatal("get against Radarr succeeded")
 	}
@@ -153,7 +153,7 @@ func TestLeaderCancelDoesNotSurface(t *testing.T) {
 		f.on("GET /api/v3/system/status", held(hold, ans(200, v4, statusBody("Sonarr", v4))),
 			ans(200, v4, statusBody("Sonarr", v4)))
 		c := newClient(t, f, transport.Config{})
-		cache := newCache(c, AppSonarr)
+		cache := newCache(c, arrapi.AppSonarr)
 		ctx, cancel := context.WithCancel(t.Context())
 		leader := make(chan error, 1)
 		go func() { _, err := cache.run(ctx); leader <- err }()

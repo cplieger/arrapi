@@ -14,8 +14,8 @@ func TestSafeDoError(t *testing.T) {
 	cause := errors.New("connection reset")
 	t.Run("a chain without the key is kept", func(t *testing.T) {
 		err := c.safeDoError("/api/v3/series", &url.Error{Op: "Get", URL: "http://sonarr:8989/api/v3/series?apikey=" + key, Err: cause})
-		if err.Error() != "arrapi: request /api/v3/series: connection reset" {
-			t.Errorf("Error() = %q", err.Error())
+		if want := "arrapi: request /api/v3/series: "; !strings.HasPrefix(err.Error(), want) {
+			t.Errorf("Error() = %q, want it to start %q", err.Error(), want)
 		}
 		if !errors.Is(err, cause) {
 			t.Error("the cause is no longer reachable")
@@ -24,14 +24,11 @@ func TestSafeDoError(t *testing.T) {
 			t.Error("the *url.Error survived")
 		}
 	})
-	t.Run("a chain rendering the key is cut", func(t *testing.T) {
+	t.Run("a key in a *url.Error's cause renders nowhere", func(t *testing.T) {
 		withKey := fmt.Errorf("dial tcp: lookup %s.example: no such host", key)
 		err := c.safeDoError("/api/v3/series", &url.Error{Op: "Get", URL: "http://x", Err: withKey})
-		if strings.Contains(err.Error(), key) || !strings.Contains(err.Error(), "[redacted]") {
-			t.Errorf("Error() = %q, want the key redacted", err.Error())
-		}
-		if errors.Unwrap(err) != nil {
-			t.Error("a chain that renders the key was kept")
+		if e := treeNodeRendering(err, key); e != nil {
+			t.Errorf("tree error %T renders the key", e)
 		}
 	})
 	t.Run("a key hidden below a wrapper that does not render it", func(t *testing.T) {
@@ -39,8 +36,11 @@ func TestSafeDoError(t *testing.T) {
 		if e := treeNodeRendering(err, key); e != nil {
 			t.Errorf("tree error %T renders the key", e)
 		}
+		if errors.Unwrap(err) != nil {
+			t.Errorf("the returned error wraps %v, want the chain that held the key cut", errors.Unwrap(err))
+		}
 	})
-	t.Run("a key below one branch of an error tree", func(t *testing.T) {
+	t.Run("a key in one branch below a *url.Error renders nowhere", func(t *testing.T) {
 		tree := branched{errs: []error{cause, errors.New("X-Api-Key: " + key)}}
 		err := c.safeDoError("/api/v3/series", &url.Error{Op: "Get", URL: "http://x", Err: tree})
 		if e := treeNodeRendering(err, key); e != nil {

@@ -7,12 +7,6 @@ import (
 	"github.com/cplieger/arrapi/v3"
 )
 
-// The applications a client expects.
-const (
-	AppSonarr = "Sonarr"
-	AppRadarr = "Radarr"
-)
-
 // evidence is what says which API generations a server serves: /api's announcement
 // when it was readable, else the generation of the status path that answered.
 type evidence struct {
@@ -71,7 +65,7 @@ func asciiEqualFold(a, b string) bool {
 // want that passed the not-an-API and header checks. It returns the reason of the
 // refusal when no engine reads the server.
 func selectEngine(want string, ev evidence, major int) (selection, arrapi.UnsupportedReason) {
-	if want == AppRadarr {
+	if want == arrapi.AppRadarr {
 		if ev.lists("v3") {
 			return selection{api: arrapi.APIv3, deprecated: ev.current != "v3"}, 0
 		}

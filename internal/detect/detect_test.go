@@ -50,15 +50,15 @@ func TestDetectSonarrV4APIv3(t *testing.T) {
 	serveSonarr4(f, v4)
 	rec := &recorder{}
 	c := newClient(t, f, transport.Config{Logger: slog.New(rec)})
-	d, err := run(t, c, AppSonarr)
+	d, err := run(t, c, arrapi.AppSonarr)
 	if err != nil {
 		t.Fatalf("walkArms: %v", err)
 	}
-	if got := rec.find("arrapi: detected"); len(got) != 1 || got[0]["level"] != "DEBUG" || got[0]["app"] != AppSonarr ||
+	if got := rec.find("arrapi: detected"); len(got) != 1 || got[0]["level"] != "DEBUG" || got[0]["app"] != arrapi.AppSonarr ||
 		got[0]["version"] != v4 || got[0]["api"] != "v3" || got[0]["deprecated"] != "false" {
 		t.Errorf("detection records = %v", got)
 	}
-	if d.API != arrapi.APIv3 || d.Deprecated || d.Identity != (transport.Identity{App: AppSonarr, AppVersion: v4}) ||
+	if d.API != arrapi.APIv3 || d.Deprecated || d.Identity != (transport.Identity{App: arrapi.AppSonarr, AppVersion: v4}) ||
 		d.Version != v4 || d.Epoch != c.State().Epoch {
 		t.Errorf("detection = %+v", d)
 	}
@@ -72,7 +72,7 @@ func TestDetectSonarrV5APIv5(t *testing.T) {
 	f := newFake()
 	serveSonarr5(f, v5)
 	c := newClient(t, f, transport.Config{})
-	d, err := run(t, c, AppSonarr)
+	d, err := run(t, c, arrapi.AppSonarr)
 	if err != nil {
 		t.Fatalf("walkArms: %v", err)
 	}
@@ -86,11 +86,11 @@ func TestDetectRadarrAPIv3(t *testing.T) {
 	t.Run("api readable", func(t *testing.T) {
 		f := newFake()
 		serveRadarr(f, vR)
-		d, err := run(t, newClient(t, f, transport.Config{}), AppRadarr)
+		d, err := run(t, newClient(t, f, transport.Config{}), arrapi.AppRadarr)
 		if err != nil {
 			t.Fatalf("walkArms: %v", err)
 		}
-		if d.API != arrapi.APIv3 || d.Identity != (transport.Identity{App: AppRadarr, AppVersion: vR}) {
+		if d.API != arrapi.APIv3 || d.Identity != (transport.Identity{App: arrapi.AppRadarr, AppVersion: vR}) {
 			t.Errorf("detection = %+v", d)
 		}
 		wantRequests(t, f, "GET /api", "GET /api/v3/system/status")
@@ -99,7 +99,7 @@ func TestDetectRadarrAPIv3(t *testing.T) {
 		f := newFake()
 		serveRadarr(f, vR)
 		f.on("GET /api", ans(404, "", "not found"))
-		d, err := run(t, newClient(t, f, transport.Config{}), AppRadarr)
+		d, err := run(t, newClient(t, f, transport.Config{}), arrapi.AppRadarr)
 		if err != nil {
 			t.Fatalf("walkArms: %v", err)
 		}
@@ -124,7 +124,7 @@ func TestDetectRefusesSonarr5OverAPIv3(t *testing.T) {
 	f.on("GET /api/v5/system/status", ans(404, "", ""))
 	f.on("GET /api/v3/system/status", ans(200, recorded.Version, string(refusal)))
 	c := newClient(t, f, transport.Config{})
-	d, err := run(t, c, AppSonarr)
+	d, err := run(t, c, arrapi.AppSonarr)
 	if d != nil {
 		t.Fatalf("walkArms chose an engine for Sonarr v5 (API v5) over the /api/v3 refusal path: %+v", d)
 	}
@@ -142,7 +142,7 @@ func TestDetectRefusesAnnouncedAPIv5Blocked(t *testing.T) {
 	f := newFake()
 	serveSonarr5(f, v5)
 	f.on("GET /api/v5/system/status", ans(404, "", "blocked"))
-	_, err := run(t, newClient(t, f, transport.Config{}), AppSonarr)
+	_, err := run(t, newClient(t, f, transport.Config{}), arrapi.AppSonarr)
 	e := wantUnsupported(t, err, arrapi.ReasonV5Unreachable)
 	if e.Current != "v5" || !slices.Equal(e.Deprecated, []string{"v3"}) || e.Path != "/api/v5/system/status" {
 		t.Errorf("error fields = %+v", e)
@@ -161,7 +161,7 @@ func TestDetectProxyHidesAPI(t *testing.T) {
 			f := newFake()
 			serveSonarr4(f, v4)
 			f.on("GET /api", api)
-			d, err := run(t, newClient(t, f, transport.Config{}), AppSonarr)
+			d, err := run(t, newClient(t, f, transport.Config{}), arrapi.AppSonarr)
 			if err != nil {
 				t.Fatalf("walkArms: %v", err)
 			}
@@ -175,7 +175,7 @@ func TestDetectProxyHidesAPI(t *testing.T) {
 		f := newFake()
 		serveSonarr5(f, v5)
 		f.on("GET /api", ans(404, "", ""))
-		d, err := run(t, newClient(t, f, transport.Config{}), AppSonarr)
+		d, err := run(t, newClient(t, f, transport.Config{}), arrapi.AppSonarr)
 		if err != nil {
 			t.Fatalf("walkArms: %v", err)
 		}
@@ -190,7 +190,7 @@ func TestDetectOversizedAPIBodyIsHidden(t *testing.T) {
 	f := newFake()
 	serveSonarr4(f, v4)
 	f.on("GET /api", ans(200, v4, `{"current":"v3","pad":"`+strings.Repeat("x", 2<<20)+`"}`))
-	d, err := run(t, newClient(t, f, transport.Config{}), AppSonarr)
+	d, err := run(t, newClient(t, f, transport.Config{}), arrapi.AppSonarr)
 	if err != nil {
 		t.Fatalf("walkArms: %v", err)
 	}
@@ -205,7 +205,7 @@ func TestDetectNothingAnswersIs404(t *testing.T) {
 	f.on("GET /api", ans(404, "", ""))
 	f.on("GET /api/v5/system/status", ans(404, "", ""))
 	f.on("GET /api/v3/system/status", ans(404, "", ""))
-	_, err := run(t, newClient(t, f, transport.Config{}), AppSonarr)
+	_, err := run(t, newClient(t, f, transport.Config{}), arrapi.AppSonarr)
 	e := wantStatus(t, err, 404)
 	if e.Path != "/api/v3/system/status" {
 		t.Errorf("Path = %q", e.Path)
@@ -217,7 +217,7 @@ func TestDetectAnnouncedAPIv3StatusMissingIs404(t *testing.T) {
 	f := newFake()
 	serveSonarr4(f, v4)
 	f.on("GET /api/v3/system/status", ans(404, v4, ""))
-	_, err := run(t, newClient(t, f, transport.Config{}), AppSonarr)
+	_, err := run(t, newClient(t, f, transport.Config{}), arrapi.AppSonarr)
 	wantStatus(t, err, 404)
 	wantRequests(t, f, "GET /api", "GET /api/v3/system/status")
 }
@@ -226,7 +226,7 @@ func TestDetectUnauthorizedStays401(t *testing.T) {
 	t.Run("401 on the api path", func(t *testing.T) {
 		f := newFake()
 		f.on("GET /api", ans(401, "", ""))
-		_, err := run(t, newClient(t, f, transport.Config{}), AppSonarr)
+		_, err := run(t, newClient(t, f, transport.Config{}), arrapi.AppSonarr)
 		wantStatus(t, err, 401)
 		wantRequests(t, f, "GET /api")
 	})
@@ -234,7 +234,7 @@ func TestDetectUnauthorizedStays401(t *testing.T) {
 		f := newFake()
 		serveSonarr5(f, v5)
 		f.on("GET /api/v5/system/status", ans(403, "", ""))
-		_, err := run(t, newClient(t, f, transport.Config{}), AppSonarr)
+		_, err := run(t, newClient(t, f, transport.Config{}), arrapi.AppSonarr)
 		wantStatus(t, err, 403)
 		wantRequests(t, f, "GET /api", "GET /api/v5/system/status")
 	})
@@ -246,7 +246,7 @@ func TestDetectUnexpectedSuccessCodeIsStatus(t *testing.T) {
 		serveSonarr4(f, v4)
 		f.on("GET /api", ans(204, v4, ""))
 		c := newClient(t, f, transport.Config{})
-		_, err := run(t, c, AppSonarr)
+		_, err := run(t, c, arrapi.AppSonarr)
 		wantStatus(t, err, 204)
 		wantRequests(t, f, "GET /api")
 		if c.Current() != nil {
@@ -257,7 +257,7 @@ func TestDetectUnexpectedSuccessCodeIsStatus(t *testing.T) {
 		f := newFake()
 		serveSonarr4(f, v4)
 		f.on("GET /api/v3/system/status", ans(206, v4, statusBody("Sonarr", v4)))
-		_, err := run(t, newClient(t, f, transport.Config{}), AppSonarr)
+		_, err := run(t, newClient(t, f, transport.Config{}), arrapi.AppSonarr)
 		wantStatus(t, err, 206)
 		wantRequests(t, f, "GET /api", "GET /api/v3/system/status")
 	})
@@ -267,18 +267,18 @@ func TestDetectWrongApp(t *testing.T) {
 	t.Run("Radarr answering the Sonarr client", func(t *testing.T) {
 		f := newFake()
 		serveRadarr(f, vR)
-		_, err := run(t, newClient(t, f, transport.Config{}), AppSonarr)
+		_, err := run(t, newClient(t, f, transport.Config{}), arrapi.AppSonarr)
 		e := wantUnsupported(t, err, arrapi.ReasonWrongApp)
-		if e.App != "Radarr" || e.Want != AppSonarr || e.Path != "/api/v3/system/status" {
+		if e.App != "Radarr" || e.Want != arrapi.AppSonarr || e.Path != "/api/v3/system/status" {
 			t.Errorf("error fields = %+v", e)
 		}
 	})
 	t.Run("Sonarr v4 (API v3) answering the Radarr client", func(t *testing.T) {
 		f := newFake()
 		serveSonarr4(f, v4)
-		_, err := run(t, newClient(t, f, transport.Config{}), AppRadarr)
+		_, err := run(t, newClient(t, f, transport.Config{}), arrapi.AppRadarr)
 		e := wantUnsupported(t, err, arrapi.ReasonWrongApp)
-		if e.App != "Sonarr" || e.Want != AppRadarr {
+		if e.App != "Sonarr" || e.Want != arrapi.AppRadarr {
 			t.Errorf("error fields = %+v", e)
 		}
 	})
@@ -286,13 +286,13 @@ func TestDetectWrongApp(t *testing.T) {
 		f := newFake()
 		serveSonarr4(f, v4)
 		f.on("GET /api/v3/system/status", ans(200, v4, statusBody("\u017fonarr", v4)))
-		_, err := run(t, newClient(t, f, transport.Config{}), AppSonarr)
+		_, err := run(t, newClient(t, f, transport.Config{}), arrapi.AppSonarr)
 		wantUnsupported(t, err, arrapi.ReasonWrongApp)
 	})
 	t.Run("the Radarr client against Sonarr v5 (API v5) reads no /api/v3 path", func(t *testing.T) {
 		f := newFake()
 		serveSonarr5(f, v5)
-		_, err := run(t, newClient(t, f, transport.Config{}), AppRadarr)
+		_, err := run(t, newClient(t, f, transport.Config{}), arrapi.AppRadarr)
 		wantUnsupported(t, err, arrapi.ReasonWrongApp)
 		wantRequests(t, f, "GET /api", "GET /api/v5/system/status")
 	})
@@ -303,7 +303,7 @@ func TestDetectUnknownGeneration(t *testing.T) {
 		f := newFake()
 		f.on("GET /api", ans(200, "6.0.0.1", apiBodyNoDeprecated("v6")))
 		f.on("GET /api/v6/system/status", ans(200, "6.0.0.1", statusBody("Sonarr", "6.0.0.1")))
-		_, err := run(t, newClient(t, f, transport.Config{}), AppSonarr)
+		_, err := run(t, newClient(t, f, transport.Config{}), arrapi.AppSonarr)
 		e := wantUnsupported(t, err, arrapi.ReasonUnknownGeneration)
 		if e.Current != "v6" || e.App != "Sonarr" || e.Version != "6.0.0.1" {
 			t.Errorf("error fields = %+v", e)
@@ -314,7 +314,7 @@ func TestDetectUnknownGeneration(t *testing.T) {
 		f := newFake()
 		f.on("GET /api", ans(200, "7.0.0.1", apiBodyNoDeprecated("v4")))
 		f.on("GET /api/v4/system/status", ans(200, "7.0.0.1", statusBody("Radarr", "7.0.0.1")))
-		_, err := run(t, newClient(t, f, transport.Config{}), AppRadarr)
+		_, err := run(t, newClient(t, f, transport.Config{}), arrapi.AppRadarr)
 		wantUnsupported(t, err, arrapi.ReasonUnknownGeneration)
 	})
 }
@@ -323,7 +323,7 @@ func TestDetectSonarr3Unsupported(t *testing.T) {
 	t.Run("api readable", func(t *testing.T) {
 		f := newFake()
 		serveSonarr4(f, "3.0.10.1567")
-		d, err := run(t, newClient(t, f, transport.Config{}), AppSonarr)
+		d, err := run(t, newClient(t, f, transport.Config{}), arrapi.AppSonarr)
 		if d != nil {
 			t.Fatalf("walkArms chose an engine for Sonarr v3 (unsupported): %+v", d)
 		}
@@ -334,7 +334,7 @@ func TestDetectSonarr3Unsupported(t *testing.T) {
 		serveSonarr4(f, "3.0.10.1567")
 		f.on("GET /api", ans(404, "", ""))
 		f.on("GET /api/v5/system/status", ans(404, "", ""))
-		d, err := run(t, newClient(t, f, transport.Config{}), AppSonarr)
+		d, err := run(t, newClient(t, f, transport.Config{}), arrapi.AppSonarr)
 		if d != nil {
 			t.Fatalf("walkArms chose an engine for Sonarr v3 (unsupported): %+v", d)
 		}
@@ -347,7 +347,7 @@ func TestDetectFutureSonarrKeepsV5Deprecated(t *testing.T) {
 	f := newFake()
 	f.on("GET /api", ans(200, "6.0.0.1", apiBody("v6", "v5")))
 	f.on("GET /api/v6/system/status", ans(200, "6.0.0.1", statusBody("Sonarr", "6.0.0.1")))
-	d, err := run(t, newClient(t, f, transport.Config{}), AppSonarr)
+	d, err := run(t, newClient(t, f, transport.Config{}), arrapi.AppSonarr)
 	if err != nil {
 		t.Fatalf("walkArms: %v", err)
 	}
@@ -362,9 +362,9 @@ func TestDetectWrongBasePathSPAFallback(t *testing.T) {
 	for _, p := range []string{"GET /api", "GET /api/v5/system/status", "GET /api/v3/system/status"} {
 		f.on(p, page)
 	}
-	_, err := run(t, newClient(t, f, transport.Config{}), AppSonarr)
+	_, err := run(t, newClient(t, f, transport.Config{}), arrapi.AppSonarr)
 	e := wantUnsupported(t, err, arrapi.ReasonNotAPI)
-	if e.Want != AppSonarr || e.Path != "/api/v5/system/status" {
+	if e.Want != arrapi.AppSonarr || e.Path != "/api/v5/system/status" {
 		t.Errorf("error fields = %+v", e)
 	}
 	wantRequests(t, f, "GET /api", "GET /api/v5/system/status")
@@ -382,14 +382,14 @@ func TestDetectNotAnArr(t *testing.T) {
 			f := newFake()
 			serveSonarr4(f, v4)
 			f.on("GET /api/v3/system/status", ans(200, v4, body))
-			_, err := run(t, newClient(t, f, transport.Config{}), AppSonarr)
+			_, err := run(t, newClient(t, f, transport.Config{}), arrapi.AppSonarr)
 			wantUnsupported(t, err, arrapi.ReasonNotAPI)
 		})
 	}
 }
 
 func TestDetectNoVersionHeaderRefused(t *testing.T) {
-	for _, app := range []string{AppSonarr, AppRadarr} {
+	for _, app := range []string{arrapi.AppSonarr, arrapi.AppRadarr} {
 		for name, header := range map[string]string{"stripped": "", "malformed": "abc"} {
 			t.Run(app+" "+name, func(t *testing.T) {
 				f := newFake()
@@ -413,7 +413,7 @@ func TestDetectMalformedGenerationTokens(t *testing.T) {
 		f := newFake()
 		serveSonarr4(f, v4)
 		f.on("GET /api", ans(200, v4, apiBodyNoDeprecated("../x")))
-		if _, err := run(t, newClient(t, f, transport.Config{}), AppSonarr); err != nil {
+		if _, err := run(t, newClient(t, f, transport.Config{}), arrapi.AppSonarr); err != nil {
 			t.Fatalf("walkArms: %v", err)
 		}
 		wantRequests(t, f, "GET /api", "GET /api/v5/system/status", "GET /api/v3/system/status")
@@ -422,7 +422,7 @@ func TestDetectMalformedGenerationTokens(t *testing.T) {
 		f := newFake()
 		f.on("GET /api", ans(200, "6.0.0.1", `{"current":"v6","deprecated":["../x","v05",3,"v5 ","v7"]}`))
 		f.on("GET /api/v6/system/status", ans(200, "6.0.0.1", statusBody("Sonarr", "6.0.0.1")))
-		_, err := run(t, newClient(t, f, transport.Config{}), AppSonarr)
+		_, err := run(t, newClient(t, f, transport.Config{}), arrapi.AppSonarr)
 		e := wantUnsupported(t, err, arrapi.ReasonUnknownGeneration)
 		if !slices.Equal(e.Deprecated, []string{"v7"}) {
 			t.Errorf("Deprecated = %q, want [v7]", e.Deprecated)
@@ -442,7 +442,7 @@ func TestDetectPresentationIsBounded(t *testing.T) {
 		f := newFake()
 		serveSonarr4(f, v4)
 		f.on("GET /api/v3/system/status", ans(200, v4, `{"appName":"`+jsonEscape(hostile)+`","version":"`+jsonEscape(hostile)+`"}`))
-		_, err := run(t, newClient(t, f, transport.Config{}), AppSonarr)
+		_, err := run(t, newClient(t, f, transport.Config{}), arrapi.AppSonarr)
 		e := wantUnsupported(t, err, arrapi.ReasonWrongApp)
 		bounded(t, "App", e.App)
 		bounded(t, "Version", e.Version)
@@ -451,7 +451,7 @@ func TestDetectPresentationIsBounded(t *testing.T) {
 		f := newFake()
 		serveSonarr4(f, v4)
 		f.on("GET /api/v3/system/status", ans(200, v4, `{"appName":"Sonarr","version":"`+jsonEscape(hostile)+`"}`))
-		d, err := run(t, newClient(t, f, transport.Config{}), AppSonarr)
+		d, err := run(t, newClient(t, f, transport.Config{}), arrapi.AppSonarr)
 		if err != nil {
 			t.Fatalf("walkArms: %v", err)
 		}
@@ -468,7 +468,7 @@ func TestDetectPresentationIsBounded(t *testing.T) {
 		f := newFake()
 		f.on("GET /api", ans(200, "6.0.0.1", apiBody("v6", toks...)))
 		f.on("GET /api/v6/system/status", ans(200, "6.0.0.1", statusBody("Sonarr", jsonEscape(hostile))))
-		_, err := run(t, newClient(t, f, transport.Config{}), AppSonarr)
+		_, err := run(t, newClient(t, f, transport.Config{}), arrapi.AppSonarr)
 		e := wantUnsupported(t, err, arrapi.ReasonUnknownGeneration)
 		if len(e.Deprecated) != 8 {
 			t.Errorf("len(Deprecated) = %d, want 8", len(e.Deprecated))
@@ -488,7 +488,7 @@ func TestDetectAnchorCheck(t *testing.T) {
 		f := newFake()
 		serveSonarr4(f, v4)
 		f.on("GET /api/v3/system/status", ans(200, "5.0.0.1", statusBody("Sonarr", "5.0.0.1")))
-		_, err := run(t, newClient(t, f, transport.Config{}), AppSonarr)
+		_, err := run(t, newClient(t, f, transport.Config{}), arrapi.AppSonarr)
 		e, ok := errors.AsType[*arrapi.ServerChangedError](err)
 		if !ok || e.From != v4 || e.To != "5.0.0.1" {
 			t.Fatalf("error = %v, want ServerChangedError from %s to 5.0.0.1", err, v4)
@@ -498,13 +498,13 @@ func TestDetectAnchorCheck(t *testing.T) {
 		f := newFake()
 		serveSonarr4(f, v4)
 		c := newClient(t, f, transport.Config{})
-		other := installed(t, c, f, AppSonarr)
+		other := installed(t, c, f, arrapi.AppSonarr)
 		f.on("GET /api/v3/system/status", then(func() {
 			f.on("GET /api/v3/tag", ans(500, "", "boom"))
 			var out []any
 			c.GetJSON(t.Context(), other, "/api/v3/tag", transport.MaxListBytes, &out)
 		}, ans(200, v4, statusBody("Sonarr", v4))))
-		_, err := run(t, c, AppSonarr)
+		_, err := run(t, c, arrapi.AppSonarr)
 		e, ok := errors.AsType[*arrapi.ServerChangedError](err)
 		if !ok || e.From != v4 || e.To != "" {
 			t.Fatalf("error = %v, want ServerChangedError from %s with To \"\"", err, v4)
@@ -517,13 +517,13 @@ func TestDetectAnchorCheck(t *testing.T) {
 		f := newFake()
 		serveSonarr4(f, v4)
 		c := newClient(t, f, transport.Config{})
-		other := installed(t, c, f, AppSonarr)
+		other := installed(t, c, f, arrapi.AppSonarr)
 		f.on("GET /api/v3/tag", ans(500, "", ""))
 		f.beforeDecode("GET /api", func() {
 			var out []any
 			c.GetJSON(t.Context(), other, "/api/v3/tag", transport.MaxListBytes, &out)
 		})
-		_, err := run(t, c, AppSonarr)
+		_, err := run(t, c, arrapi.AppSonarr)
 		if e, ok := errors.AsType[*arrapi.ServerChangedError](err); !ok || e.From != v4 || e.To != "" {
 			t.Fatalf("error = %v, want ServerChangedError from %s with To \"\"", err, v4)
 		}
@@ -535,7 +535,7 @@ func TestDetectAnchorCheck(t *testing.T) {
 		f.on("GET /api", ans(404, "", ""))
 		f.on("GET /api/v5/system/status", ans(404, "", ""))
 		c := newClient(t, f, transport.Config{})
-		d, err := run(t, c, AppSonarr)
+		d, err := run(t, c, arrapi.AppSonarr)
 		if err != nil {
 			t.Fatalf("walkArms: %v", err)
 		}
@@ -550,7 +550,7 @@ func TestDetectTransportFailureIsArmK(t *testing.T) {
 	f.on("GET /api", refused)
 	c := newClient(t, f, transport.Config{MaxAttempts: 2})
 	before := c.State()
-	_, err := run(t, c, AppSonarr)
+	_, err := run(t, c, arrapi.AppSonarr)
 	if err == nil || !errors.Is(err, syscall.ECONNREFUSED) {
 		t.Fatalf("error = %v, want the transport error", err)
 	}
@@ -631,7 +631,7 @@ func TestDetectServerTextNeverCarriesTheKey(t *testing.T) {
 			tc.serve(f, key)
 			rec := &recorder{}
 			c := newClientKey(t, f, tc.key, transport.Config{Logger: slog.New(rec)})
-			d, err := run(t, c, AppSonarr)
+			d, err := run(t, c, arrapi.AppSonarr)
 			if err == nil {
 				if d.Version == "" || strings.Contains(d.Version, key) {
 					t.Errorf("Detection.Version = %q holds the key", d.Version)
@@ -729,7 +729,7 @@ func TestFailedDetectionAfterAnswerMarksUnknown(t *testing.T) {
 					serveSonarr4(f, v4)
 					c := newClient(t, f, transport.Config{Timeout: 20 * time.Millisecond})
 					s := newSession(c)
-					old := installed(t, c, f, AppSonarr)
+					old := installed(t, c, f, arrapi.AppSonarr)
 					arm.serve(f)
 					var err error
 					if via == "Info" {
@@ -775,7 +775,7 @@ func TestFailedDetectionAfterAnswerMarksUnknown(t *testing.T) {
 		serveSonarr4(f, v4)
 		c := newClient(t, f, transport.Config{})
 		s := newSession(c)
-		d := installed(t, c, f, AppSonarr)
+		d := installed(t, c, f, arrapi.AppSonarr)
 		f.on("GET /api", refused)
 		if _, err := s.Info(t.Context()); err == nil {
 			t.Fatal("Info succeeded")
@@ -812,7 +812,7 @@ func TestUnanchoredRunPendingWindow(t *testing.T) {
 		serveSonarr4(f, v4)
 		c := newClient(t, f, transport.Config{})
 		s := newSession(c)
-		d := installed(t, c, f, AppSonarr)
+		d := installed(t, c, f, arrapi.AppSonarr)
 		serveSonarr5(f, v5)
 		f.on("GET "+series, ans(200, v5, `{"not":"a list"}`))
 		hold, release := releaser(t)
@@ -841,7 +841,7 @@ func TestUnanchoredRunPendingWindow(t *testing.T) {
 		serveSonarr4(f, v4)
 		c := newClient(t, f, transport.Config{})
 		s := newSession(c)
-		d := installed(t, c, f, AppSonarr)
+		d := installed(t, c, f, arrapi.AppSonarr)
 		f.on("GET /api", ans(503, "", ""))
 		f.on("GET "+series, ans(200, v4, "[]"))
 		err := s.Mutate(t.Context(), rescan)
@@ -870,7 +870,7 @@ func TestUnanchoredRunPendingWindow(t *testing.T) {
 		}
 		c := newClient(t, f, transport.Config{HTTPClient: &http.Client{Transport: f, CheckRedirect: hook}})
 		s := newSession(c)
-		d := installed(t, c, f, AppSonarr)
+		d := installed(t, c, f, arrapi.AppSonarr)
 		serveSonarr5(f, v5)
 		f.on("GET "+series, then(func() { close(atSeries) }, held(hold, ans(404, "", ""))))
 		f.on("GET /api", func(w http.ResponseWriter, _ *http.Request) error {
@@ -901,7 +901,7 @@ func TestInfoBehindHiddenAPICostsNothing(t *testing.T) {
 	serveSonarr4(f, v4)
 	c := newClient(t, f, transport.Config{})
 	s := newSession(c)
-	d := installed(t, c, f, AppSonarr)
+	d := installed(t, c, f, arrapi.AppSonarr)
 	f.on("GET /api", ans(404, "", ""))
 	if _, err := s.Info(t.Context()); err != nil {
 		t.Fatalf("Info: %v", err)

@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/cplieger/arrapi/v3/internal/transport"
-	"github.com/cplieger/go/httpclient"
+	"github.com/cplieger/go/httpclient/v2"
 )
 
 // Option configures a Client. A nil Option is ignored.

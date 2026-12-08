@@ -121,7 +121,7 @@ func (p *prober) announced(ctx context.Context, ev evidence) (*transport.Detecti
 	// The path holds a server token, so the copy an error carries is presented.
 	shown := present(p.t, path)
 	if o.is404() {
-		if n, _ := generation(ev.current); p.app == AppSonarr && n >= 5 {
+		if n, _ := generation(ev.current); p.app == arrapi.AppSonarr && n >= 5 {
 			return nil, &arrapi.UnsupportedAPIError{
 				Reason: arrapi.ReasonV5Unreachable, Want: p.app, Path: shown,
 				Current: present(p.t, ev.current), Deprecated: presentAll(p.t, ev.deprecated),
@@ -134,7 +134,7 @@ func (p *prober) announced(ctx context.Context, ev evidence) (*transport.Detecti
 
 // hidden is arms B and C: /api is not readable, so the status paths decide.
 func (p *prober) hidden(ctx context.Context) (*transport.Detection, error) {
-	if p.app == AppSonarr {
+	if p.app == arrapi.AppSonarr {
 		var st StatusDoc
 		o := p.probe(ctx, pathV5Status, &st)
 		if !o.is404() {

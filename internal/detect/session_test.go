@@ -17,7 +17,7 @@ func TestSessionReadReusesANewerAgreeingDetection(t *testing.T) {
 	serveSonarr4(f, v4)
 	c := newClient(t, f, transport.Config{})
 	s := newSession(c)
-	installed(t, c, f, AppSonarr)
+	installed(t, c, f, arrapi.AppSonarr)
 	const upgraded = "4.0.21.1"
 	hold, release := releaser(t)
 	arrived := make(chan struct{})
@@ -46,7 +46,7 @@ func TestSessionCacheRunEvenWithADetectionInstalled(t *testing.T) {
 	serveSonarr4(f, v4)
 	c := newClient(t, f, transport.Config{})
 	s := newSession(c)
-	installed(t, c, f, AppSonarr)
+	installed(t, c, f, arrapi.AppSonarr)
 	if _, err := s.cache.run(t.Context()); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -62,7 +62,7 @@ func TestSessionAttributedErrorKeepsTheDetection(t *testing.T) {
 			serveSonarr4(f, v4)
 			c := newClient(t, f, transport.Config{})
 			s := newSession(c)
-			d := installed(t, c, f, AppSonarr)
+			d := installed(t, c, f, arrapi.AppSonarr)
 			f.on("GET "+series, ans(tc.code, v4, `{"message":"no"}`))
 			var out []any
 			wantStatus(t, s.Read(t.Context(), readSeries(&out)), tc.code)
@@ -85,7 +85,7 @@ func TestSessionHeaderlessErrorDetectsOnTheNextCall(t *testing.T) {
 			serveSonarr4(f, v4)
 			c := newClient(t, f, transport.Config{})
 			s := newSession(c)
-			installed(t, c, f, AppSonarr)
+			installed(t, c, f, arrapi.AppSonarr)
 			f.on("GET "+series, ans(code, "", `{"message":"Series with ID 99999999 does not exist"}`), ans(200, v4, "[]"))
 			var out []any
 			wantStatus(t, s.Read(t.Context(), readSeries(&out)), code)
@@ -125,7 +125,7 @@ func TestSessionHeaderlessSuccessIsNotSentAgain(t *testing.T) {
 	serveSonarr4(f, v4)
 	c := newClient(t, f, transport.Config{})
 	s := newSession(c)
-	installed(t, c, f, AppSonarr)
+	installed(t, c, f, arrapi.AppSonarr)
 	f.on("GET "+series, ans(200, "", "[]"), ans(200, v4, "[]"))
 	out := []any{"untouched"}
 	wantUnsupported(t, s.Read(t.Context(), readSeries(&out)), arrapi.ReasonNoVersionHeader)
@@ -147,7 +147,7 @@ func TestSessionMutate(t *testing.T) {
 		serveSonarr4(f, v4)
 		c := newClient(t, f, transport.Config{})
 		s := newSession(c)
-		installed(t, c, f, AppSonarr)
+		installed(t, c, f, arrapi.AppSonarr)
 		if err := s.Mutate(t.Context(), rescan); err != nil {
 			t.Fatalf("Mutate: %v", err)
 		}
@@ -239,7 +239,7 @@ func TestSessionInfo(t *testing.T) {
 		serveSonarr4(f, v4)
 		c := newClient(t, f, transport.Config{})
 		s := newSession(c)
-		installed(t, c, f, AppSonarr)
+		installed(t, c, f, arrapi.AppSonarr)
 		f.on("GET /api/v3/system/status", ans(503, v4, ""))
 		_, err := s.Info(t.Context())
 		wantStatus(t, err, 503)
@@ -288,9 +288,9 @@ func TestAdmitPinNamesTheRefusedDetection(t *testing.T) {
 	f := newFake()
 	serveSonarr4(f, v4)
 	c := newClient(t, f, transport.Config{})
-	pin := installed(t, c, f, AppSonarr)
+	pin := installed(t, c, f, arrapi.AppSonarr)
 	serveSonarr5(f, v5)
-	moved, err := run(t, c, AppSonarr)
+	moved, err := run(t, c, arrapi.AppSonarr)
 	if err != nil {
 		t.Fatalf("detection of Sonarr 5: %v", err)
 	}
@@ -302,7 +302,7 @@ func TestAdmitPinNamesTheRefusedDetection(t *testing.T) {
 		"a header-less answer since": func(*testing.T) { c.MarkUnknown("/api/v3/tag") },
 		"an answer from the pinned version since": func(t *testing.T) {
 			serveSonarr4(f, v4)
-			if _, err := run(t, c, AppSonarr); err != nil {
+			if _, err := run(t, c, arrapi.AppSonarr); err != nil {
 				t.Fatalf("detection of Sonarr 4 again: %v", err)
 			}
 		},

@@ -10,7 +10,7 @@ This page sets out how arrapi detects the server's API, sends, retries, bounds a
 - `New` sends no request and starts no goroutine. The first call detects the API.
 - `APIKey` is its own type, so a URL variable and a key variable cannot be swapped without a compile error. An untyped string literal still converts to it.
 - `APIKey` renders `[redacted]` for every `fmt` verb, `%#v` and a struct holding one included, and carries the same text into a `slog` record; the empty key renders as the empty string, and a string conversion is the only route to the key. Its JSON form is the key itself and is unchanged: `APIKey` has no `MarshalJSON`, so a settings file that marshals one decodes the key it wrote.
-- Observing calls is the one place an httpclient type appears: `WithObserver` takes an `httpclient.Observer` ([Observing calls](#observing-calls)). Nothing else arrapi exports takes or returns one, so a client you do not observe needs no httpclient import.
+- `WithObserver` is the one arrapi signature that takes or returns an httpclient type: it takes an `httpclient.Observer` from `github.com/cplieger/go/httpclient/v2` ([Observing calls](#observing-calls)). No error arrapi builds reaches an httpclient error type through `errors.As`. There is one exception, and you create it yourself. A `CheckRedirect` function of your own is returned unwrapped, so if yours refuses a hop with an httpclient error you read that type back out. A client you do not observe, and whose redirects you do not police, needs no httpclient import.
 
 ## Detection
 
@@ -38,6 +38,8 @@ A detection fails with an `*arrapi.UnsupportedAPIError` when the server answers 
 | `ReasonUnknownGeneration` | the server announces an API arrapi does not read | update arrapi |
 
 With `ReasonNotAPI`, `Err` holds the status answer's `*arrapi.DecodeError`, or its `*arrapi.ResponseTooLargeError` when the body was over the cap, and `errors.As` reaches it. It is nil when the body decoded but named no application or version.
+
+The text names the fix in arrapi's own words. It renders a value the server sent only where that value is identical to one arrapi declares, an API generation (`v3`, `v5`) or an application name (`Sonarr`, `Radarr`): a server version, a generation token arrapi does not read and an application name that is neither Sonarr nor Radarr render nowhere and stay readable as `Version`, `Current`, `Deprecated` and `App`. So `ReasonUnsupportedVersion` and `ReasonUnknownGeneration` name no version and no generation, and `ReasonWrongApp` says the URL does not answer as the application you asked for when the name it reported is not one arrapi reads.
 
 Any other answer to a detection request is returned as it came. A 401 is a 401 `*arrapi.StatusError`, and a URL where every detection request answers 404 gives a 404 `*arrapi.StatusError`.
 
@@ -114,7 +116,7 @@ By default no record carries free text the server sent: beyond the version heade
 | `no_id` | a command answer with no id of 1 or more |
 | `transport` | any other error, such as a refused connection or a timeout |
 
-`WithLoggedErrorText(true)` makes `error` the error's text instead. That text can hold the server's message, the body of an error answer or other bytes the server sent, made safe to log as described under [Errors](#errors). The errors arrapi returns are the same with or without it.
+`WithLoggedErrorText(true)` makes `error` the error's text instead. That text can hold bytes the server sent through a transport cause, a failure reading a response body for instance, made safe to log as described under [Errors](#errors). A `*arrapi.StatusError` renders the path and the status alone, so neither the server's message nor the body of an error answer reaches a record this way. The errors arrapi returns are the same with or without it.
 
 ## Observing calls
 
@@ -191,7 +193,9 @@ Every request carries the `X-Api-Key` header and a `User-Agent` that names arrap
 - A redirect from `https` to `http` is refused, so a redirect never moves the key off an encrypted connection. An `http` base URL sends it unencrypted from the first request.
 - At most 5 redirects are followed. The 6th fails with `arrapi: <path> stopped after 5 redirects`.
 
-Every refusal by these rules wraps an `*httpclient.RedirectRefusedError` you can match with `errors.As`, and its text names only the target origin, never the target's path or query. A hop your `CheckRedirect` refuses returns your error.
+Every refusal by these rules is an `*arrapi.RedirectRefusedError` you can match with `errors.As`. Its `Reason` is `arrapi.RedirectOtherOrigin`, `arrapi.RedirectHTTPSUpgrade` or `arrapi.RedirectTooMany`. A scheme is part of an origin, so the refused downgrade from `https` to `http` reads as `arrapi.RedirectOtherOrigin`.
+
+`Path` is the request path arrapi built, `Origin` the refused target's origin, `URL` the URL to configure on an upgrade and `""` otherwise, and `Followed` how many redirects were followed before the refused one. The error names no part of the target's path or query and wraps nothing. A hop your `CheckRedirect` refuses returns your error.
 
 A redirect a reverse proxy writes without `X-Application-Version` is followed, and the answer at its target is judged. A redirect a call ends on without the header ends the client's detection, as an error answer without the header does. A refused redirect is returned at once, and a later call detects.
 
@@ -223,7 +227,7 @@ A GET succeeds only on 200, and a command on any 2xx. Any other answer returns a
 - `Body` is the response body, made safe to log as described below, at most 64 KiB. A body that was cut ends in `...`.
 - `Attributed` is true when the answer to a read or a command carried the `X-Application-Version` of the detection the request was sent on, so it came from that server and not from a proxy in front of it. It is false for a detection probe's answer, for the status inside a `*ServerChangedError`, and for an answer without the header. False means unknown, not "a proxy": Sonarr 4, Sonarr 5 before 5.0.0.2701 and Radarr send their exception-built errors without the header. `Error()` does not render it.
 
-`Error()` renders `arrapi: <path>: HTTP <code>`, then the message, else the body, on one line. `IsTransient()` reports true for a 408, a 429, or a 5xx other than 501, 505, 506, 508, 510 and 511, the statuses a read retries. `*StatusError` implements httpclient's `Transient` and `RetryAfterHint` interfaces.
+`Error()` renders `arrapi: <path>: HTTP <code>` and nothing else, so no byte the server wrote reaches a log through it; `Message` and `Body` are the fields that carry the server's words for a caller that chooses to show them. `IsTransient()` reports true for a 408, a 429, or a 5xx other than 501, 505, 506, 508, 510 and 511, the statuses a read retries. `*StatusError` implements httpclient's `Transient` and `RetryAfterHint` interfaces.
 
 A by-ID read such as `SeriesByID` returns `(zero, false, nil)` for a 404 that carries the detected version. A 404 without the header is a proxy's page, not Sonarr's answer, so it is a 404 `*StatusError`.
 

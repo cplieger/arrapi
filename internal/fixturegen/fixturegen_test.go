@@ -642,7 +642,7 @@ func detection(t *testing.T, h http.Handler) (*transport.Client, *transport.Dete
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err := detect.NewSession(tc, detect.AppSonarr, func(*transport.Detection) struct{} { return struct{}{} }).Info(t.Context())
+	d, err := detect.NewSession(tc, arrapi.AppSonarr, func(*transport.Detection) struct{} { return struct{}{} }).Info(t.Context())
 	if err != nil {
 		t.Fatalf("Info: %v", err)
 	}
