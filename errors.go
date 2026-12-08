@@ -3,12 +3,11 @@ package arrapi
 import (
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/cplieger/arrapi/v3/internal/decodehook"
 	"github.com/cplieger/arrapi/v3/internal/statushook"
-	"github.com/cplieger/go/httpclient"
+	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/textsafe"
 )
 
@@ -47,19 +46,11 @@ var (
 	_ httpclient.RetryAfterHint = (*StatusError)(nil)
 )
 
-// Error renders "arrapi: <path>: HTTP <code>", followed by Message, else Body, when set,
-// on one line: each rune unsafe in a single-line sink, CR and LF included, becomes a
-// space. Body itself keeps its line breaks.
+// Error renders "arrapi: <path>: HTTP <code>" on one line: each rune of Path unsafe in
+// a single-line sink becomes a space. It renders nothing the server wrote; Message and
+// Body are the fields a caller reads to show the server's own words.
 func (e *StatusError) Error() string {
-	detail := e.Message
-	if detail == "" {
-		detail = e.Body
-	}
-	path := textsafe.SanitizeSingleLine(e.Path)
-	if detail == "" {
-		return fmt.Sprintf("arrapi: %s: HTTP %d", path, e.Code)
-	}
-	return fmt.Sprintf("arrapi: %s: HTTP %d: %s", path, e.Code, textsafe.SanitizeSingleLine(detail))
+	return fmt.Sprintf("arrapi: %s: HTTP %d", textsafe.SanitizeSingleLine(e.Path), e.Code)
 }
 
 // IsTransient reports whether the status is worth sending again, by
@@ -132,6 +123,44 @@ func (e *ResponseTooLargeError) Error() string {
 	return fmt.Sprintf("arrapi: %s: response exceeds %d-byte limit", e.Path, e.Limit)
 }
 
+// RedirectReason says why arrapi refused to follow a redirect.
+type RedirectReason int
+
+// The reasons a redirect is refused.
+const (
+	RedirectOtherOrigin  RedirectReason = iota + 1 // the target is another scheme, host or port
+	RedirectHTTPSUpgrade                           // the target is https on the same host, so the URL to configure is the https one
+	RedirectTooMany                                // the hop cap refused it
+)
+
+// RedirectRefusedError is a redirect arrapi did not follow, so the X-Api-Key net/http
+// forwards across a redirect never reached the target. Origin and URL carry no path or
+// query of the target, and both are text to show rather than values to parse: an API
+// key the target's origin held reads [redacted], an origin over 255 bytes is cut with a
+// trailing marker, and URL is that origin with the base URL's path appended. Error cuts
+// each of the two at 255 bytes as it renders it, so a value a caller set is bounded too.
+type RedirectRefusedError struct {
+	Path     string // the request path arrapi built for the call, relative to the base URL, never a redirect target's
+	Origin   string // scheme://host[:port] of the refused target
+	URL      string // the URL to configure, the base URL's path included; "" unless Reason is RedirectHTTPSUpgrade
+	Followed int    // the redirects followed before the refused one
+	Reason   RedirectReason
+}
+
+// Error names the path and the fix: the hop cap, the URL to configure for an upgrade to
+// https, or the refused origin.
+func (e *RedirectRefusedError) Error() string {
+	path := textsafe.SanitizeSingleLine(e.Path)
+	switch e.Reason {
+	case RedirectTooMany:
+		return fmt.Sprintf("arrapi: %s stopped after %d redirects", path, e.Followed)
+	case RedirectHTTPSUpgrade:
+		return fmt.Sprintf("arrapi: %s redirects to %s: change the url to %s", path, originText(e.Origin), originText(e.URL))
+	default:
+		return fmt.Sprintf("arrapi: %s redirect to %s refused", path, originText(e.Origin))
+	}
+}
+
 // DecodeError is an answer arrapi accepted whose body did not decode into the type the
 // call reads or, for a file read, an answer that is empty or not the media type the
 // call reads. Its own fields and its Error text hold no byte of the body: Error renders
@@ -198,27 +227,27 @@ type UnsupportedAPIError struct {
 // Unwrap returns Err.
 func (e *UnsupportedAPIError) Unwrap() error { return e.Err }
 
-// Error renders one line whatever the fields hold: server text is sanitized and capped
-// again, because a value built outside arrapi carries no such guarantee. It cannot
-// redact a key, which it never holds.
+// Error renders one line naming the fix, holding no value the server sent: a
+// generation or an application name renders only when it is identical to a constant
+// arrapi declares, and App, Version, Current and Deprecated are otherwise fields a
+// caller reads deliberately.
 func (e *UnsupportedAPIError) Error() string {
 	want, path := textsafe.SanitizeSingleLine(e.Want), textsafe.SanitizeSingleLine(e.Path)
 	switch e.Reason {
 	case ReasonV5Unreachable:
-		if current := serverText(e.Current); current != "" {
+		if current, owned := ownedAPI(e.Current); owned {
 			return fmt.Sprintf("arrapi: %s announces API %s but /api/%s answers 404: let /api/%s through the reverse proxy", want, current, current, current)
 		}
-		return fmt.Sprintf("arrapi: %s %s answers only over /api/v3, and arrapi reads Sonarr 5 and later only over /api/v5: let /api/v5 through the reverse proxy", want, serverText(e.Version))
+		return fmt.Sprintf("arrapi: this %s answers only over /api/v3, and arrapi reads Sonarr 5 and later only over /api/v5: let /api/v5 through the reverse proxy", want)
 	case ReasonUnsupportedVersion:
-		return fmt.Sprintf("arrapi: %s %s is not supported: arrapi reads Sonarr 4 over /api/v3 and Sonarr 5 and later over /api/v5", want, serverText(e.Version))
+		return fmt.Sprintf("arrapi: this %s version is not supported: arrapi reads Sonarr 4 over /api/v3 and Sonarr 5 and later over /api/v5", want)
 	case ReasonUnknownGeneration:
-		deprecated := ""
-		if list := e.deprecatedList(); list != "" {
-			deprecated = " (deprecated: " + list + ")"
-		}
-		return fmt.Sprintf("arrapi: %s announces API %s%s, which arrapi does not implement", want, serverText(e.Current), deprecated)
+		return fmt.Sprintf("arrapi: %s announces an API generation arrapi does not implement", want)
 	case ReasonWrongApp:
-		return fmt.Sprintf("arrapi: the URL answers as %s, not %s", serverText(e.App), want)
+		if app, owned := ownedApp(e.App); owned {
+			return fmt.Sprintf("arrapi: the URL answers as %s, not %s", app, want)
+		}
+		return fmt.Sprintf("arrapi: the URL does not answer as %s", want)
 	case ReasonNotAPI:
 		return fmt.Sprintf("arrapi: %s answered with a web page or other content, not the %s API: check the URL's base path", path, want)
 	case ReasonNoVersionHeader:
@@ -228,15 +257,28 @@ func (e *UnsupportedAPIError) Error() string {
 	}
 }
 
-// maxDeprecated matches the bound internal/detect owns (its maxDeprecated).
-const maxDeprecated = 8
-
-func (e *UnsupportedAPIError) deprecatedList() string {
-	tokens := make([]string, 0, min(len(e.Deprecated), maxDeprecated))
-	for _, d := range e.Deprecated[:min(len(e.Deprecated), maxDeprecated)] {
-		tokens = append(tokens, serverText(d))
+// ownedAPI is the generation constant arrapi declares that s equals, and false for any
+// other value, so a token a server sent never renders.
+func ownedAPI(s string) (API, bool) {
+	switch s {
+	case string(APIv3):
+		return APIv3, true
+	case string(APIv5):
+		return APIv5, true
 	}
-	return strings.Join(tokens, ", ")
+	return "", false
+}
+
+// ownedApp is the application name arrapi declares that s equals, and false for any
+// other value.
+func ownedApp(s string) (string, bool) {
+	switch s {
+	case AppSonarr:
+		return AppSonarr, true
+	case AppRadarr:
+		return AppRadarr, true
+	}
+	return "", false
 }
 
 // ServerChangedError says an answer to this client came from another server version
@@ -255,7 +297,7 @@ type ServerChangedError struct {
 // Error names Origin and the versions, never Path: a server change when To is a version
 // other than From, else that From is no longer confirmed.
 func (e *ServerChangedError) Error() string {
-	origin, _ := textsafe.SanitizeSingleLineCapped(e.Origin, maxOriginBytes, "...")
+	origin := originText(e.Origin)
 	from := serverText(e.From)
 	if e.To != "" && e.To != e.From {
 		return fmt.Sprintf("arrapi: %s answered with version %s, but version %s also answered this client: the server behind the URL changed", origin, serverText(e.To), from)
@@ -335,5 +377,10 @@ const (
 
 func serverText(s string) string {
 	text, _ := textsafe.SanitizeSingleLineCapped(s, maxServerTextBytes, "...")
+	return text
+}
+
+func originText(s string) string {
+	text, _ := textsafe.SanitizeSingleLineCapped(s, maxOriginBytes, "...")
 	return text
 }

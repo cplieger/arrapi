@@ -66,7 +66,8 @@ func TestCallerTransportErrorTreeCarriesNoKey(t *testing.T) {
 // TestTransportErrorRendersOneLine: an error that leaves transport is one line
 // (docs/request-behavior.md "Errors"), whatever text its cause quotes, each unsafe rune
 // a space (textsafe.SanitizeSingleLine's documented policy), and its cause stays
-// reachable for errors.Is.
+// reachable for errors.Is. A round trip's own error renders as its transport class, so
+// absent names text of the cause that must reach no rendering.
 func TestTransportErrorRendersOneLine(t *testing.T) {
 	forged := errors.New("lookup evil\r\nlevel=INFO msg=forged\x1b[2J")
 	const shown = "lookup evil  level=INFO msg=forged [2J"
@@ -74,11 +75,12 @@ func TestTransportErrorRendersOneLine(t *testing.T) {
 	tr := &http.Transport{}
 	t.Cleanup(tr.CloseIdleConnections)
 	tests := []struct {
-		name  string
-		path  string
-		trip  roundTripFunc
-		cause error
-		want  string
+		name   string
+		path   string
+		trip   roundTripFunc
+		cause  error
+		want   string
+		absent string
 	}{
 		{
 			name: "caller transport error",
@@ -89,7 +91,7 @@ func TestTransportErrorRendersOneLine(t *testing.T) {
 				}
 				return nil, forged
 			},
-			want: "arrapi: request /api/v3/series: " + shown, cause: forged,
+			want: "arrapi: request /api/v3/series: ", cause: forged, absent: "evil",
 		},
 		{
 			name: "body read error",
@@ -127,6 +129,9 @@ func TestTransportErrorRendersOneLine(t *testing.T) {
 			}
 			if !strings.HasPrefix(got, tc.want) {
 				t.Errorf("Error() = %q, want it to start %q", got, tc.want)
+			}
+			if tc.absent != "" && strings.Contains(got, tc.absent) {
+				t.Errorf("Error() = %q, want none of the cause's own text (%q)", got, tc.absent)
 			}
 			if tc.cause != nil && !errors.Is(res.Err, tc.cause) {
 				t.Errorf("Err = %v, want the cause kept in the chain", res.Err)

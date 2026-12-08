@@ -39,6 +39,12 @@ const (
 	APIv5 API = "v5" // Sonarr v5 (API v5)
 )
 
+// The applications arrapi reads, as each names itself in its system/status answer.
+const (
+	AppSonarr = "Sonarr"
+	AppRadarr = "Radarr"
+)
+
 // Language is a language as the server names it.
 type Language struct {
 	Name string // "English", "Japanese": the server's name, not an ISO code

@@ -33,7 +33,7 @@ func New(baseURL string, key arrapi.APIKey, opts ...Option) (*Client, error) {
 		return nil, err
 	}
 	e := radarrAPIv3{t: t}
-	return &Client{t: t, s: detect.NewSession(t, detect.AppRadarr, func(*transport.Detection) radarrAPIv3 { return e })}, nil
+	return &Client{t: t, s: detect.NewSession(t, arrapi.AppRadarr, func(*transport.Detection) radarrAPIv3 { return e })}, nil
 }
 
 // Close releases idle connections; it is idempotent.

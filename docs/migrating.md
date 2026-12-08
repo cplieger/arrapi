@@ -1,6 +1,86 @@
 # Upgrading between dev releases
 
-This page documents the changes a caller must act on when moving off `v3.2.0-dev.20`, the dev tag these changes land after. It is not a history of the lane: earlier dev releases have no section here. Pin one exact dev tag of `github.com/cplieger/arrapi/v3`, and read the section below before you move that pin.
+This page lists, newest first, what each dev release asks of a caller. It is not a history of the lane: a dev release that asks nothing of a caller has no section here. Pin one exact dev tag of `github.com/cplieger/arrapi/v3`, and read every section above your current pin before you move it.
+
+## Upgrading from v3.2.0-dev.23
+
+Four changes land together: an observer's type moves to `httpclient/v2`, a refused redirect is arrapi's own error, a `*StatusError`'s text no longer carries the server's words, and an `*UnsupportedAPIError`'s text no longer carries a version, a generation token or an application name arrapi does not read.
+
+### An observer comes from `httpclient/v2`
+
+`WithObserver` still takes an `httpclient.Observer`, now from `github.com/cplieger/go/httpclient/v2`. `Observer`, `Attempt` and `Outcome` are unchanged, so for those three only the import path moves. Other httpclient API did change in v2, so if your code touches more of it than the observer, read httpclient v2's own upgrade notes: `StatusError.RetryAfter` and its request origin became methods, its `URL` field is gone, and `Cause.UnmarshalText` now answers `ErrUnknownCause` for a name it does not know.
+
+```go
+// Before.
+import "github.com/cplieger/go/httpclient"
+
+// Now.
+import "github.com/cplieger/go/httpclient/v2"
+```
+
+This reaches any caller that passes `WithObserver`, reads `httpclient.Attempt` or `httpclient.Outcome`, or builds a transport with `httpclient.CATransport`. A caller that observes nothing imports httpclient nowhere and has nothing to change.
+
+Check: build your app and expect no unresolved `httpclient` import. `go mod tidy` then drops `github.com/cplieger/go/httpclient` from your `go.mod`, unless something else in your build still requires v1.
+
+### A refused redirect is an `*arrapi.RedirectRefusedError`
+
+arrapi refuses a redirect to another origin, an upgrade to `https`, a downgrade to `http` and the 6th hop with its own error. It wraps nothing, so `*httpclient.RedirectRefusedError` is no longer reachable from it.
+
+```go
+// Before.
+if refused, ok := errors.AsType[*httpclient.RedirectRefusedError](err); ok {
+	log.Printf("refused %s: %v", refused.Origin, refused.Reason)
+}
+
+// Now, comparing Reason against the constant instead of printing it.
+if refused, ok := errors.AsType[*arrapi.RedirectRefusedError](err); ok {
+	if refused.Reason == arrapi.RedirectHTTPSUpgrade {
+		log.Printf("refused %s: configure %s instead", refused.Origin, refused.URL)
+	}
+}
+```
+
+`Reason` is `arrapi.RedirectOtherOrigin`, `arrapi.RedirectHTTPSUpgrade` or `arrapi.RedirectTooMany`. A scheme or port is part of an origin, so a downgrade to `http` reads as `arrapi.RedirectOtherOrigin`. `Reason` has no `String` method, so compare it rather than printing it. `Path`, `Origin`, `URL` and `Followed` carry the request path, the refused target's origin, the URL to configure on an upgrade, and how many redirects were followed before the refused one. No error arrapi returns reaches an httpclient error type any more, so a match on one of those types now never fires.
+
+Check: point a client at a URL that redirects to another host and expect the match above to find the refusal and name the origin.
+
+### A `*StatusError`'s text names the path and the status alone
+
+`Error()` renders `arrapi: <path>: HTTP <code>` and stops. The server's words stay on the fields, which a caller reads when it means to show them.
+
+```go
+// Before: the message, else the body, was appended to the text.
+fmt.Println(err)
+
+// Now: read the field you want to show.
+if se, ok := errors.AsType[*arrapi.StatusError](err); ok {
+	detail := se.Message
+	if detail == "" {
+		detail = se.Body
+	}
+	fmt.Printf("%v: %s\n", se, detail)
+}
+```
+
+This reaches any caller that showed `err.Error()` to a person and relied on the server's sentence being in it, and any caller logging with `WithLoggedErrorText(true)`, whose records no longer carry an error answer's message or body.
+
+Check: ask the server for a path it refuses and expect the text to end at the status, with the server's sentence on `Message` or `Body`.
+
+### An `*UnsupportedAPIError`'s text carries no value the server sent
+
+The text renders an API generation or an application name only where it is identical to one arrapi declares, `arrapi.APIv3`, `arrapi.APIv5`, `arrapi.AppSonarr` or `arrapi.AppRadarr`. A server version never renders, a generation token arrapi does not read never renders, and the deprecated list is gone from the text.
+
+```go
+// Now: read the fields for the values the server reported.
+if ue, ok := errors.AsType[*arrapi.UnsupportedAPIError](err); ok {
+	fmt.Printf("%v (app %q, version %q, current %q, deprecated %v)\n",
+		ue, ue.App, ue.Version, ue.Current, ue.Deprecated)
+}
+```
+
+`arrapi.AppSonarr` and `arrapi.AppRadarr` are new, beside `arrapi.APIv3` and `arrapi.APIv5`, so a caller can compare `App`, `Want` and `Current` against the values arrapi matches on.
+
+Check: put a Prowlarr behind the URL and expect the text to read `arrapi: the URL does not answer as Sonarr`, with `Prowlarr` on `App`.
 
 ## Upgrading from v3.2.0-dev.20
 

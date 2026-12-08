@@ -39,8 +39,11 @@ func TestLogError(t *testing.T) {
 		t.Errorf("LogError(err, false) = %v, want the class", got)
 	}
 	got, ok := transport.LogError(err, true).(error)
-	if !ok || !strings.Contains(got.Error(), "server text") {
-		t.Errorf("LogError(err, true) = %v, want the error quoting its message", got)
+	if !ok || !errors.Is(got, err) {
+		t.Errorf("LogError(err, true) = %v, want the error itself", got)
+	}
+	if strings.Contains(got.Error(), "server text") {
+		t.Errorf("LogError(err, true) = %q, holds the server's message", got)
 	}
 }
 

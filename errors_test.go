@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/arrapi/v3"
-	"github.com/cplieger/go/httpclient"
+	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/textsafe"
 )
 
@@ -34,19 +34,19 @@ func TestStatusErrorError(t *testing.T) {
 		want string
 	}{
 		{
-			"message preferred over body",
+			"a message renders nowhere",
 			&arrapi.StatusError{Code: 400, Path: "/api/v5/episode", Message: "seriesId is required", Body: `{"message":"seriesId is required","description":"at Sonarr.Api"}`},
-			"arrapi: /api/v5/episode: HTTP 400: seriesId is required",
+			"arrapi: /api/v5/episode: HTTP 400",
 		},
 		{
-			"body when no message",
+			"a body renders nowhere",
 			&arrapi.StatusError{Code: 502, Path: "/api/v3/series", Body: "<html>Bad Gateway</html>"},
-			"arrapi: /api/v3/series: HTTP 502: <html>Bad Gateway</html>",
+			"arrapi: /api/v3/series: HTTP 502",
 		},
 		{
-			"multi-line body on one line",
+			"a multi-line body renders nowhere",
 			&arrapi.StatusError{Code: 502, Path: "/api/v3/series", Body: "upstream failed\r\nlevel=INFO msg=forged"},
-			"arrapi: /api/v3/series: HTTP 502: upstream failed  level=INFO msg=forged",
+			"arrapi: /api/v3/series: HTTP 502",
 		},
 		{
 			"bare without message or body",
@@ -123,51 +123,75 @@ func TestResponseTooLargeErrorError(t *testing.T) {
 	}
 }
 
+// TestUnsupportedAPIErrorNamesTheFix: the text names the fix for every reason, and
+// renders a generation or an application name only when it equals a constant arrapi
+// declares, so nothing else the server sent reaches it.
 func TestUnsupportedAPIErrorNamesTheFix(t *testing.T) {
 	tests := []struct {
-		name string
-		err  *arrapi.UnsupportedAPIError
-		want []string
+		name   string
+		err    *arrapi.UnsupportedAPIError
+		want   []string
+		absent []string
 	}{
 		{
 			"Sonarr v5 (API v5) reachable only over the /api/v3 refusal path",
 			&arrapi.UnsupportedAPIError{Reason: arrapi.ReasonV5Unreachable, App: "Sonarr", Version: "5.0.0.2635", Want: "Sonarr", Path: "/api/v3/system/status"},
-			[]string{"Sonarr 5.0.0.2635 answers only over /api/v3", "arrapi reads Sonarr 5 and later only over /api/v5", "let /api/v5 through the reverse proxy"},
+			[]string{"this Sonarr answers only over /api/v3", "arrapi reads Sonarr 5 and later only over /api/v5", "let /api/v5 through the reverse proxy"},
+			[]string{"5.0.0.2635"},
 		},
 		{
 			"Sonarr v5 (API v5) announced, /api/v5 answers 404",
 			&arrapi.UnsupportedAPIError{Reason: arrapi.ReasonV5Unreachable, Current: "v5", Deprecated: []string{"v3"}, Want: "Sonarr", Path: "/api/v5/system/status"},
 			[]string{"Sonarr announces API v5 but /api/v5 answers 404", "let /api/v5 through the reverse proxy"},
+			[]string{"v3"},
+		},
+		{
+			"an unreachable v5 announcing a generation arrapi does not declare",
+			&arrapi.UnsupportedAPIError{Reason: arrapi.ReasonV5Unreachable, Current: "v9-rogue", Version: "5.0.0.2635", Want: "Sonarr", Path: "/api/v9/system/status"},
+			[]string{"this Sonarr answers only over /api/v3", "let /api/v5 through the reverse proxy"},
+			[]string{"v9-rogue", "5.0.0.2635"},
 		},
 		{
 			"Sonarr v3 (unsupported)",
 			&arrapi.UnsupportedAPIError{Reason: arrapi.ReasonUnsupportedVersion, App: "Sonarr", Version: "3.0.10.1567", Want: "Sonarr", Path: "/api/v3/system/status"},
-			[]string{"Sonarr 3.0.10.1567 is not supported", "arrapi reads Sonarr 4 over /api/v3 and Sonarr 5 and later over /api/v5"},
+			[]string{"this Sonarr version is not supported", "arrapi reads Sonarr 4 over /api/v3 and Sonarr 5 and later over /api/v5"},
+			[]string{"3.0.10.1567"},
 		},
 		{
 			"unknown generation with deprecated list",
 			&arrapi.UnsupportedAPIError{Reason: arrapi.ReasonUnknownGeneration, App: "Sonarr", Version: "7.0.0.1", Current: "v7", Deprecated: []string{"v6", "v4"}, Want: "Sonarr"},
-			[]string{"Sonarr announces API v7 (deprecated: v6, v4), which arrapi does not implement"},
+			[]string{"Sonarr announces an API generation arrapi does not implement"},
+			[]string{"v7", "v6", "7.0.0.1", "deprecated"},
 		},
 		{
 			"unknown generation without deprecated list",
 			&arrapi.UnsupportedAPIError{Reason: arrapi.ReasonUnknownGeneration, App: "Radarr", Version: "7.0.0.1", Current: "v4", Want: "Radarr"},
-			[]string{"Radarr announces API v4, which arrapi does not implement"},
+			[]string{"Radarr announces an API generation arrapi does not implement"},
+			[]string{"v4", "7.0.0.1"},
 		},
 		{
-			"wrong application",
+			"wrong application arrapi declares",
 			&arrapi.UnsupportedAPIError{Reason: arrapi.ReasonWrongApp, App: "Radarr", Version: "6.4.4.10685", Want: "Sonarr", Path: "/api/v3/system/status"},
 			[]string{"the URL answers as Radarr, not Sonarr"},
+			[]string{"6.4.4.10685"},
+		},
+		{
+			"wrong application arrapi does not declare",
+			&arrapi.UnsupportedAPIError{Reason: arrapi.ReasonWrongApp, App: "Prowlarr", Version: "1.2.3.4", Want: "Sonarr", Path: "/api/v3/system/status"},
+			[]string{"the URL does not answer as Sonarr"},
+			[]string{"Prowlarr", "1.2.3.4"},
 		},
 		{
 			"not the API",
 			&arrapi.UnsupportedAPIError{Reason: arrapi.ReasonNotAPI, Want: "Sonarr", Path: "/api/v5/system/status"},
 			[]string{"/api/v5/system/status answered with a web page or other content, not the Sonarr API", "check the URL's base path"},
+			nil,
 		},
 		{
 			"no version header",
 			&arrapi.UnsupportedAPIError{Reason: arrapi.ReasonNoVersionHeader, App: "Radarr", Version: "6.4.4.10685", Want: "Radarr", Path: "/api/v3/system/status"},
 			[]string{"Radarr's answer to /api/v3/system/status carries no X-Application-Version", "let the header through the reverse proxy"},
+			[]string{"6.4.4.10685"},
 		},
 	}
 	for _, tc := range tests {
@@ -179,6 +203,11 @@ func TestUnsupportedAPIErrorNamesTheFix(t *testing.T) {
 			for _, w := range tc.want {
 				if !strings.Contains(got, w) {
 					t.Errorf("Error() = %q, want it to contain %q", got, w)
+				}
+			}
+			for _, a := range tc.absent {
+				if strings.Contains(got, a) {
+					t.Errorf("Error() = %q, want it to hold no %q", got, a)
 				}
 			}
 		})
@@ -293,6 +322,37 @@ func TestServerChangedErrorRendersOneBoundedLine(t *testing.T) {
 			}
 			if strings.Contains(got, strings.Repeat("o", 256)) {
 				t.Errorf("Error() renders an origin over 255 bytes")
+			}
+		})
+	}
+}
+
+func TestRedirectRefusedErrorRendersOneBoundedLine(t *testing.T) {
+	hostileOrigin := "http://a\r\nforged\u202e" + strings.Repeat("o", 1<<20)
+	hostileURL := "http://a\r\nforged\u202e" + strings.Repeat("u", 1<<20)
+	tests := []struct {
+		name   string
+		reason arrapi.RedirectReason
+		holds  string
+	}{
+		{"the zero reason", 0, "redirect to"},
+		{"another origin", arrapi.RedirectOtherOrigin, "redirect to"},
+		{"an https upgrade", arrapi.RedirectHTTPSUpgrade, "change the url to"},
+		{"the hop cap", arrapi.RedirectTooMany, "stopped after 5 redirects"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			e := &arrapi.RedirectRefusedError{Path: hostile, Origin: hostileOrigin, URL: hostileURL, Followed: 5, Reason: tc.reason}
+			got := e.Error()
+			assertOneLine(t, got)
+			if !strings.Contains(got, tc.holds) {
+				t.Errorf("Error() = %.80q, want it to name %q", got, tc.holds)
+			}
+			if strings.Contains(got, strings.Repeat("o", 256)) {
+				t.Errorf("Error() renders an origin over 255 bytes")
+			}
+			if strings.Contains(got, strings.Repeat("u", 256)) {
+				t.Errorf("Error() renders a URL over 255 bytes")
 			}
 		})
 	}
@@ -415,7 +475,7 @@ func TestUnsupportedAPIErrorUnwrap(t *testing.T) {
 
 func TestGrabErrorError(t *testing.T) {
 	se := &arrapi.StatusError{Code: 404, Path: "/api/v3/release", Message: "Couldn't find requested release in cache, try searching again"}
-	const seText = "arrapi: /api/v3/release: HTTP 404: Couldn't find requested release in cache, try searching again"
+	const seText = "arrapi: /api/v3/release: HTTP 404"
 	tests := []struct {
 		name string
 		e    *arrapi.GrabError

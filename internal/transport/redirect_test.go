@@ -17,9 +17,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/arrapi/v3"
 	"github.com/cplieger/arrapi/v3/internal/transport"
 	"github.com/cplieger/arrapi/v3/sonarr"
-	"github.com/cplieger/go/httpclient"
+	"github.com/cplieger/go/httpclient/v2"
 )
 
 // crossHost returns f's URL under the name localhost: another origin, though the
@@ -46,13 +47,13 @@ func TestRedirectRefusalCarriesNoLocationPathOrQuery(t *testing.T) {
 		t.Fatal("a redirect to another host was followed")
 	}
 	assertChainClean(t, res.Err, string(testKey), "/private", "apikey")
-	if want := fmt.Sprintf("arrapi: /api/v3/series redirect to %s refused: ", target); !strings.HasPrefix(res.Err.Error(), want) {
-		t.Errorf("Error() = %q, want it to start %q", res.Err.Error(), want)
+	if want := fmt.Sprintf("arrapi: /api/v3/series redirect to %s refused", target); res.Err.Error() != want {
+		t.Errorf("Error() = %q, want %q", res.Err.Error(), want)
 	}
 	if ue, ok := errors.AsType[*url.Error](res.Err); ok {
 		t.Errorf("a *url.Error survived: %v", ue)
 	}
-	if refused := assertRefused(t, res.Err, httpclient.RedirectOtherOrigin); refused.Origin != target {
+	if refused := assertRefused(t, res.Err, arrapi.RedirectOtherOrigin); refused.Origin != target {
 		t.Errorf("Origin = %q, want %q", refused.Origin, target)
 	}
 	if res.Verdict != transport.VerdictTransport || res.Next != transport.NextDone {
@@ -83,7 +84,7 @@ func TestRedirectToKeyBearingHostRedacted(t *testing.T) {
 	if !strings.Contains(res.Err.Error(), "redirect to "+redacted+" refused") {
 		t.Errorf("Error() = %q, want the key-bearing host redacted as %s", res.Err.Error(), redacted)
 	}
-	if refused := assertRefused(t, res.Err, httpclient.RedirectOtherOrigin); refused.Origin != redacted {
+	if refused := assertRefused(t, res.Err, arrapi.RedirectOtherOrigin); refused.Origin != redacted {
 		t.Errorf("Origin = %q, want the redacted origin %q", refused.Origin, redacted)
 	}
 }
@@ -105,7 +106,7 @@ func TestCallerPolicyRefusalToKeyBearingHostRedacted(t *testing.T) {
 	}
 	assertChainClean(t, res.Err, string(testKey))
 	redacted := strings.Replace(other.srv.URL, "127.0.0.1", "[redacted].localhost", 1)
-	if refused := assertRefused(t, res.Err, httpclient.RedirectOtherOrigin); refused.Origin != redacted {
+	if refused := assertRefused(t, res.Err, arrapi.RedirectOtherOrigin); refused.Origin != redacted {
 		t.Errorf("Origin = %q, want the redacted origin %q", refused.Origin, redacted)
 	}
 	if got := other.requests(); len(got) != 0 {
@@ -148,12 +149,12 @@ func TestSameOriginRedirectFollowed(t *testing.T) {
 	}
 }
 
-// assertRefused checks that err carries the redirect policy's typed refusal for reason.
-func assertRefused(t *testing.T, err error, reason httpclient.RedirectReason) *httpclient.RedirectRefusedError {
+// assertRefused checks that err carries arrapi's typed refusal for reason.
+func assertRefused(t *testing.T, err error, reason arrapi.RedirectReason) *arrapi.RedirectRefusedError {
 	t.Helper()
-	refused, ok := errors.AsType[*httpclient.RedirectRefusedError](err)
+	refused, ok := errors.AsType[*arrapi.RedirectRefusedError](err)
 	if !ok {
-		t.Fatalf("Err = %v, want a *httpclient.RedirectRefusedError reachable through errors.As", err)
+		t.Fatalf("Err = %v, want a *arrapi.RedirectRefusedError reachable through errors.As", err)
 	}
 	if refused.Reason != reason {
 		t.Errorf("Reason = %v, want %v", refused.Reason, reason)
@@ -340,7 +341,7 @@ func TestCallerPolicyRewritingTheURLIsRefused(t *testing.T) {
 	if res.Err == nil {
 		t.Fatal("the hop the caller's hook rewrote to another origin was followed")
 	}
-	assertRefused(t, res.Err, httpclient.RedirectOtherOrigin)
+	assertRefused(t, res.Err, arrapi.RedirectOtherOrigin)
 	assertChainClean(t, res.Err, string(testKey))
 	if got := other.requests(); len(got) != 0 {
 		t.Errorf("the other origin saw %v", got)
@@ -462,11 +463,12 @@ func TestRefusedUpgradeNamesHTTPSFix(t *testing.T) {
 		name     string
 		basePath string
 		location string
-		want     string
+		origin   string
+		url      string
 	}{
-		{"the default port", "", "https://127.0.0.1/api/v3/series", "change the url to https://127.0.0.1: "},
-		{"a non-default port", "", "https://127.0.0.1:" + tlsPort + "/api/v3/series", "change the url to https://127.0.0.1:" + tlsPort + ": "},
-		{"the base path kept", "/sonarr", "https://127.0.0.1:" + tlsPort + "/sonarr/api", "change the url to https://127.0.0.1:" + tlsPort + "/sonarr: "},
+		{"the default port", "", "https://127.0.0.1/api/v3/series", "https://127.0.0.1", "https://127.0.0.1"},
+		{"a non-default port", "", "https://127.0.0.1:" + tlsPort + "/api/v3/series", "https://127.0.0.1:" + tlsPort, "https://127.0.0.1:" + tlsPort},
+		{"the base path kept", "/sonarr", "https://127.0.0.1:" + tlsPort + "/sonarr/api", "https://127.0.0.1:" + tlsPort, "https://127.0.0.1:" + tlsPort + "/sonarr"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -475,8 +477,12 @@ func TestRefusedUpgradeNamesHTTPSFix(t *testing.T) {
 			if err == nil {
 				t.Fatal("the upgrade was followed")
 			}
-			if !strings.Contains(err.Error(), tc.want) {
-				t.Errorf("Error() = %q, want it to contain %q", err.Error(), tc.want)
+			want := "arrapi: /api/v3/series redirects to " + tc.origin + ": change the url to " + tc.url
+			if err.Error() != want {
+				t.Errorf("Error() = %q, want %q", err.Error(), want)
+			}
+			if refused := assertRefused(t, err, arrapi.RedirectHTTPSUpgrade); refused.URL != tc.url {
+				t.Errorf("URL = %q, want %q", refused.URL, tc.url)
 			}
 		})
 	}
@@ -499,7 +505,7 @@ func TestDefaultClientRefusalCarriesNoLocationPathOrQuery(t *testing.T) {
 	if !strings.Contains(err.Error(), target) {
 		t.Errorf("Error() = %q, want it to name the refused origin %s", err.Error(), target)
 	}
-	if refused := assertRefused(t, err, httpclient.RedirectOtherOrigin); refused.Origin != target {
+	if refused := assertRefused(t, err, arrapi.RedirectOtherOrigin); refused.Origin != target {
 		t.Errorf("Origin = %q, want %q", refused.Origin, target)
 	}
 	if got := keys(); len(got) != 0 {
@@ -535,10 +541,10 @@ func TestHopCapNamedBeforeOrigin(t *testing.T) {
 			if res.Err == nil {
 				t.Fatal("the 6th redirect was followed")
 			}
-			if want := "arrapi: /api/v3/series stopped after 5 redirects: "; !strings.HasPrefix(res.Err.Error(), want) {
-				t.Errorf("Error() = %q, want it to start %q", res.Err.Error(), want)
+			if want := "arrapi: /api/v3/series stopped after 5 redirects"; res.Err.Error() != want {
+				t.Errorf("Error() = %q, want %q", res.Err.Error(), want)
 			}
-			assertRefused(t, res.Err, httpclient.RedirectTooMany)
+			assertRefused(t, res.Err, arrapi.RedirectTooMany)
 		})
 	}
 	if got := keys(); len(got) != 0 {

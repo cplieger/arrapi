@@ -42,24 +42,25 @@ func onlyRecord(t *testing.T, out *bytes.Buffer, msg string) map[string]any {
 	return found[0]
 }
 
-// wantErrorAttr checks rec's error attribute: the class by default, and the error's
-// text quoting the server's with WithLoggedErrorText(true).
-func wantErrorAttr(t *testing.T, rec map[string]any, class string, logged bool) {
+// wantErrorAttr checks rec's error attribute: the class by default, and an error text
+// holding want with WithLoggedErrorText(true).
+func wantErrorAttr(t *testing.T, rec map[string]any, class, want string, logged bool) {
 	t.Helper()
 	got, _ := rec["error"].(string)
 	switch {
 	case !logged && got != class:
 		t.Errorf("%s: error = %q, want the class %q", rec["msg"], got, class)
-	case logged && !strings.Contains(got, serverMarker):
-		t.Errorf("%s: error = %q, want the error's text quoting %q", rec["msg"], got, serverMarker)
+	case logged && !strings.Contains(got, want):
+		t.Errorf("%s: error = %q, want the error's text quoting %q", rec["msg"], got, want)
 	}
 }
 
 var loggedErrorText = map[string]bool{"by default": false, "WithLoggedErrorText": true}
 
 // TestReadRecordsCarryNoServerText: a read answered 503 twice writes a retry record
-// and an exhaustion record, each naming the app, the path and the status; the
-// server's message or body reaches neither unless the client logs error text.
+// and an exhaustion record, each naming the app, the path and the status; the server's
+// message or body reaches neither in either logging mode, because a *arrapi.StatusError
+// renders the path and the status alone and carries the server's words as fields.
 func TestReadRecordsCarryNoServerText(t *testing.T) {
 	answers := map[string]string{
 		"the message":  `{"message":"Indexer failed: https://tracker.example/rss/` + serverMarker + `/feed"}`,
@@ -81,10 +82,10 @@ func TestReadRecordsCarryNoServerText(t *testing.T) {
 						t.Errorf("%s: app, path, status = %v, %v, %v; want Sonarr, /api/v3/series, 503",
 							msg, rec["app"], rec["path"], rec["status"])
 					}
-					wantErrorAttr(t, rec, "status", logged)
+					wantErrorAttr(t, rec, "status", "arrapi: /api/v3/series: HTTP 503", logged)
 				}
-				if got := strings.Contains(out.String(), serverMarker); got != logged {
-					t.Errorf("the log holds the server's text: %v, want %v:\n%s", got, logged, out)
+				if strings.Contains(out.String(), serverMarker) {
+					t.Errorf("the log holds the server's text:\n%s", out)
 				}
 			})
 		}
@@ -127,7 +128,7 @@ func TestCommandRecordCarriesNoServerText(t *testing.T) {
 			if rec["app"] != "Sonarr" || rec["path"] != "/api/v3/command" {
 				t.Errorf("app, path = %v, %v; want Sonarr, /api/v3/command", rec["app"], rec["path"])
 			}
-			wantErrorAttr(t, rec, "transport", logged)
+			wantErrorAttr(t, rec, "transport", serverMarker, logged)
 			if got := strings.Contains(out.String(), serverMarker); got != logged {
 				t.Errorf("the log holds the server's text: %v, want %v:\n%s", got, logged, out)
 			}

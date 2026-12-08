@@ -17,7 +17,6 @@ import (
 
 	"github.com/cplieger/arrapi/v3"
 	"github.com/cplieger/arrapi/v3/internal/fixturegen"
-	"github.com/cplieger/go/httpclient"
 )
 
 // checkVia runs Check against base with key, sending through f in memory when f is set.
@@ -150,9 +149,9 @@ func TestCheckURL(t *testing.T) {
 		t.Cleanup(srv.Close)
 		_, err := checkVia(t, nil, "http://"+srv.Listener.Addr().String(), testKey)
 		wantCheck(t, err, arrapi.CheckURL)
-		wantStatus(t, err, 400)
-		if !strings.Contains(err.Error(), "Client sent an HTTP request to an HTTPS server") {
-			t.Errorf("Error() = %q, want the server's sentence", err.Error())
+		se := wantStatus(t, err, 400)
+		if !strings.Contains(se.Body, "Client sent an HTTP request to an HTTPS server") {
+			t.Errorf("Body = %q, want the server's sentence", se.Body)
 		}
 	})
 	t.Run("a redirect to another port", func(t *testing.T) {
@@ -164,8 +163,8 @@ func TestCheckURL(t *testing.T) {
 		t.Cleanup(srv.Close)
 		_, err := checkVia(t, nil, srv.URL, testKey)
 		wantCheck(t, err, arrapi.CheckURL)
-		if _, ok := errors.AsType[*httpclient.RedirectRefusedError](err); !ok {
-			t.Errorf("errors.As(*httpclient.RedirectRefusedError) = false: %v", err)
+		if _, ok := errors.AsType[*arrapi.RedirectRefusedError](err); !ok {
+			t.Errorf("errors.As(*arrapi.RedirectRefusedError) = false: %v", err)
 		}
 	})
 	t.Run("a redirect to a sign-in on another origin", func(t *testing.T) {
@@ -177,8 +176,8 @@ func TestCheckURL(t *testing.T) {
 		t.Cleanup(srv.Close)
 		_, err := checkVia(t, nil, srv.URL, testKey)
 		wantCheck(t, err, arrapi.CheckURL)
-		if _, ok := errors.AsType[*httpclient.RedirectRefusedError](err); !ok {
-			t.Errorf("errors.As(*httpclient.RedirectRefusedError) = false: %v", err)
+		if _, ok := errors.AsType[*arrapi.RedirectRefusedError](err); !ok {
+			t.Errorf("errors.As(*arrapi.RedirectRefusedError) = false: %v", err)
 		}
 		if !strings.Contains(err.Error(), portal.URL) {
 			t.Errorf("Error() = %q, want it to name %s", err.Error(), portal.URL)

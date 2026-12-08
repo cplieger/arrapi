@@ -3,7 +3,7 @@ package transport
 import (
 	"net/http"
 
-	"github.com/cplieger/go/httpclient"
+	"github.com/cplieger/go/httpclient/v2"
 )
 
 // Call is what a request asks for, which decides what its answer may mean.

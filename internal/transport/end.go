@@ -12,7 +12,7 @@ import (
 	"strings"
 
 	"github.com/cplieger/arrapi/v3"
-	"github.com/cplieger/go/httpclient"
+	"github.com/cplieger/go/httpclient/v2"
 )
 
 // Meta is what a probe's caller needs beyond the decoded body.

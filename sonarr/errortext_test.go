@@ -59,13 +59,15 @@ func forgedNameCert(t *testing.T, name string) tls.Certificate {
 }
 
 // TestTransportErrorRendersOneLine: crypto/x509's HostnameError.Error joins the
-// certificate's DNS names as the server wrote them (go1.27 crypto/x509/verify.go), so
-// a TLS failure can quote CR, LF and ESC. The returned error's Error() is still one
-// line (docs/request-behavior.md "Errors"), each unsafe rune a space
-// (textsafe.SanitizeSingleLine), and the TLS cause stays reachable for errors.As.
+// certificate's DNS names as the server wrote them (go1.27 crypto/x509/verify.go), so a
+// TLS failure's cause can quote CR, LF and ESC. The returned error renders the TLS
+// class instead of those names, is still one line (docs/request-behavior.md "Errors"),
+// each unsafe rune a space (textsafe.SanitizeSingleLine), and the TLS cause stays
+// reachable for errors.As with its own text intact.
 func TestTransportErrorRendersOneLine(t *testing.T) {
+	const forgedName = "evil\r\nlevel=INFO msg=forged\x1b[2J"
 	srv := httptest.NewUnstartedServer(http.NotFoundHandler())
-	srv.TLS = &tls.Config{Certificates: []tls.Certificate{forgedNameCert(t, "evil\r\nlevel=INFO msg=forged\x1b[2J")}}
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{forgedNameCert(t, forgedName)}}
 	srv.Config.ErrorLog = log.New(io.Discard, "", 0)
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
@@ -88,20 +90,27 @@ func TestTransportErrorRendersOneLine(t *testing.T) {
 			t.Errorf("Error() = %q holds unsafe rune %U", got, r)
 		}
 	}
-	if want := "certificate is valid for evil  level=INFO msg=forged [2J, not localhost"; !strings.Contains(got, want) {
-		t.Errorf("Error() = %q, want it to hold %q", got, want)
+	for _, forged := range []string{"evil", "level=INFO", "msg=forged", "\x1b"} {
+		if strings.Contains(got, forged) {
+			t.Errorf("Error() = %q, want none of the certificate's names (%q)", got, forged)
+		}
 	}
 	if _, ok := errors.AsType[*tls.CertificateVerificationError](err); !ok {
 		t.Errorf("err = %v, want a *tls.CertificateVerificationError in its tree", err)
 	}
-	if _, ok := errors.AsType[x509.HostnameError](err); !ok {
-		t.Errorf("err = %v, want an x509.HostnameError in its tree", err)
+	he, ok := errors.AsType[x509.HostnameError](err)
+	if !ok {
+		t.Fatalf("err = %v, want an x509.HostnameError in its tree", err)
+	}
+	if !strings.Contains(he.Error(), forgedName) {
+		t.Errorf("x509.HostnameError = %q, want the certificate's names as written", he.Error())
 	}
 }
 
 // TestStatusErrorRendersOneLine: Body keeps the answer's line breaks (its godoc: the
-// capture sanitized, which textsafe.Sanitize does keeping CR and LF), while Error() is
-// one line for a line-oriented log, each unsafe rune a space (textsafe.SanitizeSingleLine).
+// capture sanitized, which textsafe.Sanitize does keeping CR and LF), while Error()
+// renders the path and the status alone, so no byte the server wrote reaches a
+// line-oriented log through it.
 func TestStatusErrorRendersOneLine(t *testing.T) {
 	f := newFake().sonarr4(v4)
 	f.on(v4Series, ans(http.StatusInternalServerError, v4, "upstream failed\r\nlevel=INFO msg=forged\u2028end"))
@@ -110,7 +119,7 @@ func TestStatusErrorRendersOneLine(t *testing.T) {
 	if want := "upstream failed\r\nlevel=INFO msg=forged end"; se.Body != want {
 		t.Errorf("Body = %q, want %q", se.Body, want)
 	}
-	if want := "arrapi: /api/v3/series: HTTP 500: upstream failed  level=INFO msg=forged end"; se.Error() != want {
+	if want := "arrapi: /api/v3/series: HTTP 500"; se.Error() != want {
 		t.Errorf("Error() = %q, want %q", se.Error(), want)
 	}
 	for _, e := range errorTree(err) {

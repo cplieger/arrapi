@@ -258,7 +258,7 @@ type engine struct {
 }
 
 func newSession(c *transport.Client) *Session[engine] {
-	return NewSession(c, AppSonarr, func(d *transport.Detection) engine {
+	return NewSession(c, arrapi.AppSonarr, func(d *transport.Detection) engine {
 		if d.API == arrapi.APIv5 {
 			return engine{c, "/api/v5"}
 		}

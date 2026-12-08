@@ -18,7 +18,7 @@ import (
 // Detections of the loop tests, told apart by epoch: the call's own, one installed
 // since, and the one a move's run returns.
 func loopDetections() (own, inst, fromRun *transport.Detection) {
-	id := func(v string) transport.Identity { return transport.Identity{App: AppSonarr, AppVersion: v} }
+	id := func(v string) transport.Identity { return transport.Identity{App: arrapi.AppSonarr, AppVersion: v} }
 	return &transport.Detection{Epoch: 1, Identity: id(v4)},
 		&transport.Detection{Epoch: 3, Identity: id("5.0.0.1")},
 		&transport.Detection{Epoch: 4, Identity: id("5.0.0.1")}
@@ -357,7 +357,7 @@ func TestAttemptLoopTable(t *testing.T) {
 				if !tc.probe && !tc.mutation {
 					mv = m.mover()
 				}
-				b := budget{logger: slog.New(slog.DiscardHandler), app: AppSonarr, base: time.Second, attempts: tc.attempts}
+				b := budget{logger: slog.New(slog.DiscardHandler), app: arrapi.AppSonarr, base: time.Second, attempts: tc.attempts}
 				err := loop(t.Context(), b, d, tc.ran, s.send, mv)
 				var want error
 				switch tc.wantErr {
@@ -452,7 +452,7 @@ func TestAttemptLoopPinned(t *testing.T) {
 					}
 					return refused
 				}
-				b := budget{logger: slog.New(slog.DiscardHandler), app: AppSonarr, base: time.Second, attempts: 3}
+				b := budget{logger: slog.New(slog.DiscardHandler), app: arrapi.AppSonarr, base: time.Second, attempts: 3}
 				err := loop(t.Context(), b, pin, false, s.send, mv)
 				var want error
 				switch tc.wantErr {
@@ -485,7 +485,7 @@ func TestAttemptLoopWaits(t *testing.T) {
 		t.Helper()
 		s := &script{results: results, start: time.Now()}
 		m := &scriptedMover{installed: installed, fromRun: fromRun, start: s.start}
-		b := budget{logger: slog.New(slog.DiscardHandler), app: AppSonarr, base: time.Second, attempts: attempts}
+		b := budget{logger: slog.New(slog.DiscardHandler), app: arrapi.AppSonarr, base: time.Second, attempts: attempts}
 		return s, m, loop(ctx, b, own, false, s.send, m.mover())
 	}
 	t.Run("a 429's Retry-After", func(t *testing.T) {
@@ -546,7 +546,7 @@ func TestAttemptLoopWaits(t *testing.T) {
 					start := time.Now()
 					s := &script{results: []transport.Result{outside(), rOK()}, start: start}
 					m := &scriptedMover{installed: slices.Clone(tc.installed), fromRun: fromRun, start: start}
-					b := budget{logger: slog.New(slog.DiscardHandler), app: AppSonarr, base: time.Second, attempts: 3}
+					b := budget{logger: slog.New(slog.DiscardHandler), app: arrapi.AppSonarr, base: time.Second, attempts: 3}
 					_ = loop(t.Context(), b, own, tc.ran, s.send, m.mover())
 					if elapsed := time.Since(start); elapsed != 0 {
 						t.Errorf("the call ended after %v, want at once (attempts at %v)", elapsed, s.at)
@@ -611,7 +611,7 @@ func TestAttemptLoopRecords(t *testing.T) {
 		rec := &recorder{}
 		s := &script{results: results, start: time.Now()}
 		m := &scriptedMover{installed: installed, fromRun: fromRun}
-		b := budget{logger: slog.New(rec), app: AppSonarr, base: time.Millisecond, attempts: attempts}
+		b := budget{logger: slog.New(rec), app: arrapi.AppSonarr, base: time.Millisecond, attempts: attempts}
 		_ = loop(t.Context(), b, own, ran, s.send, m.mover())
 		return rec
 	}
@@ -630,7 +630,7 @@ func TestAttemptLoopRecords(t *testing.T) {
 		rec := read(t, 3, false, nil, r, r, r)
 		got := rec.find("arrapi retries exhausted")
 		if len(got) != 1 || got[0]["level"] != "WARN" || got[0]["attempts"] != "3" || got[0]["bound"] != "attempts" ||
-			got[0]["app"] != AppSonarr || got[0]["status"] != "503" || got[0]["error"] != "status" {
+			got[0]["app"] != arrapi.AppSonarr || got[0]["status"] != "503" || got[0]["error"] != "status" {
 			t.Errorf("exhaustion records = %v", got)
 		}
 	})
@@ -652,7 +652,7 @@ func TestAttemptLoopRecords(t *testing.T) {
 	t.Run("a server change is recorded only when To is a version", func(t *testing.T) {
 		rec := read(t, 3, true, []*transport.Detection{inst}, rChanged(), rOK())
 		if got := rec.find("arrapi: server version changed"); len(got) != 1 || got[0]["from"] != v4 || got[0]["to"] != "5.0.0.1" ||
-			got[0]["app"] != AppSonarr || got[0]["level"] != "INFO" {
+			got[0]["app"] != arrapi.AppSonarr || got[0]["level"] != "INFO" {
 			t.Errorf("Changed: records = %v", got)
 		}
 		rec = read(t, 3, true, []*transport.Detection{inst}, rRefused("5.0.0.1"), rOK())
@@ -677,7 +677,7 @@ func TestAttemptLoopChargesAnUndispatchedAttempt(t *testing.T) {
 	own, _, _ := loopDetections()
 	var out []any
 	sends := 0
-	err := loop(t.Context(), budgetOf(c, AppSonarr), own, true,
+	err := loop(t.Context(), budgetOf(c, arrapi.AppSonarr), own, true,
 		func(ctx context.Context, d *transport.Detection) transport.Result {
 			if sends >= maxPasses {
 				return transport.Result{Verdict: transport.VerdictAccept, Next: transport.NextDone}
