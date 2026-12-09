@@ -21,7 +21,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/cplieger/arrapi/v3/internal/transport"
+	"github.com/cplieger/arrapi/v4/internal/transport"
 )
 
 // Kind says how Write rewrites a DTO member's value.

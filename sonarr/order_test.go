@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/cplieger/arrapi/v3/internal/fixturegen"
+	"github.com/cplieger/arrapi/v4/internal/fixturegen"
 )
 
 // The order tests read the recorded Sonarr 5.0 order series of

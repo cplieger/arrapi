@@ -6,12 +6,13 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/cplieger/arrapi/v3"
-	"github.com/cplieger/arrapi/v3/radarr"
+	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/arrapi/v4/radarr"
+	"github.com/cplieger/go/masked"
 )
 
 func ExampleCheck() {
-	info, err := radarr.Check(context.Background(), "http://radarr:7878", "your-api-key")
+	info, err := radarr.Check(context.Background(), "http://radarr:7878", masked.NewSecret("your-api-key"))
 	if ce, ok := errors.AsType[*arrapi.CheckError](err); ok {
 		switch ce.Reason {
 		case arrapi.CheckKey:

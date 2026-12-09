@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/cplieger/arrapi/v3"
+	"github.com/cplieger/arrapi/v4"
 )
 
 var (

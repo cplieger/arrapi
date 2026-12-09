@@ -7,11 +7,11 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/cplieger/arrapi/v3"
-	"github.com/cplieger/arrapi/v3/internal/arrenum"
-	"github.com/cplieger/arrapi/v3/internal/coverfile"
-	"github.com/cplieger/arrapi/v3/internal/joinedmedia"
-	"github.com/cplieger/arrapi/v3/internal/transport"
+	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/arrapi/v4/internal/arrenum"
+	"github.com/cplieger/arrapi/v4/internal/coverfile"
+	"github.com/cplieger/arrapi/v4/internal/joinedmedia"
+	"github.com/cplieger/arrapi/v4/internal/transport"
 )
 
 // radarrAPIv3 reads Radarr over /api/v3. Its wire contract is Radarr's develop branch,

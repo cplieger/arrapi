@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/arrapi/v3"
+	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/go/textsafe"
 )
 
@@ -32,7 +32,7 @@ func FuzzRedactionLeavesNoKey(f *testing.F) {
 		}
 		at = min(max(at, 0), len(text))
 		for _, in := range []string{text, text[:at] + key + text[at:]} {
-			c := internalClient(t, arrapi.APIKey(key))
+			c := internalClient(t, key)
 			got := c.Present(in, ServerTextBytes)
 			if strings.Contains(got, key) || len(got) > ServerTextBytes || strings.ContainsFunc(got, textsafe.IsUnsafeSingleLine) {
 				t.Fatalf("key %q: Present(%q) = %q", key, in, got)
@@ -42,7 +42,7 @@ func FuzzRedactionLeavesNoKey(f *testing.F) {
 				t.Fatalf("Marshal: %v", err)
 			}
 			for _, raw := range []string{in, string(body)} {
-				se := captureBody(t, raw, arrapi.APIKey(key))
+				se := captureBody(t, raw, key)
 				detail := strings.TrimPrefix(se.Error(), "arrapi: /api/v3/series: HTTP 500")
 				if strings.Contains(se.Body, key) || strings.Contains(se.Message, key) || strings.Contains(detail, key) {
 					t.Fatalf("key %q: answer %q gave Body %q, Message %q, Error() %q", key, raw, se.Body, se.Message, se.Error())
@@ -78,7 +78,7 @@ func FuzzDecodeErrorLeavesNoKey(f *testing.F) {
 		body = body[:bodyAt] + key + body[bodyAt:]
 		contentType = contentType[:ctAt] + key + contentType[ctAt:]
 		var out, otherOut []decodeProbe
-		_, err := decodeBody(internalClient(t, arrapi.APIKey(key)), []byte(body), contentType, &out)
+		_, err := decodeBody(internalClient(t, key), []byte(body), contentType, &out)
 		if err == nil {
 			return
 		}

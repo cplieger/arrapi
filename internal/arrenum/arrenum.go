@@ -2,7 +2,7 @@
 // sets; any text outside a set maps to "".
 package arrenum
 
-import "github.com/cplieger/arrapi/v3"
+import "github.com/cplieger/arrapi/v4"
 
 // ReleaseSource returns the ReleaseSource whose value is exactly s, the
 // ReleaseSourceType.ToString() a grabbed history record carries (Sonarr and Radarr

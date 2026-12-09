@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/arrapi/v3/internal/transport"
+	"github.com/cplieger/arrapi/v4/internal/transport"
 )
 
 func TestConfigDefaultsAndClamps(t *testing.T) {

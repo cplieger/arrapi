@@ -7,7 +7,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/cplieger/arrapi/v3"
+	"github.com/cplieger/arrapi/v4"
 )
 
 // The list's ids in order without repeats, then the single id when it is 1 or more and

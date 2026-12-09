@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/cplieger/arrapi/v3"
+	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/go/httpclient/v2"
 )
 
@@ -118,19 +118,19 @@ func TestObserverSentOnceCallReportsOneAttempt(t *testing.T) {
 // does not reach the observer.
 func TestObserverNeverRendersTheKey(t *testing.T) {
 	f := newFake().radarr(vRadarr)
-	f.on(movies, ans(400, vRadarr, `{"message":"unknown api key `+string(testKey)+`"}`))
+	f.on(movies, ans(400, vRadarr, `{"message":"unknown api key `+testKeyText+`"}`))
 	w := &watcher{}
 	c := newClient(t, f, WithObserver(w.observer()), WithMaxAttempts(1))
 	if _, err := c.Movies(t.Context()); err == nil {
 		t.Fatal("Movies succeeded, want the 400")
 	}
 	for _, a := range w.attempts {
-		if a.Err != nil && strings.Contains(a.Err.Error(), string(testKey)) {
+		if a.Err != nil && strings.Contains(a.Err.Error(), testKeyText) {
 			t.Errorf("attempt error = %q, want no key", a.Err)
 		}
 	}
 	for _, o := range w.outcomes {
-		if o.Err != nil && strings.Contains(o.Err.Error(), string(testKey)) {
+		if o.Err != nil && strings.Contains(o.Err.Error(), testKeyText) {
 			t.Errorf("outcome error = %q, want no key", o.Err)
 		}
 	}

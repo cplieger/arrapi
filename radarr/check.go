@@ -3,8 +3,8 @@ package radarr
 import (
 	"context"
 
-	"github.com/cplieger/arrapi/v3"
-	"github.com/cplieger/arrapi/v3/internal/detect"
+	"github.com/cplieger/arrapi/v4/internal/detect"
+	"github.com/cplieger/go/masked"
 )
 
 // Check tests a connection a setup form has not saved: it validates baseURL and key as
@@ -14,7 +14,7 @@ import (
 // a baseURL or key New refuses. It keeps no client. WithHTTPClient, WithLogger,
 // WithLoggedErrorText and WithObserver apply as in New; WithMaxAttempts, WithBaseDelay
 // and WithTimeout have no effect.
-func Check(ctx context.Context, baseURL string, key arrapi.APIKey, opts ...Option) (Info, error) {
+func Check(ctx context.Context, baseURL string, key masked.Secret, opts ...Option) (Info, error) {
 	var o options
 	for _, opt := range opts {
 		if opt == nil {

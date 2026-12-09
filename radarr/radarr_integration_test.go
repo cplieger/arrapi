@@ -13,7 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/arrapi/v3"
+	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/go/masked"
 )
 
 const absentMovieID = 99999999
@@ -25,7 +26,7 @@ func TestIntegrationRadarrAPIv3(t *testing.T) {
 	if u == "" || key == "" {
 		t.Skip("set ARRAPI_RADARR_URL and ARRAPI_RADARR_KEY to run against a live Radarr")
 	}
-	c, err := New(u, arrapi.APIKey(key))
+	c, err := New(u, masked.NewSecret(key))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -138,12 +139,12 @@ func TestIntegrationRadarrAPIv3(t *testing.T) {
 	// Check with the right key only: repeated 401s from one address can trip a ban in a
 	// proxy in front of the server.
 	viaCheck, viaInfo := newRequestLog(t), newRequestLog(t)
-	nc, err := New(u, arrapi.APIKey(key), WithHTTPClient(&http.Client{Transport: viaInfo}))
+	nc, err := New(u, masked.NewSecret(key), WithHTTPClient(&http.Client{Transport: viaInfo}))
 	check("New", err)
 	t.Cleanup(nc.Close)
 	want, err := nc.Info(ctx)
 	check("Info", err)
-	got, err := Check(ctx, u, arrapi.APIKey(key), WithHTTPClient(&http.Client{Transport: viaCheck}))
+	got, err := Check(ctx, u, masked.NewSecret(key), WithHTTPClient(&http.Client{Transport: viaCheck}))
 	check("Check", err)
 	if got != want {
 		t.Errorf("Check = %+v, want Info's %+v", got, want)

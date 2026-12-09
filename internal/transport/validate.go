@@ -6,7 +6,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/cplieger/arrapi/v3"
+	"github.com/cplieger/go/masked"
 )
 
 // The validation errors render neither the URL nor the key and wrap nothing that
@@ -34,7 +34,7 @@ func IsKeyInvalid(err error) bool {
 // matches it byte for byte, before or after sanitizing alike.
 const keyAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-"
 
-func validate(baseURL string, key arrapi.APIKey) (*url.URL, error) {
+func validate(baseURL string, key masked.Secret) (*url.URL, error) {
 	u, err := url.Parse(baseURL)
 	if err != nil {
 		return nil, errBaseURLInvalid
@@ -51,10 +51,11 @@ func validate(baseURL string, key arrapi.APIKey) (*url.URL, error) {
 	if u.User != nil {
 		return nil, errBaseURLUserinfo
 	}
-	if strings.TrimSpace(string(key)) == "" {
+	text := key.Reveal()
+	if strings.TrimSpace(text) == "" {
 		return nil, errKeyEmpty
 	}
-	if strings.ContainsFunc(string(key), func(r rune) bool { return !strings.ContainsRune(keyAlphabet, r) }) {
+	if strings.ContainsFunc(text, func(r rune) bool { return !strings.ContainsRune(keyAlphabet, r) }) {
 		return nil, errKeyAlphabet
 	}
 	return u, nil

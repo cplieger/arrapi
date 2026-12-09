@@ -11,8 +11,8 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/cplieger/arrapi/v3"
-	"github.com/cplieger/arrapi/v3/internal/transport"
+	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/arrapi/v4/internal/transport"
 )
 
 func redirectTo(code int, loc, v string) http.HandlerFunc {
@@ -311,7 +311,7 @@ func assertRefusedUnconfirmed(t *testing.T, f *fake, res transport.Result) {
 }
 
 func TestHopPathNeverInErrors(t *testing.T) {
-	hop := "/" + string(testKey) + "/api/v3/series?apikey=" + string(testKey)
+	hop := "/" + testKeyText + "/api/v3/series?apikey=" + testKeyText
 	for _, tc := range []struct {
 		name string
 		v    string
@@ -332,7 +332,7 @@ func TestHopPathNeverInErrors(t *testing.T) {
 			if own.Err == nil {
 				t.Fatal("the hop's failure returned no error")
 			}
-			assertChainClean(t, own.Err, string(testKey))
+			assertChainClean(t, own.Err, testKeyText)
 			if s := c.State(); s.Path != "/api/v3/series" {
 				t.Errorf("State.Path = %q, want the call's own path", s.Path)
 			}
@@ -343,7 +343,7 @@ func TestHopPathNeverInErrors(t *testing.T) {
 					t.Errorf("%s = %v, want a *ServerChangedError with Path /api/v3/series", name, err)
 					continue
 				}
-				assertChainClean(t, err, string(testKey))
+				assertChainClean(t, err, testKeyText)
 			}
 		})
 	}

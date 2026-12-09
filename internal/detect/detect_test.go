@@ -17,8 +17,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/cplieger/arrapi/v3"
-	"github.com/cplieger/arrapi/v3/internal/transport"
+	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/arrapi/v4/internal/transport"
+	"github.com/cplieger/go/masked"
 )
 
 func wantUnsupported(t *testing.T, err error, reason arrapi.UnsupportedReason) *arrapi.UnsupportedAPIError {
@@ -616,7 +617,7 @@ func refused(http.ResponseWriter, *http.Request) error {
 func TestDetectServerTextNeverCarriesTheKey(t *testing.T) {
 	type tcase struct {
 		name  string
-		key   arrapi.APIKey
+		key   string
 		serve func(f *fakeServer, key string)
 	}
 	tests := []tcase{
@@ -671,11 +672,11 @@ func TestDetectServerTextNeverCarriesTheKey(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			key := string(tc.key)
+			key := tc.key
 			f := newFake()
 			tc.serve(f, key)
 			rec := &recorder{}
-			c := newClientKey(t, f, tc.key, transport.Config{Logger: slog.New(rec)})
+			c := newClientKey(t, f, masked.NewSecret(tc.key), transport.Config{Logger: slog.New(rec)})
 			d, err := run(t, c, arrapi.AppSonarr)
 			if err == nil {
 				if d.Version == "" || strings.Contains(d.Version, key) {

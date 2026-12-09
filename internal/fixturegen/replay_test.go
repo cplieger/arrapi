@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/arrapi/v3/internal/fixturegen"
+	"github.com/cplieger/arrapi/v4/internal/fixturegen"
 )
 
 // replayDir writes files under a fresh directory and returns it.

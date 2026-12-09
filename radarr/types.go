@@ -6,7 +6,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/cplieger/arrapi/v3"
+	"github.com/cplieger/arrapi/v4"
 )
 
 // Movie is a movie in the server's library.

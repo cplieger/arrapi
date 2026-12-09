@@ -1,6 +1,6 @@
 # Data types
 
-This page covers what arrapi's types carry on each server, and how episode orders, audio languages, history, the queue, release searches, file revisions, tags and links behave. Read it if your code reads episode numbers, file details or history, or runs against both Sonarr 4 and Sonarr 5. Every field and method is listed on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/arrapi/v3).
+This page covers what arrapi's types carry on each server, and how episode orders, audio languages, history, the queue, release searches, file revisions, tags and links behave. Read it if your code reads episode numbers, file details or history, or runs against both Sonarr 4 and Sonarr 5. Every field and method is listed on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/arrapi/v4).
 
 ## One set of types for both Sonarr versions
 

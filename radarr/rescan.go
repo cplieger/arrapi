@@ -3,7 +3,7 @@ package radarr
 import (
 	"context"
 
-	"github.com/cplieger/arrapi/v3/internal/transport"
+	"github.com/cplieger/arrapi/v4/internal/transport"
 )
 
 // RescanMovie asks the server to rescan the movie's files. It runs a fresh detection,

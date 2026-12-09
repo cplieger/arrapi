@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"time"
 
-	"github.com/cplieger/arrapi/v3"
+	"github.com/cplieger/arrapi/v4"
 )
 
 // EventType is a Radarr history event, valued as Radarr's MovieHistoryEventType.

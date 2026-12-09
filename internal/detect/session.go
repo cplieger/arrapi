@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/cplieger/arrapi/v3/internal/transport"
+	"github.com/cplieger/arrapi/v4/internal/transport"
 )
 
 // infoTimeout bounds Info's whole detection, every probe included.

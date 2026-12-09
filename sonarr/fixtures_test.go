@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/cplieger/arrapi/v3/internal/fixturegen"
+	"github.com/cplieger/arrapi/v4/internal/fixturegen"
 )
 
 const reRecord = "re-record with ARRAPI_RECORD=1 go test -tags integration -run TestRecord ./sonarr/"

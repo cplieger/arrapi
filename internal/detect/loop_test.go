@@ -10,9 +10,9 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/cplieger/arrapi/v3"
-	"github.com/cplieger/arrapi/v3/internal/statushook"
-	"github.com/cplieger/arrapi/v3/internal/transport"
+	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/arrapi/v4/internal/statushook"
+	"github.com/cplieger/arrapi/v4/internal/transport"
 )
 
 // Detections of the loop tests, told apart by epoch: the call's own, one installed

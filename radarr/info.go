@@ -3,7 +3,7 @@ package radarr
 import (
 	"context"
 
-	"github.com/cplieger/arrapi/v3"
+	"github.com/cplieger/arrapi/v4"
 )
 
 // Info is what a detection found.

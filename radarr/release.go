@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 
-	"github.com/cplieger/arrapi/v3/internal/grabfail"
-	"github.com/cplieger/arrapi/v3/internal/transport"
+	"github.com/cplieger/arrapi/v4/internal/grabfail"
+	"github.com/cplieger/arrapi/v4/internal/transport"
 )
 
 var (

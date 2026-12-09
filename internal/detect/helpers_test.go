@@ -12,12 +12,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/arrapi/v3"
-	"github.com/cplieger/arrapi/v3/internal/transport"
+	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/arrapi/v4/internal/transport"
+	"github.com/cplieger/go/masked"
 )
 
-// testKey is a low-entropy placeholder, not a credential.
-const testKey arrapi.APIKey = "test-key-5d1c"
+// testKeyText is a low-entropy placeholder, not a credential.
+const testKeyText = "test-key-5d1c"
+
+var testKey = masked.NewSecret(testKeyText)
 
 const (
 	v4     = "4.0.20.3014"
@@ -204,7 +207,7 @@ func newClient(t *testing.T, f *fakeServer, cfg transport.Config) *transport.Cli
 	return newClientKey(t, f, testKey, cfg)
 }
 
-func newClientKey(t *testing.T, f *fakeServer, key arrapi.APIKey, cfg transport.Config) *transport.Client {
+func newClientKey(t *testing.T, f *fakeServer, key masked.Secret, cfg transport.Config) *transport.Client {
 	t.Helper()
 	if cfg.HTTPClient == nil {
 		cfg.HTTPClient = &http.Client{Transport: f}

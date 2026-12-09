@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/cplieger/arrapi/v3/internal/transport"
+	"github.com/cplieger/arrapi/v4/internal/transport"
 	"github.com/cplieger/go/httpclient/v2"
 )
 

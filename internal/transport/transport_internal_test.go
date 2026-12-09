@@ -5,6 +5,8 @@ import (
 	"net/url"
 	"testing"
 	"time"
+
+	"github.com/cplieger/go/masked"
 )
 
 func TestDefaultClientShape(t *testing.T) {
@@ -39,7 +41,7 @@ func TestDefaultClientShape(t *testing.T) {
 func TestCallerClientCopiesKeepItsPolicy(t *testing.T) {
 	var asked int
 	own := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { asked++; return nil }}
-	c, err := New("http://sonarr:8989", "test-key", Config{HTTPClient: own})
+	c, err := New("http://sonarr:8989", masked.NewSecret("test-key"), Config{HTTPClient: own})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

@@ -21,10 +21,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/arrapi/v3"
-	"github.com/cplieger/arrapi/v3/internal/detect"
-	"github.com/cplieger/arrapi/v3/internal/fixturegen"
-	"github.com/cplieger/arrapi/v3/internal/transport"
+	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/arrapi/v4/internal/detect"
+	"github.com/cplieger/arrapi/v4/internal/fixturegen"
+	"github.com/cplieger/arrapi/v4/internal/transport"
+	"github.com/cplieger/go/masked"
 )
 
 // The fixture series, found in each library by public TVDB id, never by row id.
@@ -55,7 +56,7 @@ const (
 // recordTarget is one server the recorder reads; opts carry a test's transport.
 type recordTarget struct {
 	url  string
-	key  arrapi.APIKey
+	key  masked.Secret
 	opts []Option
 }
 
@@ -517,7 +518,7 @@ func sonarr5Library() *uriFake {
 
 const missingParentBody = `{"message":"Series with ID 99999999 does not exist","description":"NzbDrone.Core.Datastore.ModelNotFoundException"}`
 
-func target(f http.RoundTripper, key arrapi.APIKey) recordTarget {
+func target(f http.RoundTripper, key masked.Secret) recordTarget {
 	return recordTarget{url: fakeBase, key: key, opts: []Option{WithHTTPClient(&http.Client{Transport: f}), WithLogger(slog.New(slog.DiscardHandler))}}
 }
 
@@ -862,9 +863,10 @@ func TestRecordSonarrSynthesizesPlantedValues(t *testing.T) {
 // A kept field echoing the key, a URL, a hash or an absolute path
 // stops the recording before anything is written.
 func TestRecordSonarrRefusesKeyAndDeploymentData(t *testing.T) {
-	const key arrapi.APIKey = "test.key_5d1c"
+	const keyText = "test.key_5d1c"
+	key := masked.NewSecret(keyText)
 	planted := map[string]string{
-		"the key":           `"` + string(key) + `"`,
+		"the key":           `"` + keyText + `"`,
 		"a URL":             `"see http://sonarr.invalid:8989/x"`,
 		"a 40-hex hash":     `"0123456789abcdef0123456789abcdef01234567"`,
 		"an absolute path":  `"/config/sonarr.db"`,

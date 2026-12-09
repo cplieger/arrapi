@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/arrapi/v3"
+	"github.com/cplieger/arrapi/v4"
 )
 
 // answerAll answers every request with one fuzzed status, content type, version and
@@ -39,7 +39,7 @@ func FuzzCheckClassifies(f *testing.F) {
 	f.Add(200, "application/json", v4, `{"appName":"Son`)
 	f.Add(200, "text/html", "", "<html></html>")
 	f.Add(401, "", "", "")
-	f.Add(404, "application/json", v5, `{"message":"`+string(testKey)+`"}`)
+	f.Add(404, "application/json", v5, `{"message":"`+testKeyText+`"}`)
 	f.Add(500, "application/problem+json", v5, `{"title":"boom"}`)
 	f.Add(302, "", "", "")
 	f.Fuzz(func(t *testing.T, code int, ct, version, body string) {
@@ -56,7 +56,7 @@ func FuzzCheckClassifies(f *testing.F) {
 		if ce.Reason < arrapi.CheckKey || ce.Reason > arrapi.CheckServer {
 			t.Errorf("Reason = %d, outside the defined reasons", ce.Reason)
 		}
-		if strings.Contains(err.Error(), string(testKey)) {
+		if strings.Contains(err.Error(), testKeyText) {
 			t.Errorf("Error() = %q renders the key", err.Error())
 		}
 	})

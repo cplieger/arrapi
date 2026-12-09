@@ -1,6 +1,27 @@
-# Upgrading between dev releases
+# Upgrading
 
-This page lists, newest first, what each dev release asks of a caller. It is not a history of the lane: a dev release that asks nothing of a caller has no section here. Pin one exact dev tag of `github.com/cplieger/arrapi/v3`, and read every section above your current pin before you move it.
+This page lists, newest first, what each major version and each dev release asks of a caller. It is not a history of the lane: a dev release that asks nothing of a caller has no section here. Pin one exact dev tag of `github.com/cplieger/arrapi/v4`, and read every section above your current pin before you move it.
+
+## Upgrading from v3 to v4
+
+The module path is `github.com/cplieger/arrapi/v4`, and `sonarr.New`, `radarr.New`, `sonarr.Check` and `radarr.Check` take the API key as a `masked.Secret` from `github.com/cplieger/go/masked`. `arrapi.APIKey` is gone.
+
+```go
+import (
+	"github.com/cplieger/arrapi/v4/sonarr"
+	"github.com/cplieger/go/masked"
+)
+
+// Before: c, err := sonarr.New(baseURL, arrapi.APIKey(key))
+c, err := sonarr.New(baseURL, masked.NewSecret(key))
+```
+
+Change every `github.com/cplieger/arrapi/v3` import to `/v4`, then run `go get github.com/cplieger/arrapi/v4@<tag>` and `go mod tidy`. Wrap the key where it enters your program, such as where you read its environment variable or settings field, and hold the `masked.Secret` from there on.
+
+This reaches every caller. A `masked.Secret` prints no key through either route an `APIKey` leaked through. `fmt` and `slog`'s text handler show an unexported field holding one as an address or masked bytes, and `encoding/json`, `slog`'s JSON handler included, writes `[redacted]` for an exported field and leaves an unexported one out. It has no JSON decoder, so a settings type that stored an `APIKey` and read it back keeps a `string` field and wraps it with `masked.NewSecret` when it builds the client. Key validation is unchanged: an empty key and a key holding anything but letters, digits, `.`, `_` and `-` are refused as before.
+
+Check: build, then log the struct that holds your key and expect no key in the line: `[redacted]` where the key is an exported field, an address or masked bytes where it is an unexported one.
+
 
 ## Upgrading from v3.2.0-dev.23
 

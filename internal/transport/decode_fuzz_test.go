@@ -9,7 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/arrapi/v3"
+	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/go/masked"
 )
 
 var decodeTextGrammar = regexp.MustCompile(`^arrapi: decode ` + regexp.QuoteMeta(decodePath) + `: (` +
@@ -46,7 +47,7 @@ func FuzzDecodeErrorTextIsArrapis(f *testing.F) {
 	} {
 		f.Add([]byte(seed), uint8(i))
 	}
-	c, err := New("http://sonarr:8989", "unrelated-client-key", Config{})
+	c, err := New("http://sonarr:8989", masked.NewSecret("unrelated-client-key"), Config{})
 	if err != nil {
 		f.Fatalf("New: %v", err)
 	}
@@ -86,7 +87,7 @@ func FuzzGetFileContentType(f *testing.F) {
 	} {
 		f.Add(seed)
 	}
-	c, err := New("http://sonarr:8989", "unrelated-client-key", Config{})
+	c, err := New("http://sonarr:8989", masked.NewSecret("unrelated-client-key"), Config{})
 	if err != nil {
 		f.Fatalf("New: %v", err)
 	}

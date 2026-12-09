@@ -1,6 +1,6 @@
 package transport
 
-import "github.com/cplieger/arrapi/v3"
+import "github.com/cplieger/arrapi/v4"
 
 // State is the client's knowledge of the server. It is immutable: every change stores
 // a new one. Det != nil implies Det.Epoch == Epoch and Det.Identity.AppVersion ==

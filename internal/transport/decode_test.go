@@ -10,8 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/arrapi/v3"
-	"github.com/cplieger/arrapi/v3/internal/transport"
+	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/arrapi/v4/internal/transport"
+	"github.com/cplieger/go/masked"
 )
 
 type siteRecord struct {
@@ -184,7 +185,7 @@ func TestDecodeErrorContentType(t *testing.T) {
 		{"spaces before the parameters trimmed", []string{"application/json \t; charset=utf-8"}, "application/json"},
 		{"case kept", []string{"Text/HTML"}, "Text/HTML"},
 		{"absent", nil, ""},
-		{"the key redacted", []string{"application/x-" + string(testKey) + "; v=1"}, "application/x-[redacted]"},
+		{"the key redacted", []string{"application/x-" + testKeyText + "; v=1"}, "application/x-[redacted]"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			de := contentTypeDecodeError(t, tc.header)
@@ -322,10 +323,10 @@ func TestNeverADecodeError(t *testing.T) {
 // render a short hand-set key is dropped while the error keeps its type and text.
 func TestDecodeErrorRedactsTheKey(t *testing.T) {
 	const path = "/api/v3/history/since"
-	decode := func(t *testing.T, key arrapi.APIKey, body string, out any) *arrapi.DecodeError {
+	decode := func(t *testing.T, key, body string, out any) *arrapi.DecodeError {
 		t.Helper()
 		f := newFake(t, nil)
-		c, err := transport.New(f.srv.URL, key, transport.Config{BaseDelay: time.Millisecond})
+		c, err := transport.New(f.srv.URL, masked.NewSecret(key), transport.Config{BaseDelay: time.Millisecond})
 		if err != nil {
 			t.Fatalf("transport.New: %v", err)
 		}
@@ -337,7 +338,7 @@ func TestDecodeErrorRedactsTheKey(t *testing.T) {
 		if !ok {
 			t.Fatalf("error = %v (%T), want an *arrapi.DecodeError", res.Err, res.Err)
 		}
-		assertChainClean(t, res.Err, string(key))
+		assertChainClean(t, res.Err, key)
 		return de
 	}
 	t.Run("a map key equal to the key", func(t *testing.T) {

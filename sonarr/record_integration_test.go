@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/arrapi/v3"
-	"github.com/cplieger/arrapi/v3/internal/fixturegen"
+	"github.com/cplieger/arrapi/v4/internal/fixturegen"
+	"github.com/cplieger/go/masked"
 )
 
 // TestRecord records testdata/sonarr from ARRAPI_SONARR_V4_URL (the Sonarr 4.0) and
@@ -39,5 +39,5 @@ func liveTarget(t *testing.T, prefix string) recordTarget {
 	if u == "" || key == "" {
 		t.Fatalf("%s_URL and %s_KEY must both be set", prefix, prefix)
 	}
-	return recordTarget{url: u, key: arrapi.APIKey(key)}
+	return recordTarget{url: u, key: masked.NewSecret(key)}
 }

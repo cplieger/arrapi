@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/arrapi/v3/internal/detect"
-	"github.com/cplieger/arrapi/v3/internal/specdrift"
-	"github.com/cplieger/arrapi/v3/internal/transport"
+	"github.com/cplieger/arrapi/v4/internal/detect"
+	"github.com/cplieger/arrapi/v4/internal/specdrift"
+	"github.com/cplieger/arrapi/v4/internal/transport"
 )
 
 var (

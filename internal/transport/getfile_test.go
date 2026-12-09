@@ -6,8 +6,8 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/cplieger/arrapi/v3"
-	"github.com/cplieger/arrapi/v3/internal/transport"
+	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/arrapi/v4/internal/transport"
 )
 
 const coverPath = "/api/v3/mediacover/41/poster-250.jpg"
@@ -193,7 +193,7 @@ func TestGetFileErrorPathIsPresented(t *testing.T) {
 	d := detect(t, c, f, v4)
 	f.set(serveFile("text/html; charset=utf-8", "<html>"))
 	var out []byte
-	r := c.GetFile(t.Context(), d, "/api/v3/mediacover/41/"+string(testKey)+".jpg", 1<<20, "image/jpeg", &out)
+	r := c.GetFile(t.Context(), d, "/api/v3/mediacover/41/"+testKeyText+".jpg", 1<<20, "image/jpeg", &out)
 	de, ok := errors.AsType[*arrapi.DecodeError](r.Err)
 	if !ok {
 		t.Fatalf("GetFile err = %v (verdict %v), want *arrapi.DecodeError", r.Err, r.Verdict)
@@ -201,5 +201,5 @@ func TestGetFileErrorPathIsPresented(t *testing.T) {
 	if want := "/api/v3/mediacover/41/[redacted].jpg"; de.Path != want {
 		t.Errorf("DecodeError.Path = %q, want %q", de.Path, want)
 	}
-	assertChainClean(t, r.Err, string(testKey))
+	assertChainClean(t, r.Err, testKeyText)
 }

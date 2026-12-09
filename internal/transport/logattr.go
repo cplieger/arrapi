@@ -3,7 +3,7 @@ package transport
 import (
 	"errors"
 
-	"github.com/cplieger/arrapi/v3"
+	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/go/httpclient/v2"
 )
 

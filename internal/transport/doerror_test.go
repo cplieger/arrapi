@@ -10,7 +10,7 @@ import (
 	"testing"
 	"testing/iotest"
 
-	"github.com/cplieger/arrapi/v3/internal/transport"
+	"github.com/cplieger/arrapi/v4/internal/transport"
 	"github.com/cplieger/go/textsafe"
 )
 
@@ -57,7 +57,7 @@ func TestCallerTransportErrorTreeCarriesNoKey(t *testing.T) {
 	if res.Err == nil {
 		t.Fatal("a failing transport returned no error")
 	}
-	assertChainClean(t, res.Err, string(testKey))
+	assertChainClean(t, res.Err, testKeyText)
 	if res.Verdict != transport.VerdictTransport {
 		t.Errorf("verdict = %v, want VerdictTransport", res.Verdict)
 	}
@@ -149,7 +149,7 @@ func TestBuildRequestErrorCarriesNoURL(t *testing.T) {
 			if res.Err == nil {
 				t.Fatal("an unbuildable request returned no error")
 			}
-			assertChainClean(t, res.Err, string(testKey), "http://", "sonarr:8989")
+			assertChainClean(t, res.Err, testKeyText, "http://", "sonarr:8989")
 			if ue, ok := errors.AsType[*url.Error](res.Err); ok {
 				t.Errorf("a *url.Error survived: %v", ue)
 			}

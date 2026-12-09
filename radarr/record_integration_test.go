@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/arrapi/v3"
-	"github.com/cplieger/arrapi/v3/internal/fixturegen"
+	"github.com/cplieger/arrapi/v4/internal/fixturegen"
+	"github.com/cplieger/go/masked"
 )
 
 // TestRecord records testdata/radarr from ARRAPI_RADARR_URL, GET only, when
@@ -23,7 +23,7 @@ func TestRecord(t *testing.T) {
 		t.Fatal("ARRAPI_RADARR_URL and ARRAPI_RADARR_KEY must both be set")
 	}
 	root := filepath.Join("..", "testdata")
-	got, err := recordRadarr(t.Context(), root, recordTarget{url: u, key: arrapi.APIKey(key)}, time.Now().Add(-30*24*time.Hour))
+	got, err := recordRadarr(t.Context(), root, recordTarget{url: u, key: masked.NewSecret(key)}, time.Now().Add(-30*24*time.Hour))
 	if err != nil {
 		t.Fatalf("record: %v", err)
 	}

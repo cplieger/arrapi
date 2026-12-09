@@ -14,8 +14,9 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/cplieger/arrapi/v3"
-	"github.com/cplieger/arrapi/v3/internal/transport"
+	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/arrapi/v4/internal/transport"
+	"github.com/cplieger/go/masked"
 )
 
 func TestEveryRequestCarriesKeyAndUserAgent(t *testing.T) {
@@ -39,7 +40,7 @@ func TestEveryRequestCarriesKeyAndUserAgent(t *testing.T) {
 		t.Fatalf("server saw %d requests, want 4", len(keys))
 	}
 	for i := range keys {
-		if keys[i] != string(testKey) {
+		if keys[i] != testKeyText {
 			t.Errorf("request %d X-Api-Key = %q, want the key", i, keys[i])
 		}
 		if !strings.Contains(agents[i], "arrapi") {
@@ -264,20 +265,20 @@ func TestGetJSONDecodeErrorCarriesNoServerText(t *testing.T) {
 	tests := []struct {
 		name, key, body, want string
 	}{
-		{"a key echoed into a date field", string(testKey), `[{"date":"` + string(testKey) + `"}]`, "a date-time is not RFC 3339"},
+		{"a key echoed into a date field", testKeyText, `[{"date":"` + testKeyText + `"}]`, "a date-time is not RFC 3339"},
 		{
 			"a digit-prefixed key echoed into a date field", "20241f3c9a7b4e2d8c6a5b3f1e0d9c8b", // gitleaks:allow
 			`[{"date":"20241f3c9a7b4e2d8c6a5b3f1e0d9c8b"}]`, "a date-time is not RFC 3339", // gitleaks:allow
 		},
-		{"a key echoed escaped, which decoding rebuilds", string(testKey), `[{"date":"` + strings.ReplaceAll(string(testKey), "-", `\u002d`) + `"}]`, "a date-time is not RFC 3339"},
+		{"a key echoed escaped, which decoding rebuilds", testKeyText, `[{"date":"` + strings.ReplaceAll(testKeyText, "-", `\u002d`) + `"}]`, "a date-time is not RFC 3339"},
 		{"a digits key echoed as a number", "20241234567890123456789012345678", `[{"id":20241234567890123456789012345678}]`, "field id: a JSON number cannot decode into int"},
-		{"a long multi-line value", string(testKey), `[{"date":"` + strings.Repeat(`x\n\u202e`, 20000) + `"}]`, "a date-time is not RFC 3339"},
-		{"malformed JSON", string(testKey), `{not json`, "invalid JSON at byte 2"},
+		{"a long multi-line value", testKeyText, `[{"date":"` + strings.Repeat(`x\n\u202e`, 20000) + `"}]`, "a date-time is not RFC 3339"},
+		{"malformed JSON", testKeyText, `{not json`, "invalid JSON at byte 2"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFake(t, nil)
-			c, err := transport.New(f.srv.URL, arrapi.APIKey(tc.key), transport.Config{BaseDelay: time.Millisecond})
+			c, err := transport.New(f.srv.URL, masked.NewSecret(tc.key), transport.Config{BaseDelay: time.Millisecond})
 			if err != nil {
 				t.Fatalf("transport.New: %v", err)
 			}

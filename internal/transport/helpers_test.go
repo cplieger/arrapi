@@ -10,12 +10,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/arrapi/v3"
-	"github.com/cplieger/arrapi/v3/internal/transport"
+	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/arrapi/v4/internal/transport"
+	"github.com/cplieger/go/masked"
 )
 
-// testKey is a low-entropy placeholder, not a credential.
-const testKey arrapi.APIKey = "test-key-7f3a"
+// testKeyText is a low-entropy placeholder, not a credential.
+const testKeyText = "test-key-7f3a"
+
+var testKey = masked.NewSecret(testKeyText)
 
 // fake is an httptest server whose handler a test swaps, recording every request as
 // "METHOD path?query".

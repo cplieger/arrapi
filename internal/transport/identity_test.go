@@ -13,8 +13,9 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/cplieger/arrapi/v3"
-	"github.com/cplieger/arrapi/v3/internal/transport"
+	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/arrapi/v4/internal/transport"
+	"github.com/cplieger/go/masked"
 )
 
 func TestEachMethodSendsOneAttempt(t *testing.T) {
@@ -210,7 +211,7 @@ func TestCommandOutcomeUnknown(t *testing.T) {
 func TestChangedVersionTextIsPresented(t *testing.T) {
 	const key = "7.3.1.9"
 	f := newFake(t, nil)
-	c, err := transport.New(f.srv.URL, key, transport.Config{})
+	c, err := transport.New(f.srv.URL, masked.NewSecret(key), transport.Config{})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

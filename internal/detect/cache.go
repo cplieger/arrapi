@@ -4,7 +4,7 @@ import (
 	"context"
 	"sync"
 
-	"github.com/cplieger/arrapi/v3/internal/transport"
+	"github.com/cplieger/arrapi/v4/internal/transport"
 )
 
 // cache shares one lazy detection run among concurrent callers. It stores no result:

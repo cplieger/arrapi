@@ -3,10 +3,12 @@ package transport
 import (
 	"errors"
 	"testing"
+
+	"github.com/cplieger/go/masked"
 )
 
 func TestValidateRefusesUserinfo(t *testing.T) {
-	if _, err := validate("https://u:p@host.example.com:8443/sonarr", "test-key"); !errors.Is(err, errBaseURLUserinfo) {
+	if _, err := validate("https://u:p@host.example.com:8443/sonarr", masked.NewSecret("test-key")); !errors.Is(err, errBaseURLUserinfo) {
 		t.Errorf("validate = %v, want errBaseURLUserinfo", err)
 	}
 }
