@@ -7,12 +7,13 @@ import (
 	"log"
 	"time"
 
-	"github.com/cplieger/arrapi/v3"
-	"github.com/cplieger/arrapi/v3/sonarr"
+	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/arrapi/v4/sonarr"
+	"github.com/cplieger/go/masked"
 )
 
 func ExampleNew() {
-	c, err := sonarr.New("http://sonarr:8989", "your-api-key", sonarr.WithMaxAttempts(5))
+	c, err := sonarr.New("http://sonarr:8989", masked.NewSecret("your-api-key"), sonarr.WithMaxAttempts(5))
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -35,7 +36,7 @@ func ExampleNew() {
 }
 
 func ExampleClient_Info() {
-	c, err := sonarr.New("http://sonarr:8989", "your-api-key")
+	c, err := sonarr.New("http://sonarr:8989", masked.NewSecret("your-api-key"))
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -51,7 +52,7 @@ func ExampleClient_Info() {
 }
 
 func ExampleClient_Pin() {
-	c, err := sonarr.New("http://sonarr:8989", "your-api-key")
+	c, err := sonarr.New("http://sonarr:8989", masked.NewSecret("your-api-key"))
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -80,7 +81,7 @@ func ExampleClient_Pin() {
 }
 
 func ExampleClient_HistorySince() {
-	c, err := sonarr.New("http://sonarr:8989", "your-api-key")
+	c, err := sonarr.New("http://sonarr:8989", masked.NewSecret("your-api-key"))
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -94,7 +95,7 @@ func ExampleClient_HistorySince() {
 }
 
 func ExampleCheck() {
-	info, err := sonarr.Check(context.Background(), "http://sonarr:8989", "your-api-key")
+	info, err := sonarr.Check(context.Background(), "http://sonarr:8989", masked.NewSecret("your-api-key"))
 	if ce, ok := errors.AsType[*arrapi.CheckError](err); ok {
 		switch ce.Reason {
 		case arrapi.CheckKey:

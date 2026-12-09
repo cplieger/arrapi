@@ -7,10 +7,11 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/cplieger/arrapi/v3"
+	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/go/masked"
 )
 
-func checkVia(t *testing.T, f *fake, base string, key arrapi.APIKey) error {
+func checkVia(t *testing.T, f *fake, base string, key masked.Secret) error {
 	t.Helper()
 	_, err := Check(t.Context(), base, key, WithHTTPClient(&http.Client{Transport: f}), WithLogger(slog.New(slog.DiscardHandler)))
 	return err
@@ -34,7 +35,7 @@ func TestCheckReasons(t *testing.T) {
 	})
 	t.Run("a key outside the alphabet", func(t *testing.T) {
 		f := newFake().radarr(vRadarr)
-		err := checkVia(t, f, fakeBase, "a+b")
+		err := checkVia(t, f, fakeBase, masked.NewSecret("a+b"))
 		wantCheck(t, err, arrapi.CheckKey)
 		if got := f.requests(); len(got) != 0 {
 			t.Errorf("requests = %q, want none", got)

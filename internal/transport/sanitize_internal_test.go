@@ -7,13 +7,14 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/cplieger/arrapi/v3"
+	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/go/masked"
 	"github.com/cplieger/go/textsafe"
 )
 
-func internalClient(t *testing.T, key arrapi.APIKey) *Client {
+func internalClient(t *testing.T, key string) *Client {
 	t.Helper()
-	c, err := New("http://sonarr:8989", key, Config{})
+	c, err := New("http://sonarr:8989", masked.NewSecret(key), Config{})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -22,7 +23,7 @@ func internalClient(t *testing.T, key arrapi.APIKey) *Client {
 }
 
 // captureBody runs the failure capture over a synthetic 500 answer.
-func captureBody(t *testing.T, body string, key arrapi.APIKey) *arrapi.StatusError {
+func captureBody(t *testing.T, body, key string) *arrapi.StatusError {
 	t.Helper()
 	resp := &http.Response{StatusCode: http.StatusInternalServerError, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}
 	return internalClient(t, key).capture(500, resp, "/api/v3/series", false)
@@ -180,15 +181,15 @@ func TestRedactionMasksOverlappingOccurrencesOnce(t *testing.T) {
 func TestNoKeySurvivesAKeyThatMatchesAMarker(t *testing.T) {
 	long := strings.Repeat("Z", 600)
 	for _, key := range []string{"redacted", "act", "d", ".", "...", "Z."} {
-		c := internalClient(t, arrapi.APIKey(key))
+		c := internalClient(t, key)
 		outputs := map[string]string{
 			"Present of an echo":   c.Present("x "+key+" y", ServerTextBytes),
 			"Present of a cut":     c.Present(long, ServerTextBytes),
 			"Present of a cut key": c.Present(long+key, ServerTextBytes),
-			"Body of an echo":      captureBody(t, "x "+key+" y", arrapi.APIKey(key)).Body,
-			"Body of a cut":        captureBody(t, strings.Repeat("Z", maxErrorBodyBytes+10), arrapi.APIKey(key)).Body,
-			"Message of an echo":   captureBody(t, `{"message":"x `+key+` y"}`, arrapi.APIKey(key)).Message,
-			"Message of a cut":     captureBody(t, `{"message":"`+long+`"}`, arrapi.APIKey(key)).Message,
+			"Body of an echo":      captureBody(t, "x "+key+" y", key).Body,
+			"Body of a cut":        captureBody(t, strings.Repeat("Z", maxErrorBodyBytes+10), key).Body,
+			"Message of an echo":   captureBody(t, `{"message":"x `+key+` y"}`, key).Message,
+			"Message of a cut":     captureBody(t, `{"message":"`+long+`"}`, key).Message,
 		}
 		for what, got := range outputs {
 			if strings.Contains(got, key) {

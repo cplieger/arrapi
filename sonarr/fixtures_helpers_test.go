@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/arrapi/v3"
-	"github.com/cplieger/arrapi/v3/internal/fixturegen"
+	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/arrapi/v4/internal/fixturegen"
 )
 
 // fixtureSince is the time the replay tests pass to HistorySince; the replay answers

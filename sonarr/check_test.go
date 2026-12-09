@@ -15,12 +15,13 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/cplieger/arrapi/v3"
-	"github.com/cplieger/arrapi/v3/internal/fixturegen"
+	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/arrapi/v4/internal/fixturegen"
+	"github.com/cplieger/go/masked"
 )
 
 // checkVia runs Check against base with key, sending through f in memory when f is set.
-func checkVia(t *testing.T, f *fake, base string, key arrapi.APIKey) (Info, error) {
+func checkVia(t *testing.T, f *fake, base string, key masked.Secret) (Info, error) {
 	t.Helper()
 	opts := []Option{WithLogger(slog.New(slog.DiscardHandler))}
 	if f != nil {
@@ -91,11 +92,11 @@ func TestCheckKey(t *testing.T) {
 	})
 	for _, tc := range []struct {
 		name string
-		key  arrapi.APIKey
+		key  masked.Secret
 		text string
 	}{
-		{"an empty key", "", "arrapi: key is empty"},
-		{"a key outside the alphabet", "a+b", "arrapi: key may hold only letters, digits, '.', '_' and '-'"},
+		{"an empty key", masked.NewSecret(""), "arrapi: key is empty"},
+		{"a key outside the alphabet", masked.NewSecret("a+b"), "arrapi: key may hold only letters, digits, '.', '_' and '-'"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFake().sonarr4(v4)

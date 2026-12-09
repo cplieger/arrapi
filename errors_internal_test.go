@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/arrapi/v3/internal/decodehook"
-	"github.com/cplieger/arrapi/v3/internal/statushook"
+	"github.com/cplieger/arrapi/v4/internal/decodehook"
+	"github.com/cplieger/arrapi/v4/internal/statushook"
 	"github.com/cplieger/go/httpclient/v2"
 )
 

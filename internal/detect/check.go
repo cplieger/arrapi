@@ -7,8 +7,8 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/cplieger/arrapi/v3"
-	"github.com/cplieger/arrapi/v3/internal/transport"
+	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/arrapi/v4/internal/transport"
 )
 
 // Check runs Info's detection and returns its failure as CheckFailure does.

@@ -12,7 +12,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/cplieger/arrapi/v3"
 	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/masked"
 )
@@ -42,13 +41,13 @@ type Client struct {
 // name or password; a path is allowed) and key (not empty or whitespace; only letters,
 // digits, '.', '_' and '-'), and sends nothing. A validation error is one fixed
 // sentence that renders neither the URL nor the key.
-func New(baseURL string, key arrapi.APIKey, cfg Config) (*Client, error) {
+func New(baseURL string, key masked.Secret, cfg Config) (*Client, error) {
 	u, err := validate(baseURL, key)
 	if err != nil {
 		return nil, err
 	}
 	c := &Client{
-		key:      masked.NewSecret(string(key)),
+		key:      key,
 		base:     strings.TrimRight(baseURL, "/"),
 		basePath: strings.TrimRight(u.EscapedPath(), "/"),
 		cfg:      cfg.resolved(),

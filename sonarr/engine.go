@@ -6,9 +6,9 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/cplieger/arrapi/v3"
-	"github.com/cplieger/arrapi/v3/internal/coverfile"
-	"github.com/cplieger/arrapi/v3/internal/transport"
+	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/arrapi/v4/internal/coverfile"
+	"github.com/cplieger/arrapi/v4/internal/transport"
 )
 
 // engine reads one Sonarr wire generation. Each request method sends one attempt on

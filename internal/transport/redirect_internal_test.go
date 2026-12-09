@@ -7,7 +7,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/cplieger/arrapi/v3"
+	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/go/masked"
 )
 
 // refuseEveryHop makes the default policy refuse every hop with an untyped error, so
@@ -43,7 +44,7 @@ func TestRefusedUpgradeNamesTheHTTPSURL(t *testing.T) {
 				http.Redirect(w, r, tc.location, http.StatusMovedPermanently)
 			}))
 			t.Cleanup(srv.Close)
-			c, err := New(srv.URL+tc.basePath+"/", "test-key", Config{})
+			c, err := New(srv.URL+tc.basePath+"/", masked.NewSecret("test-key"), Config{})
 			if err != nil {
 				t.Fatalf("New: %v", err)
 			}
@@ -86,7 +87,7 @@ func TestRefusalThatIsNotAnUpgradeNamesTheTarget(t *testing.T) {
 		http.Redirect(w, r, "/elsewhere?apikey=x", http.StatusFound)
 	}))
 	t.Cleanup(srv.Close)
-	c, err := New(srv.URL, "test-key", Config{})
+	c, err := New(srv.URL, masked.NewSecret("test-key"), Config{})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -119,7 +120,7 @@ func TestPolicyUseLastResponseIsTheAnswer(t *testing.T) {
 		http.Redirect(w, r, "/elsewhere", http.StatusFound)
 	}))
 	t.Cleanup(srv.Close)
-	c, err := New(srv.URL, "test-key", Config{})
+	c, err := New(srv.URL, masked.NewSecret("test-key"), Config{})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -154,7 +155,7 @@ func TestDefaultClientRefusesDowngrade(t *testing.T) {
 		http.Redirect(w, r, plain.URL+"/api/v3/series", http.StatusFound)
 	}))
 	t.Cleanup(srv.Close)
-	c, err := New(srv.URL, "test-key", Config{})
+	c, err := New(srv.URL, masked.NewSecret("test-key"), Config{})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

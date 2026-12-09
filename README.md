@@ -1,6 +1,6 @@
 # arrapi
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/arrapi/v3.svg)](https://pkg.go.dev/github.com/cplieger/arrapi/v3) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/arrapi)](https://github.com/cplieger/arrapi/blob/main/go.mod) [![Mutation](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/cplieger/arrapi/badges/mutation.json)](https://github.com/cplieger/arrapi/issues?q=label%3Agremlins-tracker)
+[![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/arrapi/v4.svg)](https://pkg.go.dev/github.com/cplieger/arrapi/v4) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/arrapi)](https://github.com/cplieger/arrapi/blob/main/go.mod) [![Mutation](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/cplieger/arrapi/badges/mutation.json)](https://github.com/cplieger/arrapi/issues?q=label%3Agremlins-tracker)
 
 arrapi gives your Go code typed clients for Sonarr and Radarr. They read a media library with its history, queue and tags, queue rescans and searches, retry brief failures and detect which Sonarr API the server speaks.
 
@@ -21,10 +21,10 @@ Consider [golift/starr](https://github.com/golift/starr) if you need to edit med
 ## Install
 
 ```sh
-go get github.com/cplieger/arrapi/v3@latest
+go get github.com/cplieger/arrapi/v4@latest
 ```
 
-[Upgrading](docs/migrating.md) says what a caller moving off `v3.2.0-dev.20` must act on. Read it before you move a pin.
+[Upgrading](docs/migrating.md) says what a caller moving from v3 to v4, or from one dev release to the next, must act on. Read it before you move a pin.
 
 ## Usage
 
@@ -36,14 +36,15 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/cplieger/arrapi/v3"
-	"github.com/cplieger/arrapi/v3/sonarr"
+	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/arrapi/v4/sonarr"
+	"github.com/cplieger/go/masked"
 )
 
 func main() {
 	ctx := context.Background()
 
-	c, err := sonarr.New("http://sonarr:8989", "your-api-key")
+	c, err := sonarr.New("http://sonarr:8989", masked.NewSecret("your-api-key"))
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -79,7 +80,7 @@ The `radarr` package has the same shape: `radarr.New`, `Info`, `Movies` and so o
 
 ## API
 
-- `sonarr.New` and `radarr.New` take a base URL, an `arrapi.APIKey` and options, reject a malformed URL, an empty key or a key holding anything but letters, digits, `.`, `_` and `-`, and send no request.
+- `sonarr.New` and `radarr.New` take a base URL, the API key as a `masked.Secret` (`github.com/cplieger/go/masked`) and options, reject a malformed URL, an empty key or a key holding anything but letters, digits, `.`, `_` and `-`, and send no request.
 - `Info` runs a fresh detection and reports the version, the API and, for Sonarr, the `Features` set.
 - `sonarr.Check` and `radarr.Check` test a URL and key before you save them, and name what to fix in an `*arrapi.CheckError`'s `Reason` ([Connection check](docs/request-behavior.md#connection-check)).
 - `sonarr.Client` reads `Series`, `SeriesByID`, `Episodes`, `EpisodesWithFiles`, `EpisodeFiles`, `HistorySince`, `Commands`, `Queue`, `Tags` and `RootFolders`, runs the interactive searches `SeasonReleases` and `EpisodeReleases`, and sends `RescanSeries`, `SeriesSearch`, `SeasonSearch`, `EpisodeSearch` and `Grab`.
@@ -90,7 +91,7 @@ The `radarr` package has the same shape: `radarr.New`, `Info`, `Movies` and so o
 - The options are `WithHTTPClient`, `WithMaxAttempts`, `WithBaseDelay`, `WithTimeout`, `WithLogger`, `WithLoggedErrorText` and `WithObserver`, in each package. A nil option is ignored, so a slice built by conditional appends needs no filtering.
 - Errors are `*arrapi.StatusError`, `*arrapi.ResponseTooLargeError`, `*arrapi.DecodeError`, `*arrapi.RedirectRefusedError`, `*arrapi.UnsupportedAPIError` with a reason and a fix, `*arrapi.ServerChangedError`, `*arrapi.CheckError`, `*arrapi.GrabError`, and `arrapi.ErrCommandNotSent` or `arrapi.ErrCommandOutcomeUnknown` on a command whose outcome the server did not confirm.
 
-The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/arrapi/v3). [Data types](docs/data-model.md) covers the normalized types, episode orders, audio languages, history, the command list, the queue and release searches.
+The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/arrapi/v4). [Data types](docs/data-model.md) covers the normalized types, episode orders, audio languages, history, the command list, the queue and release searches.
 
 ## Version detection
 
@@ -117,7 +118,7 @@ A read can follow the server across an upgrade, so values from separate calls ca
 
 - Every response body is read through a size cap. A list may hold 64 MiB, a single object or a detection answer 1 MiB, a cover file the limit you pass to `MediaCover`, the body kept on a `*StatusError` 64 KiB, and a body arrapi discards 2 KiB. A body over its cap is rejected, never decoded cut. See [Size limits](docs/request-behavior.md#size-limits).
 - The API key is redacted from every error, including text the server echoes back. A key may hold only letters, digits, `.`, `_` and `-`, which Go's and .NET's URL and JSON encoders leave as they are, so the key as sent is the only form they write. A key Sonarr or Radarr generates (32 hex digits) always passes. A key you set by hand (`Sonarr__Auth__ApiKey`, `Radarr__Auth__ApiKey` or `ApiKey` in `config.xml`) must use only those characters, or `New` refuses it. Every error's text is one line. See [Errors](docs/request-behavior.md#errors).
-- An `APIKey` prints `[redacted]` through every `fmt` verb and through `slog`, alone or in an exported field, a slice or a map that `fmt` prints. Two routes still carry the key. `fmt` prints a struct's unexported field without calling its methods, so a struct that keeps the key in a lowercase field prints it. And the JSON form is the key itself, so `json.Marshal`, and `slog`'s JSON handler given a struct that holds one, write the key; that is what lets a settings file that stores one read back what it wrote. Log the `APIKey` itself, never a struct holding it.
+- The key arrives as a `masked.Secret` and stays one inside the client: arrapi reveals it only to validate it, to set the `X-Api-Key` header and to match it for redaction. A client, or a struct holding one or the key in any field, exported or not, prints no key through `fmt`, `slog` or `encoding/json`.
 - Every read follows a redirect only to the same scheme, host and port, for at most 5 redirects. That holds for the default client and for one passed to `WithHTTPClient`, so a redirect never takes the API key to another origin or from `https` down to `http`. A redirect from `http` to `https` is refused with the URL to configure instead. See [Redirects](docs/request-behavior.md#redirects).
 - A base URL carrying a user name or password is refused at construction. Sonarr and Radarr authenticate with the API key alone, and the refusal names the fault and the fix without rendering the URL, so a start-up log never records the password. `Series.WebURL` and `Movie.WebURL` drop user info from the base URL you pass them.
 - An `http` base URL sends the API key unencrypted on every request. Configure an `https` base URL when the connection to the server needs to be confidential.

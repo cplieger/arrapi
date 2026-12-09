@@ -4,7 +4,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/cplieger/arrapi/v3/internal/transport"
+	"github.com/cplieger/arrapi/v4/internal/transport"
 )
 
 // WebURL returns the web UI page of the series under baseURL, {base}/series/{titleSlug}

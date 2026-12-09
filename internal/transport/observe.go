@@ -7,7 +7,7 @@ import (
 	"net/http/httptrace"
 	"sync/atomic"
 
-	"github.com/cplieger/arrapi/v3"
+	"github.com/cplieger/arrapi/v4"
 )
 
 // tag rides each attempt's context, which net/http copies onto every redirect hop,

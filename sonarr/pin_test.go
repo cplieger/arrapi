@@ -3,7 +3,7 @@ package sonarr
 import (
 	"testing"
 
-	"github.com/cplieger/arrapi/v3"
+	"github.com/cplieger/arrapi/v4"
 )
 
 // Expected values come from Pin's and Pinned's contracts, docs/request-behavior.md

@@ -9,8 +9,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/cplieger/arrapi/v3"
+	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/go/httpclient/v2"
+	"github.com/cplieger/go/masked"
 )
 
 // watcher records what the calls under test reported, in order.
@@ -211,7 +212,7 @@ func TestObserverCallSendingNothingReportsNothing(t *testing.T) {
 		{
 			name: "Check refuses the key",
 			call: func(t *testing.T, f *fake, o httpclient.Observer) error {
-				_, err := Check(t.Context(), fakeBase, "a+b", checkOpts(f, o)...)
+				_, err := Check(t.Context(), fakeBase, masked.NewSecret("a+b"), checkOpts(f, o)...)
 				return err
 			},
 		},
@@ -309,8 +310,8 @@ func TestObserverNeverRendersTheURLOrTheKey(t *testing.T) {
 		{name: "a failed dial renders no URL", step: dialFails, carry: "sonarr.test"},
 		{
 			name:  "an echoed key is redacted",
-			step:  ans(400, v4, `{"message":"unknown api key `+string(testKey)+`"}`),
-			carry: string(testKey),
+			step:  ans(400, v4, `{"message":"unknown api key `+testKeyText+`"}`),
+			carry: testKeyText,
 		},
 	}
 	for _, tc := range tests {

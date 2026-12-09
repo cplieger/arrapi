@@ -16,11 +16,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/arrapi/v3"
+	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/go/masked"
 )
 
-// testKey is a low-entropy placeholder, not a credential.
-const testKey arrapi.APIKey = "test-key-7a2e"
+// testKeyText is a low-entropy placeholder, not a credential.
+const testKeyText = "test-key-7a2e"
+
+var testKey = masked.NewSecret(testKeyText)
 
 const (
 	vRadarr  = "6.4.4.10685"

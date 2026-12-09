@@ -1,4 +1,4 @@
-module github.com/cplieger/arrapi/v3
+module github.com/cplieger/arrapi/v4
 
 go 1.27.5
 

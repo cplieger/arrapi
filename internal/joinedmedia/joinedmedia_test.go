@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/arrapi/v3/internal/joinedmedia"
+	"github.com/cplieger/arrapi/v4/internal/joinedmedia"
 )
 
 func TestLanguages(t *testing.T) {

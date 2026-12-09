@@ -19,7 +19,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/cplieger/arrapi/v3"
+	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/go/masked"
 )
 
 func TestNewMakesNoRequest(t *testing.T) {
@@ -45,8 +46,8 @@ func TestNewMakesNoRequest(t *testing.T) {
 // own keys are 32 hex digits (ConfigFileProvider.cs, Guid.NewGuid without dashes).
 func TestNewRefusesAKeyAnEncoderRewrites(t *testing.T) {
 	const refusal = "arrapi: key may hold only letters, digits, '.', '_' and '-'"
-	for _, key := range []arrapi.APIKey{"bad key", "bad+key", "bad%2Fkey", "bad~key", "bad\"key"} {
-		c, err := New("http://radarr.test", key)
+	for _, key := range []string{"bad key", "bad+key", "bad%2Fkey", "bad~key", "bad\"key"} {
+		c, err := New("http://radarr.test", masked.NewSecret(key))
 		if err == nil {
 			c.Close()
 			t.Errorf("New(%q) accepted the key", key)
@@ -56,7 +57,7 @@ func TestNewRefusesAKeyAnEncoderRewrites(t *testing.T) {
 			t.Errorf("New(%q) = %q, want %q", key, err.Error(), refusal)
 		}
 	}
-	c, err := New("http://radarr.test", "0123456789abcdef0123456789abcdef") // gitleaks:allow (fake key)
+	c, err := New("http://radarr.test", masked.NewSecret("0123456789abcdef0123456789abcdef")) // gitleaks:allow (fake key)
 	if err != nil {
 		t.Fatalf("New refused a provider-format key: %v", err)
 	}
@@ -66,7 +67,7 @@ func TestNewRefusesAKeyAnEncoderRewrites(t *testing.T) {
 func TestNewErrorNeverRendersURLOrKey(t *testing.T) {
 	const secret = "pw-3c8b"
 	for name, tc := range map[string]struct{ url, hidden string }{
-		"a key in the query":            {"http://radarr.test/?apikey=" + string(testKey), string(testKey)},
+		"a key in the query":            {"http://radarr.test/?apikey=" + testKeyText, testKeyText},
 		"a password in a malformed URL": {"https://u:" + secret + "@exa mple", secret},
 	} {
 		t.Run(name, func(t *testing.T) {

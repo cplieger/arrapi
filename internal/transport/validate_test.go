@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/arrapi/v3"
-	"github.com/cplieger/arrapi/v3/internal/transport"
+	"github.com/cplieger/arrapi/v4/internal/transport"
+	"github.com/cplieger/go/masked"
 )
 
 const userinfoRefusal = "arrapi: baseURL must not carry a user name or password: Sonarr and Radarr do not authenticate that way; remove the user info from the URL and pass the API key as the key argument"
@@ -17,7 +17,7 @@ func TestNewValidation(t *testing.T) {
 	tests := []struct {
 		name string
 		url  string
-		key  arrapi.APIKey
+		key  masked.Secret
 		want string // "" when valid
 	}{
 		{"valid http", "http://sonarr:8989", testKey, ""},
@@ -39,8 +39,8 @@ func TestNewValidation(t *testing.T) {
 		{"empty query", "http://sonarr:8989/api?", testKey, "arrapi: baseURL must not carry a query or a fragment"},
 		{"fragment", "http://sonarr:8989/#frag", testKey, "arrapi: baseURL must not carry a query or a fragment"},
 		{"empty fragment", "http://sonarr:8989/#", testKey, "arrapi: baseURL must not carry a query or a fragment"},
-		{"empty key", "http://sonarr:8989", "", "arrapi: key is empty"},
-		{"whitespace key", "http://sonarr:8989", " \t ", "arrapi: key is empty"},
+		{"empty key", "http://sonarr:8989", masked.NewSecret(""), "arrapi: key is empty"},
+		{"whitespace key", "http://sonarr:8989", masked.NewSecret(" \t "), "arrapi: key is empty"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -84,7 +84,7 @@ func keptByEveryEncoder(b byte) bool {
 func TestNewAcceptsOnlyAKeyEveryEncoderKeeps(t *testing.T) {
 	const refusal = "arrapi: key may hold only letters, digits, '.', '_' and '-'"
 	for b := range 256 {
-		key := arrapi.APIKey("k" + string([]byte{byte(b)}) + "y")
+		key := masked.NewSecret("k" + string([]byte{byte(b)}) + "y")
 		c, err := transport.New("http://sonarr:8989", key, transport.Config{})
 		switch {
 		case keptByEveryEncoder(byte(b)) && err != nil:
@@ -98,17 +98,17 @@ func TestNewAcceptsOnlyAKeyEveryEncoderKeeps(t *testing.T) {
 	}
 	// Sonarr and Radarr write the key as Guid.NewGuid().ToString().Replace("-", ""),
 	// 32 lowercase hex digits (NzbDrone.Core/Configuration/ConfigFileProvider.cs).
-	c, err := transport.New("http://sonarr:8989", "0123456789abcdef0123456789abcdef", transport.Config{}) // gitleaks:allow (fake key)
+	c, err := transport.New("http://sonarr:8989", masked.NewSecret("0123456789abcdef0123456789abcdef"), transport.Config{}) // gitleaks:allow (fake key)
 	if err != nil {
 		t.Fatalf("New refused a provider-format key: %v", err)
 	}
 	c.Close()
-	for _, key := range []arrapi.APIKey{"k ey", "k/ey", "k+ey", "k%2Fey", "k~ey", "kéy"} {
-		_, err := transport.New("http://sonarr:8989", key, transport.Config{})
+	for _, key := range []string{"k ey", "k/ey", "k+ey", "k%2Fey", "k~ey", "kéy"} {
+		_, err := transport.New("http://sonarr:8989", masked.NewSecret(key), transport.Config{})
 		if err == nil || err.Error() != refusal {
 			t.Errorf("New(%q) = %v, want %q", key, err, refusal)
 		}
-		assertChainClean(t, err, string(key))
+		assertChainClean(t, err, key)
 	}
 }
 
@@ -119,7 +119,7 @@ func TestNewErrorNeverRendersURLOrKey(t *testing.T) {
 		url     string
 		secrets []string
 	}{
-		{"key in the query", "https://sonarr.example.com/?apikey=" + string(testKey), []string{string(testKey), "sonarr.example.com"}},
+		{"key in the query", "https://sonarr.example.com/?apikey=" + testKeyText, []string{testKeyText, "sonarr.example.com"}},
 		{"password in malformed user info", "https://u:" + secret + "@exa mple", []string{secret, "exa mple"}},
 	}
 	for _, tc := range tests {

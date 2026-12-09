@@ -17,9 +17,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/arrapi/v3"
-	"github.com/cplieger/arrapi/v3/internal/transport"
-	"github.com/cplieger/arrapi/v3/sonarr"
+	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/arrapi/v4/internal/transport"
+	"github.com/cplieger/arrapi/v4/sonarr"
 	"github.com/cplieger/go/httpclient/v2"
 )
 
@@ -40,13 +40,13 @@ func TestRedirectRefusalCarriesNoLocationPathOrQuery(t *testing.T) {
 	f := newFake(t, nil)
 	c := newClient(t, f.srv.URL, transport.Config{})
 	d := detect(t, c, f, v4)
-	f.set(redirectTo(302, target+"/"+string(testKey)+"/private?apikey="+string(testKey), v4))
+	f.set(redirectTo(302, target+"/"+testKeyText+"/private?apikey="+testKeyText, v4))
 	var out any
 	res := c.GetJSON(t.Context(), d, "/api/v3/series", transport.MaxListBytes, &out)
 	if res.Err == nil {
 		t.Fatal("a redirect to another host was followed")
 	}
-	assertChainClean(t, res.Err, string(testKey), "/private", "apikey")
+	assertChainClean(t, res.Err, testKeyText, "/private", "apikey")
 	if want := fmt.Sprintf("arrapi: /api/v3/series redirect to %s refused", target); res.Err.Error() != want {
 		t.Errorf("Error() = %q, want %q", res.Err.Error(), want)
 	}
@@ -69,7 +69,7 @@ func TestRedirectRefusalCarriesNoLocationPathOrQuery(t *testing.T) {
 
 func TestRedirectToKeyBearingHostRedacted(t *testing.T) {
 	other := newFake(t, reply(200, v4, `[]`))
-	target := strings.Replace(other.srv.URL, "127.0.0.1", string(testKey)+".localhost", 1)
+	target := strings.Replace(other.srv.URL, "127.0.0.1", testKeyText+".localhost", 1)
 	f := newFake(t, nil)
 	c := newClient(t, f.srv.URL, transport.Config{})
 	d := detect(t, c, f, v4)
@@ -79,7 +79,7 @@ func TestRedirectToKeyBearingHostRedacted(t *testing.T) {
 	if res.Err == nil {
 		t.Fatal("a redirect to another host was followed")
 	}
-	assertChainClean(t, res.Err, string(testKey))
+	assertChainClean(t, res.Err, testKeyText)
 	redacted := strings.Replace(other.srv.URL, "127.0.0.1", "[redacted].localhost", 1)
 	if !strings.Contains(res.Err.Error(), "redirect to "+redacted+" refused") {
 		t.Errorf("Error() = %q, want the key-bearing host redacted as %s", res.Err.Error(), redacted)
@@ -93,7 +93,7 @@ func TestRedirectToKeyBearingHostRedacted(t *testing.T) {
 // own policy gets the same typed, redacted refusal as the default client.
 func TestCallerPolicyRefusalToKeyBearingHostRedacted(t *testing.T) {
 	other := newFake(t, reply(200, v4, `[]`))
-	target := strings.Replace(other.srv.URL, "127.0.0.1", string(testKey)+".localhost", 1)
+	target := strings.Replace(other.srv.URL, "127.0.0.1", testKeyText+".localhost", 1)
 	f := newFake(t, nil)
 	hc := &http.Client{CheckRedirect: httpclient.RedirectPolicy(httpclient.WithSameOrigin(true))}
 	c := newClient(t, f.srv.URL, transport.Config{HTTPClient: hc})
@@ -104,7 +104,7 @@ func TestCallerPolicyRefusalToKeyBearingHostRedacted(t *testing.T) {
 	if res.Err == nil {
 		t.Fatal("a redirect to another host was followed")
 	}
-	assertChainClean(t, res.Err, string(testKey))
+	assertChainClean(t, res.Err, testKeyText)
 	redacted := strings.Replace(other.srv.URL, "127.0.0.1", "[redacted].localhost", 1)
 	if refused := assertRefused(t, res.Err, arrapi.RedirectOtherOrigin); refused.Origin != redacted {
 		t.Errorf("Origin = %q, want the redacted origin %q", refused.Origin, redacted)
@@ -143,7 +143,7 @@ func TestSameOriginRedirectFollowed(t *testing.T) {
 	if res := c.GetJSON(t.Context(), d, "/api/v3/series", transport.MaxListBytes, &out); res.Err != nil || len(out) != 1 || out[0].Title != "ok" {
 		t.Errorf("same-origin redirect = %v (out %v), want it followed", res.Err, out)
 	}
-	if keys := f.seenKeys(); keys[len(keys)-1] != string(testKey) {
+	if keys := f.seenKeys(); keys[len(keys)-1] != testKeyText {
 		got := keys[len(keys)-1]
 		t.Errorf("the same-origin hop carried X-Api-Key %q, want the key", got)
 	}
@@ -342,7 +342,7 @@ func TestCallerPolicyRewritingTheURLIsRefused(t *testing.T) {
 		t.Fatal("the hop the caller's hook rewrote to another origin was followed")
 	}
 	assertRefused(t, res.Err, arrapi.RedirectOtherOrigin)
-	assertChainClean(t, res.Err, string(testKey))
+	assertChainClean(t, res.Err, testKeyText)
 	if got := other.requests(); len(got) != 0 {
 		t.Errorf("the other origin saw %v", got)
 	}
@@ -406,7 +406,7 @@ func keepsKeyOnOrigin(t *testing.T, newSonarrClient func(*testing.T, string) *so
 		if err != nil || len(series) != 1 || series[0].Title != "Moved" {
 			t.Fatalf("Series = %v, %v; want the same-origin hop followed", series, err)
 		}
-		if k, ok := s.key("/moved/series"); !ok || k != string(testKey) {
+		if k, ok := s.key("/moved/series"); !ok || k != testKeyText {
 			t.Errorf("the same-origin hop carried X-Api-Key %q (sent %v), want the key", k, ok)
 		}
 	})
@@ -434,7 +434,7 @@ func keepsKeyOnOrigin(t *testing.T, newSonarrClient func(*testing.T, string) *so
 			t.Fatalf("Series = %v, want 5 redirects followed", err)
 		}
 		for hop := 1; hop <= 5; hop++ {
-			if k, ok := s.key("/hop/" + strconv.Itoa(hop)); !ok || k != string(testKey) {
+			if k, ok := s.key("/hop/" + strconv.Itoa(hop)); !ok || k != testKeyText {
 				t.Errorf("hop %d carried X-Api-Key %q (sent %v), want the key", hop, k, ok)
 			}
 		}
@@ -496,12 +496,12 @@ func TestRefusedUpgradeNamesHTTPSFix(t *testing.T) {
 func TestDefaultClientRefusalCarriesNoLocationPathOrQuery(t *testing.T) {
 	other, keys := counting(t)
 	target := strings.Replace(other.URL, "127.0.0.1", "localhost", 1)
-	s := newSonarr4(t, "", redirectSeries(target+"/"+string(testKey)+"/private?apikey="+string(testKey)))
+	s := newSonarr4(t, "", redirectSeries(target+"/"+testKeyText+"/private?apikey="+testKeyText))
 	_, err := newSonarrClient(t, s.srv.URL).Series(t.Context())
 	if err == nil {
 		t.Fatal("a redirect to another host was followed")
 	}
-	assertChainClean(t, err, string(testKey), "/private", "apikey")
+	assertChainClean(t, err, testKeyText, "/private", "apikey")
 	if !strings.Contains(err.Error(), target) {
 		t.Errorf("Error() = %q, want it to name the refused origin %s", err.Error(), target)
 	}

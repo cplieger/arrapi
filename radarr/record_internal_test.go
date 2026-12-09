@@ -21,10 +21,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/arrapi/v3"
-	"github.com/cplieger/arrapi/v3/internal/detect"
-	"github.com/cplieger/arrapi/v3/internal/fixturegen"
-	"github.com/cplieger/arrapi/v3/internal/transport"
+	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/arrapi/v4/internal/detect"
+	"github.com/cplieger/arrapi/v4/internal/fixturegen"
+	"github.com/cplieger/arrapi/v4/internal/transport"
+	"github.com/cplieger/go/masked"
 )
 
 const (
@@ -35,7 +36,7 @@ const (
 // recordTarget is the server the recorder reads; opts carry a test's transport.
 type recordTarget struct {
 	url  string
-	key  arrapi.APIKey
+	key  masked.Secret
 	opts []Option
 }
 
@@ -273,7 +274,7 @@ func radarrLibrary() *uriFake {
 	}}
 }
 
-func target(f http.RoundTripper, key arrapi.APIKey) recordTarget {
+func target(f http.RoundTripper, key masked.Secret) recordTarget {
 	return recordTarget{url: fakeBase, key: key, opts: []Option{WithHTTPClient(&http.Client{Transport: f}), WithLogger(slog.New(slog.DiscardHandler))}}
 }
 
@@ -302,7 +303,7 @@ func readFixtures(t *testing.T, root string) map[string]string {
 	return out
 }
 
-func recordFake(t *testing.T, f http.RoundTripper, key arrapi.APIKey) (map[string]string, error) {
+func recordFake(t *testing.T, f http.RoundTripper, key masked.Secret) (map[string]string, error) {
 	t.Helper()
 	root := t.TempDir()
 	got, err := recordRadarr(t.Context(), root, target(f, key), recordSince)
@@ -453,9 +454,10 @@ func TestRadarrRecordingReplacesErrorText(t *testing.T) {
 }
 
 func TestRecordRadarrRefusesKeyAndDeploymentData(t *testing.T) {
-	const key arrapi.APIKey = "test.key_7a2e"
+	const keyText = "test.key_7a2e"
+	key := masked.NewSecret(keyText)
 	for name, title := range map[string]string{
-		"the key":           `"` + string(key) + `"`,
+		"the key":           `"` + keyText + `"`,
 		"a URL":             `"http://radarr.invalid/x"`,
 		"an absolute path":  `"/config/radarr.db"`,
 		"the instance name": `"Example Radarr"`,

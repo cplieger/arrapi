@@ -3,7 +3,7 @@ package coverfile_test
 import (
 	"testing"
 
-	"github.com/cplieger/arrapi/v3/internal/coverfile"
+	"github.com/cplieger/arrapi/v4/internal/coverfile"
 )
 
 func TestValid(t *testing.T) {

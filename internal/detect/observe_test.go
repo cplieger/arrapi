@@ -16,8 +16,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/cplieger/arrapi/v3"
-	"github.com/cplieger/arrapi/v3/internal/transport"
+	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/arrapi/v4/internal/transport"
 	"github.com/cplieger/go/httpclient/v2"
 )
 
@@ -480,7 +480,7 @@ func unfilled[T any](records []T) []string {
 // reportable: its cause is reachable for errors.Is and httpclient.CauseOf names it.
 func TestObserverRedactsTheRequestURL(t *testing.T) {
 	own, _, fromRun := loopDetections()
-	const raw = "http://user:pass@arr.test/api/v3/series?apikey=" + string(testKey)
+	const raw = "http://user:pass@arr.test/api/v3/series?apikey=" + testKeyText
 	refused := &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
 	failed := transport.Result{
 		Err:     &url.Error{Op: "Get", URL: raw, Err: refused},
@@ -496,7 +496,7 @@ func TestObserverRedactsTheRequestURL(t *testing.T) {
 		if got == nil {
 			t.Fatalf("%s error is nil, want the transport failure", name)
 		}
-		if strings.Contains(got.Error(), "arr.test") || strings.Contains(got.Error(), string(testKey)) {
+		if strings.Contains(got.Error(), "arr.test") || strings.Contains(got.Error(), testKeyText) {
 			t.Errorf("%s error = %q, want no URL and no key", name, got)
 		}
 		if !errors.Is(got, syscall.ECONNREFUSED) {

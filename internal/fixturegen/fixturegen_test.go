@@ -16,10 +16,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/arrapi/v3"
-	"github.com/cplieger/arrapi/v3/internal/detect"
-	"github.com/cplieger/arrapi/v3/internal/fixturegen"
-	"github.com/cplieger/arrapi/v3/internal/transport"
+	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/arrapi/v4/internal/detect"
+	"github.com/cplieger/arrapi/v4/internal/fixturegen"
+	"github.com/cplieger/arrapi/v4/internal/transport"
+	"github.com/cplieger/go/masked"
 )
 
 type language struct {
@@ -638,7 +639,7 @@ func detection(t *testing.T, h http.Handler) (*transport.Client, *transport.Dete
 	t.Helper()
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
-	tc, err := transport.New(srv.URL, arrapi.APIKey("test-key-5d1c"), transport.Config{})
+	tc, err := transport.New(srv.URL, masked.NewSecret("test-key-5d1c"), transport.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

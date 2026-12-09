@@ -5,9 +5,10 @@ import (
 	"slices"
 	"time"
 
-	"github.com/cplieger/arrapi/v3"
-	"github.com/cplieger/arrapi/v3/internal/detect"
-	"github.com/cplieger/arrapi/v3/internal/transport"
+	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/arrapi/v4/internal/detect"
+	"github.com/cplieger/arrapi/v4/internal/transport"
+	"github.com/cplieger/go/masked"
 )
 
 // Client reads one Sonarr server. It is safe for concurrent use.
@@ -22,7 +23,7 @@ type Client struct {
 // or password; a path is allowed) and key (not empty or whitespace; only letters,
 // digits, '.', '_' and '-', as every key the server generates is). It makes no request
 // and starts no goroutine. A validation error names the rule, never the URL or the key.
-func New(baseURL string, key arrapi.APIKey, opts ...Option) (*Client, error) {
+func New(baseURL string, key masked.Secret, opts ...Option) (*Client, error) {
 	var o options
 	for _, opt := range opts {
 		if opt == nil {

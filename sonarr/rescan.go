@@ -3,7 +3,7 @@ package sonarr
 import (
 	"context"
 
-	"github.com/cplieger/arrapi/v3/internal/transport"
+	"github.com/cplieger/arrapi/v4/internal/transport"
 )
 
 // RescanSeries asks the server to rescan the series' files. It runs a fresh detection,

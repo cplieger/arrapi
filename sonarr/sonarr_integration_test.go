@@ -18,7 +18,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/arrapi/v3"
+	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/go/masked"
 )
 
 // The live suite reads the two Sonarr servers GET only: ARRAPI_SONARR_V4_URL is the
@@ -41,7 +42,7 @@ func sonarrLive(t *testing.T, prefix string) liveSonarr {
 	if u == "" || key == "" {
 		t.Skipf("set %s_URL and %s_KEY to run against a live server", prefix, prefix)
 	}
-	c, err := New(u, arrapi.APIKey(key))
+	c, err := New(u, masked.NewSecret(key))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -306,13 +307,13 @@ func TestIntegrationCheck(t *testing.T) {
 			l := sonarrLive(t, c.prefix)
 			l.wantShape(t, c.prefix+"_URL", c.api, c.major, c.label)
 			viaInfo := newRequestLog(t)
-			nc, err := New(l.url, arrapi.APIKey(l.key), WithHTTPClient(&http.Client{Transport: viaInfo}))
+			nc, err := New(l.url, masked.NewSecret(l.key), WithHTTPClient(&http.Client{Transport: viaInfo}))
 			l.check(t, "New", err)
 			t.Cleanup(nc.Close)
 			want, err := nc.Info(t.Context())
 			l.check(t, "Info", err)
 			viaCheck := newRequestLog(t)
-			got, err := Check(t.Context(), l.url, arrapi.APIKey(l.key), WithHTTPClient(&http.Client{Transport: viaCheck}))
+			got, err := Check(t.Context(), l.url, masked.NewSecret(l.key), WithHTTPClient(&http.Client{Transport: viaCheck}))
 			l.check(t, "Check", err)
 			if got != want {
 				t.Errorf("Check = %+v, want Info's %+v", got, want)
@@ -498,7 +499,7 @@ func TestIntegrationSonarrV5OverAPIv3Refused(t *testing.T) {
 		}
 	}))
 	t.Cleanup(proxy.Close)
-	c, err := New(proxy.URL, arrapi.APIKey(l.key))
+	c, err := New(proxy.URL, masked.NewSecret(l.key))
 	if err != nil {
 		t.Fatal(err)
 	}

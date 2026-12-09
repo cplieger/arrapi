@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+
+	"github.com/cplieger/go/masked"
 )
 
 const (
@@ -45,7 +47,7 @@ func TestAnchorIsTheComparedState(t *testing.T) {
 		versioned(iv4, `{}`)(w, r)
 	}))
 	t.Cleanup(srv.Close)
-	c, err := New(srv.URL, "test-key", Config{})
+	c, err := New(srv.URL, masked.NewSecret("test-key"), Config{})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -87,7 +89,7 @@ func TestAnchorIsTheComparedState(t *testing.T) {
 func TestObserveLostCASIsJudgedAgain(t *testing.T) {
 	srv := httptest.NewServer(versioned(iv5, `[]`))
 	t.Cleanup(srv.Close)
-	c, err := New(srv.URL, "test-key", Config{})
+	c, err := New(srv.URL, masked.NewSecret("test-key"), Config{})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -115,7 +117,7 @@ type closeTracker struct {
 func (b *closeTracker) Close() error { b.closed.Store(true); return nil }
 
 func TestRefusedRequestBodyIsClosed(t *testing.T) {
-	c, err := New("http://sonarr:8989", "test-key", Config{})
+	c, err := New("http://sonarr:8989", masked.NewSecret("test-key"), Config{})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -140,7 +142,7 @@ func TestUntaggedRequestIsNeverSent(t *testing.T) {
 	var seen atomic.Int64
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { seen.Add(1) }))
 	t.Cleanup(srv.Close)
-	c, err := New(srv.URL, "test-key", Config{})
+	c, err := New(srv.URL, masked.NewSecret("test-key"), Config{})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -193,7 +195,7 @@ func TestUnsentWitnessesTheConnection(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	t.Run("nothing was handed to the next RoundTripper", func(t *testing.T) {
-		c, err := New(srv.URL, "test-key", Config{})
+		c, err := New(srv.URL, masked.NewSecret("test-key"), Config{})
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}
@@ -207,7 +209,7 @@ func TestUnsentWitnessesTheConnection(t *testing.T) {
 	})
 
 	t.Run("a connection was asked for and never got", func(t *testing.T) {
-		c, err := New("http://sonarr.test:8989", "test-key", Config{HTTPClient: refusedClient()})
+		c, err := New("http://sonarr.test:8989", masked.NewSecret("test-key"), Config{HTTPClient: refusedClient()})
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}
@@ -219,7 +221,7 @@ func TestUnsentWitnessesTheConnection(t *testing.T) {
 	})
 
 	t.Run("an answered attempt", func(t *testing.T) {
-		c, err := New(srv.URL, "test-key", Config{})
+		c, err := New(srv.URL, masked.NewSecret("test-key"), Config{})
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}

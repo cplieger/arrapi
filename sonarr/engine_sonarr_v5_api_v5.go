@@ -6,10 +6,10 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/cplieger/arrapi/v3"
-	"github.com/cplieger/arrapi/v3/internal/arrenum"
-	"github.com/cplieger/arrapi/v3/internal/joinedmedia"
-	"github.com/cplieger/arrapi/v3/internal/transport"
+	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/arrapi/v4/internal/arrenum"
+	"github.com/cplieger/arrapi/v4/internal/joinedmedia"
+	"github.com/cplieger/arrapi/v4/internal/transport"
 )
 
 // sonarrV5APIv5 reads Sonarr 5.x over /api/v5. Its wire contract is Sonarr's develop

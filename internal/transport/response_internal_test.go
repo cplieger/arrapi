@@ -52,10 +52,10 @@ func TestStatusErrorSecretPrefixSurvivesRedactionShrinkage(t *testing.T) {
 
 func TestStatusErrorBodyRedactedToExactlyTheCapIsNotMarked(t *testing.T) {
 	const key = "0123456789abcdef" // gitleaks:allow (fake key, redaction test fixture)
-	const masked = "[redacted] [redacted]"
-	payload := key + " " + key + strings.Repeat("A", maxErrorBodyBytes-len(masked))
+	const maskedBody = "[redacted] [redacted]"
+	payload := key + " " + key + strings.Repeat("A", maxErrorBodyBytes-len(maskedBody))
 	se := captureBody(t, payload, key)
-	if !strings.HasPrefix(se.Body, masked) {
+	if !strings.HasPrefix(se.Body, maskedBody) {
 		t.Fatalf("Body starts %q, want both keys masked", se.Body[:24])
 	}
 	if strings.HasSuffix(se.Body, cutMarker) || len(se.Body) != maxErrorBodyBytes {

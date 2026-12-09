@@ -6,7 +6,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/cplieger/arrapi/v3"
+	"github.com/cplieger/arrapi/v4"
 )
 
 // Features describes the engine the detection behind this Info selected. A later call can

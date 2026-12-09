@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/arrapi/v3"
-	"github.com/cplieger/arrapi/v3/internal/transport"
+	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/arrapi/v4/internal/transport"
 	"github.com/cplieger/go/httpclient/v2"
 )
 
@@ -51,7 +51,7 @@ func TestStatusErrorRedactsTheKeyOverTheWire(t *testing.T) {
 	f := newFake(t, nil)
 	c := newClient(t, f.srv.URL, transport.Config{})
 	d := detect(t, c, f, v4)
-	f.set(reply(401, v4, `{"message":"key `+string(testKey)+` is not recognized"}`))
+	f.set(reply(401, v4, `{"message":"key `+testKeyText+` is not recognized"}`))
 	var out any
 	res := c.GetJSON(t.Context(), d, "/api/v3/series", transport.MaxListBytes, &out)
 	se, ok := errors.AsType[*arrapi.StatusError](res.Err)
@@ -59,7 +59,7 @@ func TestStatusErrorRedactsTheKeyOverTheWire(t *testing.T) {
 		t.Fatalf("Err = %v, want *StatusError", res.Err)
 	}
 	for what, s := range map[string]string{"Body": se.Body, "Message": se.Message, "Error()": se.Error()} {
-		assertNoNeedle(t, what, s, string(testKey))
+		assertNoNeedle(t, what, s, testKeyText)
 	}
 	if se.Message != "key [redacted] is not recognized" {
 		t.Errorf("Message = %q", se.Message)

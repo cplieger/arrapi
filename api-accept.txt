@@ -1,9 +1,0 @@
-# Adding httpclient.Observer to the clients' option set put a struct with func
-# fields inside internal/transport.Config, so the unexported options struct that
-# holds it stopped being comparable. Both types are unreachable from outside the
-# module: options is unexported and internal/transport cannot be imported, so no
-# consumer can name, construct or compare either one, and gorelease reports the
-# change only because it walks the exported Option signature into them.
-# Delete this file once a stable tag contains the change.
-github.com/cplieger/arrapi/v3/radarr: options: old is comparable, new is not
-github.com/cplieger/arrapi/v3/sonarr: options: old is comparable, new is not

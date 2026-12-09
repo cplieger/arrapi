@@ -10,12 +10,13 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/cplieger/arrapi/v3"
-	"github.com/cplieger/arrapi/v3/internal/transport"
+	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/arrapi/v4/internal/transport"
+	"github.com/cplieger/go/masked"
 )
 
 // newRefusal returns the error transport.New gives for baseURL and key.
-func newRefusal(t *testing.T, baseURL string, key arrapi.APIKey) error {
+func newRefusal(t *testing.T, baseURL string, key masked.Secret) error {
 	t.Helper()
 	c, err := transport.New(baseURL, key, transport.Config{})
 	if err == nil {
@@ -41,8 +42,8 @@ func TestClassify(t *testing.T) {
 		name string
 		want arrapi.CheckReason
 	}{
-		{newRefusal(t, "http://arr.test", ""), "empty key", arrapi.CheckKey},
-		{newRefusal(t, "http://arr.test", "a+b"), "key outside the alphabet", arrapi.CheckKey},
+		{newRefusal(t, "http://arr.test", masked.NewSecret("")), "empty key", arrapi.CheckKey},
+		{newRefusal(t, "http://arr.test", masked.NewSecret("a+b")), "key outside the alphabet", arrapi.CheckKey},
 		{newRefusal(t, "ftp://x", testKey), "not http", arrapi.CheckURL},
 		{newRefusal(t, "http://x/?q", testKey), "a query", arrapi.CheckURL},
 		{newRefusal(t, "http:///p", testKey), "no host", arrapi.CheckURL},

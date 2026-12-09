@@ -5,7 +5,7 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/cplieger/arrapi/v3/internal/transport"
+	"github.com/cplieger/arrapi/v4/internal/transport"
 )
 
 var errSearchMovies = errors.New("arrapi: a movie search needs at least one movie id, each 1 or more")
