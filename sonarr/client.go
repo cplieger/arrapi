@@ -103,6 +103,16 @@ func (c *Client) HistorySince(ctx context.Context, since time.Time, types ...Eve
 	return readHistorySince(ctx, c.s.Read, since, types)
 }
 
+// HistoryForSeries returns, in one request, every history record of the series,
+// newest first, keeping only the listed types when any are given; EventType(0) matches
+// nothing. Sonarr inner-joins each record with its episode, so a deleted episode's
+// records are not returned. The answer does not page: a history over the list cap
+// (64 MiB, about 70,000 records of 900 bytes) is an *arrapi.ResponseTooLargeError. A
+// series Sonarr does not have is an *arrapi.StatusError with Code 404.
+func (c *Client) HistoryForSeries(ctx context.Context, seriesID int, types ...EventType) ([]HistoryRecord, error) {
+	return readHistoryForSeries(ctx, c.s.Read, seriesID, types)
+}
+
 // Commands returns, in one request, every command Sonarr holds in memory: those queued
 // or running, and those that ended within the last 5 to 10 minutes, in Sonarr's order
 // (queued and running first, then by priority), not by time. A Sonarr restart empties
@@ -160,6 +170,18 @@ func readHistorySince(ctx context.Context, v via, since time.Time, types []Event
 	recs, err := read(ctx, v, func(ctx context.Context, d *transport.Detection, e engine) ([]HistoryRecord, transport.Result) {
 		return e.historySince(ctx, d, since)
 	})
+	return keepTypes(recs, err, types)
+}
+
+func readHistoryForSeries(ctx context.Context, v via, seriesID int, types []EventType) ([]HistoryRecord, error) {
+	recs, err := read(ctx, v, func(ctx context.Context, d *transport.Detection, e engine) ([]HistoryRecord, transport.Result) {
+		return e.historyForSeries(ctx, d, seriesID)
+	})
+	return keepTypes(recs, err, types)
+}
+
+// keepTypes filters in arrapi: the since, series and movie routes take at most one eventType.
+func keepTypes(recs []HistoryRecord, err error, types []EventType) ([]HistoryRecord, error) {
 	if err != nil || len(types) == 0 {
 		return recs, err
 	}

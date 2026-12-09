@@ -81,11 +81,11 @@ The `radarr` package has the same shape: `radarr.New`, `Info`, `Movies` and so o
 ## API
 
 - `sonarr.New` and `radarr.New` take a base URL, the API key as a `masked.Secret` (`github.com/cplieger/go/masked`) and options, reject a malformed URL, an empty key or a key holding anything but letters, digits, `.`, `_` and `-`, and send no request.
-- `Info` runs a fresh detection and reports the version, the API and, for Sonarr, the `Features` set.
+- `Info` runs a fresh detection and reports the version, the API, the instance name and, for Sonarr, the `Features` set. The instance name is a label the user sets, and two servers can share it, so it never identifies a server.
 - `sonarr.Check` and `radarr.Check` test a URL and key before you save them, and name what to fix in an `*arrapi.CheckError`'s `Reason` ([Connection check](docs/request-behavior.md#connection-check)).
-- `sonarr.Client` reads `Series`, `SeriesByID`, `Episodes`, `EpisodesWithFiles`, `EpisodeFiles`, `HistorySince`, `Commands`, `Queue`, `Tags` and `RootFolders`, runs the interactive searches `SeasonReleases` and `EpisodeReleases`, and sends `RescanSeries`, `SeriesSearch`, `SeasonSearch`, `EpisodeSearch` and `Grab`.
+- `sonarr.Client` reads `Series`, `SeriesByID`, `Episodes`, `EpisodesWithFiles`, `EpisodeFiles`, `HistorySince`, `HistoryForSeries`, `Commands`, `Queue`, `Tags` and `RootFolders`, runs the interactive searches `SeasonReleases` and `EpisodeReleases`, and sends `RescanSeries`, `SeriesSearch`, `SeasonSearch`, `EpisodeSearch` and `Grab`.
 - `sonarr.Client.Pin` returns a `sonarr.Pinned` with the same reads, all from one server version.
-- `radarr.Client` reads `Movies`, `MovieByID`, `HistorySince`, `Commands`, `Queue`, `Tags` and `RootFolders`, runs the interactive search `MovieReleases`, and sends `RescanMovie`, `MoviesSearch` and `Grab`.
+- `radarr.Client` reads `Movies`, `MovieByID`, `HistorySince`, `HistoryForMovie`, `Commands`, `Queue`, `Tags` and `RootFolders`, runs the interactive search `MovieReleases`, and sends `RescanMovie`, `MoviesSearch` and `Grab`.
 - `MediaCoverURL` builds an image URL under your base URL, `MediaCover` reads that image's bytes with your key up to a limit you pass, and `Series.WebURL` and `Movie.WebURL` link to an item's web UI page.
 - `arrapi.TagIDs` and `arrapi.HasAnyTag` filter by tag label.
 - The options are `WithHTTPClient`, `WithMaxAttempts`, `WithBaseDelay`, `WithTimeout`, `WithLogger`, `WithLoggedErrorText` and `WithObserver`, in each package. A nil option is ignored, so a slice built by conditional appends needs no filtering.

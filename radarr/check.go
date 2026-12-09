@@ -34,5 +34,5 @@ func Check(ctx context.Context, baseURL string, key masked.Secret, opts ...Optio
 	if err != nil {
 		return Info{}, err
 	}
-	return Info{Version: d.Version, API: d.API, Deprecated: d.Deprecated}, nil
+	return info(d), nil
 }

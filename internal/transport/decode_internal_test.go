@@ -152,13 +152,9 @@ func TestDecodeErrorCarriesNoServerText(t *testing.T) {
 
 func TestDecodeErrorSyntax(t *testing.T) {
 	c := internalClient(t, "unrelated-client-key")
-	for body, want := range map[string]string{
-		`{not json`: "invalid JSON at byte 2",
-		``:          "invalid JSON at byte 0",
-		`[{"id":1}`: "invalid JSON at byte 9",
-	} {
+	for _, body := range []string{`{not json`, ``, `[{"id":1}`} {
 		err := decodeErr(t, c, body)
-		if got := err.Error(); got != "arrapi: decode "+decodePath+": "+want {
+		if got, want := err.Error(), "arrapi: decode "+decodePath+": invalid JSON"; got != want {
 			t.Errorf("decode(%q) = %q, want %q", body, got, want)
 		}
 		AssertDecodeCause(t, err)

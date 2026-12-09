@@ -32,3 +32,26 @@ func TestHistorySinceDocNamesTheInnerJoin(t *testing.T) {
 		}
 	}
 }
+
+// TestHistoryForSeriesDocNamesTheOrderAndTheJoin pins the public text callers rely on:
+// Sonarr's GetBySeries inner-joins each record with its episode, newest first
+// (NzbDrone.Core/History/HistoryRepository.cs GetBySeries), and the route does not page.
+func TestHistoryForSeriesDocNamesTheOrderAndTheJoin(t *testing.T) {
+	doc := goDoc(t, "Client.HistoryForSeries")
+	for _, want := range []string{"newest first", "inner-joins each record with its episode", "does not page"} {
+		if !strings.Contains(doc, want) {
+			t.Errorf("go doc Client.HistoryForSeries lacks %q:\n%s", want, doc)
+		}
+	}
+}
+
+// TestInstanceNameDocWarnsItIsNoIdentity pins the warning callers rely on: the name is
+// user-set and defaults to the application's, so two servers can share it.
+func TestInstanceNameDocWarnsItIsNoIdentity(t *testing.T) {
+	doc := goDoc(t, "Info.InstanceName")
+	for _, want := range []string{"label the user sets", "not unique", "never identifies a server"} {
+		if !strings.Contains(doc, want) {
+			t.Errorf("go doc Info.InstanceName lacks %q:\n%s", want, doc)
+		}
+	}
+}

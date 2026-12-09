@@ -273,7 +273,7 @@ func TestGetJSONDecodeErrorCarriesNoServerText(t *testing.T) {
 		{"a key echoed escaped, which decoding rebuilds", testKeyText, `[{"date":"` + strings.ReplaceAll(testKeyText, "-", `\u002d`) + `"}]`, "a date-time is not RFC 3339"},
 		{"a digits key echoed as a number", "20241234567890123456789012345678", `[{"id":20241234567890123456789012345678}]`, "field id: a JSON number cannot decode into int"},
 		{"a long multi-line value", testKeyText, `[{"date":"` + strings.Repeat(`x\n\u202e`, 20000) + `"}]`, "a date-time is not RFC 3339"},
-		{"malformed JSON", testKeyText, `{not json`, "invalid JSON at byte 2"},
+		{"malformed JSON", testKeyText, `{not json`, "invalid JSON"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

@@ -146,7 +146,7 @@ func (s *synth) object(obj map[string]any, t reflect.Type, owners map[string]int
 		}
 		var rule *Rule
 		if r, ok := rules[name]; ok {
-			if r.Kind == RelPath || r.Kind == Path {
+			if r.Kind == RelPath || r.Kind == Path || r.Kind == Omit {
 				continue
 			}
 			rule = &r

@@ -45,8 +45,8 @@ func TestIntegrationRadarrAPIv3(t *testing.T) {
 
 	info, err := c.Info(ctx)
 	check("Info", err)
-	if info.API != arrapi.APIv3 || info.Version == "" {
-		t.Fatalf("Info = %+v, want Radarr (API v3) with a version", info)
+	if info.API != arrapi.APIv3 || info.Version == "" || info.InstanceName == "" {
+		t.Fatalf("Info = %+v, want Radarr (API v3) with a version and an instance name", info)
 	}
 
 	movies, err := c.Movies(ctx)
@@ -90,6 +90,23 @@ func TestIntegrationRadarrAPIv3(t *testing.T) {
 		}
 	}
 	t.Logf("history: %d records in 7 days", len(recs))
+
+	mHistory, err := c.HistoryForMovie(ctx, m.ID)
+	check("HistoryForMovie", err)
+	if !slices.IsSortedFunc(mHistory, func(a, b HistoryRecord) int { return b.Date.Compare(a.Date) }) {
+		t.Error("HistoryForMovie is not newest first")
+	}
+	for _, rec := range mHistory {
+		if rec.MovieID != m.ID {
+			t.Errorf("HistoryForMovie(%d): record %d names movie %d", m.ID, rec.ID, rec.MovieID)
+		}
+	}
+	gone, err := c.HistoryForMovie(ctx, absentMovieID)
+	check("HistoryForMovie absent", err)
+	if len(gone) != 0 {
+		t.Errorf("HistoryForMovie(%d) = %d records, want none", absentMovieID, len(gone))
+	}
+	t.Logf("history: %d records for movie %d", len(mHistory), m.ID)
 
 	tags, err := c.Tags(ctx)
 	check("Tags", err)

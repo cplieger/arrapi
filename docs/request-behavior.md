@@ -204,7 +204,7 @@ Each response body is read up to a cap before it is decoded:
 
 | Response | Cap |
 | --- | --- |
-| A list, such as series, movies, episodes or `HistorySince` | 64 MiB |
+| A list, such as series, movies, episodes, `HistorySince`, `HistoryForSeries` or `HistoryForMovie` | 64 MiB |
 | A single object, such as a series by ID, or a detection answer | 1 MiB |
 | A cover file from `MediaCover` | the `limit` you pass |
 | The body kept on a `*StatusError` | 64 KiB |
@@ -239,13 +239,13 @@ A body that does not decode returns an `*arrapi.DecodeError` naming the path, th
 - `Method` is `GET`, and `Path` is the request path without its query.
 - `Status` is the answer's HTTP status. It is always exactly 200, because only a 200 answer to a GET is decoded.
 - `ContentType` is the answer's `Content-Type` media type as the server sent it: parameters dropped, case kept, the API key redacted, one line, at most 64 bytes, or `""` when the answer had none. Compare it with `strings.EqualFold` or `mime.ParseMediaType`.
-- `Unwrap` returns the decoder's error: the `*json.SyntaxError` as it came, a `*json.UnmarshalTypeError` holding only the JSON kind, the declared field path and the Go types, or nil for a date that is not RFC 3339, any other shape mismatch, and a `null` answer or item. It is also nil whenever its text would render the API key.
+- `Unwrap` returns the decoder's error: the `*json.SyntaxError` with its text and an `Offset` of 0, a `*json.UnmarshalTypeError` holding only the JSON kind, the declared field path and a Go type the call's result declares, with an `Offset` of 0, or nil for a date that is not RFC 3339, any other shape mismatch, and a `null` answer or item. It is also nil whenever its text would render the API key.
 
 An error answer, a body over its cap and a body the network cut are never a `*DecodeError`, and arrapi never returns one for a command's answer.
 
 Every error is safe to log:
 
-- The API key is redacted from every field and every error text. The encoders that can write the key into an answer, Go's `net/url` and `encoding/json` and .NET's `Uri.EscapeDataString`, `WebUtility.UrlEncode` and System.Text.Json, leave a key of letters, digits, `.`, `_` and `-` as it is. So the key as sent is the only form those encoders write. A JSON writer may escape any character (RFC 8259 section 7), so an echo written another way is outside this guarantee.
+- The API key is redacted from every field and every error text. The encoders that can write the key into an answer, Go's `net/url` and `encoding/json` and .NET's `Uri.EscapeDataString`, `WebUtility.UrlEncode` and System.Text.Json, leave a key of letters, digits, `.`, `_` and `-` as it is. So the key as sent is the only form those encoders write. A JSON writer may escape any character (RFC 8259 section 7), so an echo written another way is outside this guarantee. So is a hand-set key that is also a word of arrapi's own wording or of your base URL, such as `arrapi`, `refused` or your host's name: that word stays in an error's fixed text, the `Error()` of a `*arrapi.RedirectRefusedError` you reach with `errors.As` included. A generated key, 32 hex digits, is no such word.
 - C0 and C1 control characters, DEL, Unicode bidi controls and the U+2028 and U+2029 separators become spaces, and invalid UTF-8 becomes U+FFFD. CR and LF stay in `Body`, for a sink that escapes them, as slog's handlers do. `Message` and the `Error()` text of every error arrapi returns are one line: there CR and LF become spaces too. An error you reach inside it with `errors.As`, such as a TLS certificate error, renders its own text.
 - A transport error carries no URL, so a redirect target's path and query never reach it.
 

@@ -85,6 +85,23 @@ func (c *Client) HistorySince(ctx context.Context, since time.Time, types ...Eve
 	recs, err := read(ctx, c, func(ctx context.Context, d *transport.Detection, e radarrAPIv3) ([]HistoryRecord, transport.Result) {
 		return e.historySince(ctx, d, since)
 	})
+	return keepTypes(recs, err, types)
+}
+
+// HistoryForMovie returns, in one request, every history record of the movie, newest
+// first, keeping only the listed types when any are given; EventType(0) matches nothing.
+// Radarr inner-joins each record with its movie, so a movie Radarr does not have has no
+// records and no error. The answer does not page: a history over the list cap (64 MiB,
+// about 70,000 records of 900 bytes) is an *arrapi.ResponseTooLargeError.
+func (c *Client) HistoryForMovie(ctx context.Context, movieID int, types ...EventType) ([]HistoryRecord, error) {
+	recs, err := read(ctx, c, func(ctx context.Context, d *transport.Detection, e radarrAPIv3) ([]HistoryRecord, transport.Result) {
+		return e.historyForMovie(ctx, d, movieID)
+	})
+	return keepTypes(recs, err, types)
+}
+
+// keepTypes filters in arrapi: the since, series and movie routes take at most one eventType.
+func keepTypes(recs []HistoryRecord, err error, types []EventType) ([]HistoryRecord, error) {
 	if err != nil || len(types) == 0 {
 		return recs, err
 	}

@@ -71,6 +71,11 @@ func (p *Pinned) HistorySince(ctx context.Context, since time.Time, types ...Eve
 	return readHistorySince(ctx, p.read, since, types)
 }
 
+// HistoryForSeries is Client.HistoryForSeries on the pinned version.
+func (p *Pinned) HistoryForSeries(ctx context.Context, seriesID int, types ...EventType) ([]HistoryRecord, error) {
+	return readHistoryForSeries(ctx, p.read, seriesID, types)
+}
+
 // Commands is Client.Commands on the pinned version.
 func (p *Pinned) Commands(ctx context.Context) ([]Command, error) { return readCommands(ctx, p.read) }
 

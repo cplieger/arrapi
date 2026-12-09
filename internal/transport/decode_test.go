@@ -43,11 +43,10 @@ func (s *shapeToken) UnmarshalJSON(b []byte) error {
 
 var _ json.Unmarshaler = (*shapeToken)(nil)
 
-// wantCause is the Err a DecodeError carries: kind "syntax" at offset, kind "type"
-// with its kind word, field and Go type, or kind "" for nil.
+// wantCause is the Err a DecodeError carries: kind "syntax" with no offset, kind
+// "type" with its kind word, field and Go type, or kind "" for nil.
 type wantCause struct {
 	kind, value, field, goType string
-	offset                     int64
 }
 
 func checkCause(t *testing.T, got error, want wantCause) {
@@ -55,8 +54,8 @@ func checkCause(t *testing.T, got error, want wantCause) {
 	switch want.kind {
 	case "syntax":
 		se, ok := got.(*json.SyntaxError)
-		if !ok || se.Offset != want.offset {
-			t.Errorf("Err = %#v, want a *json.SyntaxError at offset %d", got, want.offset)
+		if !ok || se.Offset != 0 {
+			t.Errorf("Err = %#v, want a *json.SyntaxError with no offset", got)
 		}
 	case "type":
 		te, ok := got.(*json.UnmarshalTypeError)
@@ -88,7 +87,7 @@ func TestDecodeErrorAtEverySite(t *testing.T) {
 		read             func(context.Context, *transport.Client, *transport.Detection) error
 		cause            wantCause
 	}{
-		{"invalid JSON", `[{"id":1}`, "invalid JSON at byte 9", list, wantCause{kind: "syntax", offset: 9}},
+		{"invalid JSON", `[{"id":1}`, "invalid JSON", list, wantCause{kind: "syntax"}},
 		{"a type error at the top level", `"x"`, "a JSON string cannot decode into int", func(ctx context.Context, c *transport.Client, d *transport.Detection) error {
 			var n int
 			return c.GetJSON(ctx, d, path+"?seriesId=1", transport.MaxObjectBytes, &n).Err
@@ -366,7 +365,7 @@ func TestDecodeErrorRedactsTheKey(t *testing.T) {
 	t.Run("a 1-byte key the syntax error quotes", func(t *testing.T) {
 		var out []siteRecord
 		de := decode(t, "x", `{x`, &out)
-		if want := "arrapi: decode " + path + ": invalid JSON at byte 2"; de.Error() != want {
+		if want := "arrapi: decode " + path + ": invalid JSON"; de.Error() != want {
 			t.Errorf("Error() = %q, want %q", de.Error(), want)
 		}
 		if de.Err != nil || de.Status != http.StatusOK || de.Path != path {

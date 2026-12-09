@@ -139,6 +139,10 @@ func TestUpstreamRequestDrift(t *testing.T) {
 					_, err := c.HistorySince(t.Context(), time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC), EventGrabbed)
 					return nil, err
 				},
+				"HistoryForSeries": func() ([]string, error) {
+					_, err := c.HistoryForSeries(t.Context(), 41, EventGrabbed)
+					return nil, err
+				},
 				"Tags":         func() ([]string, error) { _, err := c.Tags(t.Context()); return nil, err },
 				"RootFolders":  func() ([]string, error) { _, err := c.RootFolders(t.Context()); return nil, err },
 				"RescanSeries": func() ([]string, error) { return nil, c.RescanSeries(t.Context(), 41) },

@@ -58,6 +58,10 @@ func (e sonarrV5APIv5) historySince(ctx context.Context, d *transport.Detection,
 	return transport.GetList(ctx, e.t, d, sinceQuery(sonarrV5Prefix, since), (*sonarrV5History).record)
 }
 
+func (e sonarrV5APIv5) historyForSeries(ctx context.Context, d *transport.Detection, seriesID int) ([]HistoryRecord, transport.Result) {
+	return transport.GetList(ctx, e.t, d, seriesQuery(sonarrV5Prefix, "history/series", seriesID), (*sonarrV5History).record)
+}
+
 func (e sonarrV5APIv5) tags(ctx context.Context, d *transport.Detection) ([]arrapi.Tag, transport.Result) {
 	return transport.GetList(ctx, e.t, d, sonarrV5Prefix+"/tag", (*sonarrV5Tag).tag)
 }

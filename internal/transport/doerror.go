@@ -1,8 +1,10 @@
 package transport
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 
 	"github.com/cplieger/arrapi/v4"
@@ -42,14 +44,82 @@ func (c *Client) safeDoError(path string, err error) error {
 	return c.leaving(safe)
 }
 
-// leaving is err as it leaves transport, rendering one line: a redacted copy of its
-// text wrapping nothing when any error of its tree renders the key, else err behind
-// oneLineError.
+// leaving is err as it leaves transport, rendering one line. When any error of its
+// tree renders the key, its text is a redacted copy of err's and it wraps only what
+// keyFree keeps.
 func (c *Client) leaving(err error) error {
 	if c.treeRendersKey(err) {
-		return errors.New(c.Present(err.Error(), maxMessageBytes))
+		return &redactedError{text: c.Present(err.Error(), maxMessageBytes), kept: c.keyFree(err, nil)}
 	}
 	return &oneLineError{err: err}
+}
+
+type redactedError struct {
+	text string
+	kept []error
+}
+
+func (e *redactedError) Error() string   { return e.text }
+func (e *redactedError) Unwrap() []error { return e.kept }
+
+// keyFree appends to kept each largest subtree of err that renders no key, a copy of a
+// *arrapi.RedirectRefusedError with Path, Origin and URL redacted, and each leaf that
+// renders the key behind keyedLeafError, so a key that is a word of fixed wording
+// ("refused", "transport") cuts neither errors.Is nor httpclient's transient verdict.
+func (c *Client) keyFree(err error, kept []error) []error {
+	if err == nil {
+		return kept
+	}
+	if !c.treeRendersKey(err) {
+		return append(kept, err)
+	}
+	if r, ok := err.(*arrapi.RedirectRefusedError); ok {
+		redacted := *r
+		redacted.Path = c.Present(r.Path, maxMessageBytes)
+		redacted.Origin = c.Present(r.Origin, maxOriginBytes)
+		redacted.URL = c.Present(r.URL, maxMessageBytes)
+		return append(kept, &redacted)
+	}
+	switch u := err.(type) {
+	case interface{ Unwrap() []error }:
+		for _, e := range u.Unwrap() {
+			kept = c.keyFree(e, kept)
+		}
+		return kept
+	case interface{ Unwrap() error }:
+		return c.keyFree(u.Unwrap(), kept)
+	}
+	return append(kept, &keyedLeafError{
+		text: c.Present(err.Error(), maxMessageBytes), err: err, rendersKey: c.treeRendersKey,
+		// The leaf breaks the identity walk httpclient tells a caller's deadline by, so As
+		// reaching the deadline value would make it a transient timeout.
+		as: !errors.Is(err, context.DeadlineExceeded),
+	})
+}
+
+// keyedLeafError stands for an error whose text renders the key. Is answers as err
+// does, and As reaches only a value that renders no key.
+type keyedLeafError struct {
+	err        error
+	rendersKey func(error) bool
+	text       string
+	as         bool
+}
+
+func (e *keyedLeafError) Error() string { return e.text }
+
+func (e *keyedLeafError) Is(target error) bool { return errors.Is(e.err, target) }
+
+func (e *keyedLeafError) As(target any) bool {
+	if !e.as || !errors.As(e.err, target) {
+		return false
+	}
+	found := reflect.ValueOf(target).Elem()
+	if v, ok := reflect.TypeAssert[error](found); ok && !e.rendersKey(v) {
+		return true
+	}
+	found.SetZero()
+	return false
 }
 
 // oneLineError renders its error's text with every rune unsafe in a single-line sink

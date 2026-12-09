@@ -129,6 +129,33 @@ func TestInfoReportsDeprecated(t *testing.T) {
 	assertFields(t, got, Info{Version: v7, API: arrapi.APIv3, Deprecated: true})
 }
 
+// Info and Check report the status answer's instanceName; an answer without one
+// reports "".
+func TestInfoReportsInstanceName(t *testing.T) {
+	const name = "Radarr (4K)"
+	f := newFake().radarr(vRadarr)
+	f.on("GET /api/v3/system/status", ans(200, vRadarr, `{"appName":"Radarr","version":"`+vRadarr+`","instanceName":"`+name+`"}`))
+	c := newClient(t, f)
+	info, err := c.Info(t.Context())
+	if err != nil {
+		t.Fatalf("Info: %v", err)
+	}
+	checked, err := Check(t.Context(), fakeBase, testKey, WithHTTPClient(&http.Client{Transport: f}), WithLogger(slog.New(slog.DiscardHandler)))
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	want := Info{Version: vRadarr, API: arrapi.APIv3, InstanceName: name}
+	for via, got := range map[string]Info{"Info": info, "Check": checked} {
+		if got != want {
+			t.Errorf("%s = %+v, want %+v", via, got, want)
+		}
+	}
+	f.on("GET /api/v3/system/status", ans(200, vRadarr, statusBody("Radarr", vRadarr)))
+	if got, err := c.Info(t.Context()); err != nil || got.InstanceName != "" {
+		t.Errorf("Info without instanceName = %+v, %v; want InstanceName \"\"", got, err)
+	}
+}
+
 func TestInfoBoundedFiveSeconds(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newFake().radarr(vRadarr)
@@ -611,6 +638,17 @@ func TestEngineRequests(t *testing.T) {
 		}
 		wantURIs(t, f, "GET /api/v3/history/since?date=2001-02-03T04:05:06Z&includeMovie=false")
 	})
+	t.Run("HistoryForMovie", func(t *testing.T) {
+		c, f := setup(t)
+		f.on("GET /api/v3/history/movie", ans(200, vRadarr,
+			`[{"id":2,"movieId":41,"date":"2001-02-04T04:05:06Z","eventType":"downloadFolderImported"},
+			  {"id":1,"movieId":41,"date":"2001-02-03T04:05:06Z","eventType":"grabbed"}]`))
+		got, err := c.HistoryForMovie(t.Context(), 41)
+		if err != nil || len(got) != 2 || got[0].ID != 2 || got[1].EventType != EventGrabbed || got[1].MovieID != 41 {
+			t.Fatalf("HistoryForMovie = (%+v, %v), want both records in the server's order", got, err)
+		}
+		wantURIs(t, f, "GET /api/v3/history/movie?movieId=41&includeMovie=false")
+	})
 	t.Run("Tags", func(t *testing.T) {
 		c, f := setup(t)
 		f.on("GET /api/v3/tag", ans(200, vRadarr, `[{"id":2,"label":"anime"}]`))
@@ -631,7 +669,7 @@ func TestEngineRequests(t *testing.T) {
 	})
 }
 
-func TestHistorySinceFiltersClientSide(t *testing.T) {
+func TestHistoryFiltersClientSide(t *testing.T) {
 	const records = `[
 		{"id":1,"movieId":1,"date":"2001-01-01T00:00:01Z","eventType":"grabbed"},
 		{"id":2,"movieId":1,"date":"2001-01-01T00:00:02Z","eventType":"somethingNew"},
@@ -646,6 +684,17 @@ func TestHistorySinceFiltersClientSide(t *testing.T) {
 		}
 		return out
 	}
+	reads := map[string]struct {
+		route string
+		read  func(*Client, ...EventType) ([]HistoryRecord, error)
+	}{
+		"HistorySince": {"GET /api/v3/history/since", func(c *Client, types ...EventType) ([]HistoryRecord, error) {
+			return c.HistorySince(t.Context(), time.Unix(0, 0), types...)
+		}},
+		"HistoryForMovie": {"GET /api/v3/history/movie", func(c *Client, types ...EventType) ([]HistoryRecord, error) {
+			return c.HistoryForMovie(t.Context(), 1, types...)
+		}},
+	}
 	for name, tc := range map[string]struct {
 		types []EventType
 		want  []int
@@ -655,22 +704,24 @@ func TestHistorySinceFiltersClientSide(t *testing.T) {
 		"an unlisted type keeps nothing":                      {[]EventType{EventDownloadFailed}, []int{}},
 		"EventType(0) matches nothing":                        {[]EventType{0}, []int{}},
 	} {
-		t.Run(name, func(t *testing.T) {
-			f := newFake().radarr(vRadarr)
-			c := newClient(t, f)
-			cached(t, c, f)
-			f.on("GET /api/v3/history/since", ans(200, vRadarr, records))
-			got, err := c.HistorySince(t.Context(), time.Unix(0, 0), tc.types...)
-			if err != nil {
-				t.Fatalf("HistorySince: %v", err)
-			}
-			if !slices.Equal(ids(got), tc.want) {
-				t.Errorf("HistorySince ids = %v, want %v", ids(got), tc.want)
-			}
-			if n := len(f.requestURIs()); n != 1 {
-				t.Errorf("HistorySince sent %d requests, want 1", n)
-			}
-		})
+		for readName, r := range reads {
+			t.Run(readName+" "+name, func(t *testing.T) {
+				f := newFake().radarr(vRadarr)
+				c := newClient(t, f)
+				cached(t, c, f)
+				f.on(r.route, ans(200, vRadarr, records))
+				got, err := r.read(c, tc.types...)
+				if err != nil {
+					t.Fatalf("%s: %v", readName, err)
+				}
+				if !slices.Equal(ids(got), tc.want) {
+					t.Errorf("%s ids = %v, want %v", readName, ids(got), tc.want)
+				}
+				if n := len(f.requestURIs()); n != 1 {
+					t.Errorf("%s sent %d requests, want 1", readName, n)
+				}
+			})
+		}
 	}
 }
 
@@ -758,6 +809,10 @@ func TestNullAnswersAreDecodeErrors(t *testing.T) {
 		}},
 		"HistorySince": {"GET /api/v3/history/since", func(c *Client) (bool, error) {
 			got, err := c.HistorySince(t.Context(), time.Unix(0, 0))
+			return got != nil, err
+		}},
+		"HistoryForMovie": {"GET /api/v3/history/movie", func(c *Client) (bool, error) {
+			got, err := c.HistoryForMovie(t.Context(), 41)
 			return got != nil, err
 		}},
 		"Tags": {"GET /api/v3/tag", func(c *Client) (bool, error) {

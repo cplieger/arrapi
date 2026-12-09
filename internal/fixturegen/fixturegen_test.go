@@ -458,6 +458,21 @@ func TestWritePseudonymizesAMessageMember(t *testing.T) {
 	}
 }
 
+// A status answer's instanceName is left out, the default (appName's own value) and
+// a renamed one alike.
+func TestWriteOmitsTheInstanceName(t *testing.T) {
+	for _, name := range []string{"Sonarr", "Living Room Sonarr"} {
+		t.Run(name, func(t *testing.T) {
+			r := fixturegen.NewRecording(rules)
+			r.AddJSON("a/system-status.json", decode(t, `{"appName":"Sonarr","version":"4.0.20.3014","instanceName":"`+name+`"}`), reflect.TypeFor[detect.StatusDoc]())
+			want := "{\n  \"appName\": \"Sonarr\",\n  \"arrapiUnknownField\": 1,\n  \"version\": \"4.0.20.3014\"\n}\n"
+			if got := written(t, r)["a/system-status.json"]; got != want {
+				t.Fatalf("system-status.json = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 func TestWriteHeadersKeepsOnlyTheVersion(t *testing.T) {
 	r := fixturegen.NewRecording(rules)
 	r.AddHeaders("a/series-404.headers", "4.0.20.3014")
