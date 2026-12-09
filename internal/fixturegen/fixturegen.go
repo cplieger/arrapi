@@ -39,7 +39,7 @@ const (
 	RelPath                   // a file path relative to its folder: [Season NN/]Role-<synthetic id><ext>
 	Path                      // an absolute file path: Root/folder-<n>/ and the RelPath form
 	RootPath                  // a root folder: Root/root-<n>
-	Omit                      // a member no fixture keeps
+	omit                      // a member no fixture keeps
 )
 
 // Rule is one member's rewrite.
@@ -85,7 +85,7 @@ var errorRules = map[string]Rule{"message": {Kind: Pseudo, Role: "error"}, "titl
 
 // statusRules leave out instanceName, user text defaulting to appName: its pseudonym
 // would put appName on the private list and refuse every default install's recording.
-var statusRules = map[string]Rule{"instanceName": {Kind: Omit}}
+var statusRules = map[string]Rule{"instanceName": {Kind: omit}}
 
 // NewRecording returns an empty recording whose JSON answers are rewritten by rules,
 // whose transport.ErrorDoc answers have their message and title replaced, and whose

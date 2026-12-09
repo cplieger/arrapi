@@ -21,13 +21,13 @@ var (
 )
 
 // statusMembers are the only members a recorded system-status.json may hold.
-var statusMembers = map[string]bool{"appName": true, "version": true, UnknownField: true}
+var statusMembers = map[string]bool{"appName": true, "version": true, unknownField: true}
 
 // historyDataMembers are the only members a recorded history record's data may hold:
 // the grab fields the DTOs read. Another key, downloadUrl or torrentInfoHash, can carry
 // an indexer key or a hash.
 var historyDataMembers = map[string]bool{
-	"guid": true, "indexer": true, "nzbInfoUrl": true, "releaseSource": true, "message": true, UnknownField: true,
+	"guid": true, "indexer": true, "nzbInfoUrl": true, "releaseSource": true, "message": true, unknownField: true,
 }
 
 // CheckTree runs Check over every file under root.
@@ -54,7 +54,7 @@ func CheckTree(root string) error {
 // Check applies the checks that need no live run to fixture files keyed by slash
 // path: no URL, 40-hex hash or absolute path outside /tv/ and /movies/ in any string;
 // no history data beyond an object of the grab fields; no system-status.json member
-// beyond appName, version and UnknownField; no .headers line but
+// beyond appName, version and unknownField; no .headers line but
 // X-Application-Version; every date in 2001 and every size 0 or synthetic. Its error
 // names each file and rule, never the value.
 func Check(files map[string][]byte) error {
