@@ -2,6 +2,26 @@
 
 This page lists, newest first, what each major version and each dev release asks of a caller. It is not a history of the lane: a dev release that asks nothing of a caller has no section here. Pin one exact dev tag of `github.com/cplieger/arrapi/v4`, and read every section above your current pin before you move it.
 
+## Upgrading from v4.0.0-dev.1
+
+### A decode error names no byte position
+
+`DecodeError.Error()` reads `invalid JSON` where it read `invalid JSON at byte N`, and the `*json.SyntaxError` and `*json.UnmarshalTypeError` that `Unwrap` returns carry an `Offset` of 0, since the answer's bytes choose that position. This reaches a caller that renders `Offset` or reads the byte position out of the text.
+
+```go
+// Before.
+if se, ok := errors.AsType[*json.SyntaxError](err); ok {
+	log.Printf("invalid JSON at byte %d", se.Offset)
+}
+
+// Now: Offset is always 0, so leave it out.
+if _, ok := errors.AsType[*json.SyntaxError](err); ok {
+	log.Print("invalid JSON")
+}
+```
+
+Check: point a read at a server whose answer is not JSON and expect `invalid JSON` with no byte position.
+
 ## Upgrading from v3 to v4
 
 The module path is `github.com/cplieger/arrapi/v4`, and `sonarr.New`, `radarr.New`, `sonarr.Check` and `radarr.Check` take the API key as a `masked.Secret` from `github.com/cplieger/go/masked`. `arrapi.APIKey` is gone.

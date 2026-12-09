@@ -14,12 +14,13 @@ type State struct {
 
 // Detection is one completed detection, usable only while State.Epoch equals its Epoch.
 type Detection struct {
-	Identity   Identity // App and the status answer's full X-Application-Version
-	API        arrapi.API
-	Version    string // status "version" in its presentation form; display only
-	Epoch      uint64
-	selfMark   uint64
-	Deprecated bool
+	Identity     Identity // App and the status answer's full X-Application-Version
+	API          arrapi.API
+	Version      string // status "version" in its presentation form; display only
+	InstanceName string // status "instanceName" in its presentation form; display only
+	Epoch        uint64
+	selfMark     uint64
+	Deprecated   bool
 }
 
 // UnderSelfMark returns a copy of d that the send check admits only while State.Epoch
@@ -48,8 +49,6 @@ func NewProbeRun() *ProbeRun { return &ProbeRun{} }
 
 // AnchoredRun returns a run anchored at d's Identity and epoch, for reads judged as
 // probes on a detection that already exists.
-//
-//deadset:ignore DS1102 -- read only by the fixture recorder, internal/fixturegen and the sonarr and radarr record tests
 func AnchoredRun(d *Detection) *ProbeRun {
 	return &ProbeRun{identity: d.Identity, epoch: d.Epoch, anchored: true}
 }

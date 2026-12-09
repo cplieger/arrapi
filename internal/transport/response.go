@@ -249,30 +249,94 @@ func (c *Client) decodeFailure(a *attempt, resp *http.Response, f decodeFault) e
 // holds no server value: a decoder's error can quote any part of the value it rejected
 // (time.ParseError the unparsed suffix, UnmarshalTypeError a number literal or a map
 // key, an UnmarshalJSON method anything), and a server can echo the key there. A
-// *json.SyntaxError is kept as it came, since its text quotes at most one escaped
-// character or escape sequence; an UnmarshalTypeError is rebuilt from the kind word,
-// declared names and Go types; no other error has a form without the value.
+// *json.SyntaxError keeps its text, which quotes at most one escaped character or
+// escape sequence; an UnmarshalTypeError is rebuilt from the kind word, declared names
+// and answerType; no other error has a form without the value. Both lose Offset: the
+// answer's bytes choose where decoding stops, and a field type can set any integer.
 func newDecodeError(out reflect.Type, err error) decodeFault {
 	if se, ok := errors.AsType[*json.SyntaxError](err); ok {
-		return decodeFault{cause: se, reason: "invalid JSON at byte " + strconv.FormatInt(se.Offset, 10)}
+		safe := *se
+		safe.Offset = 0
+		return decodeFault{cause: &safe, reason: "invalid JSON"}
 	}
-	if te, ok := errors.AsType[*json.UnmarshalTypeError](err); ok && te.Type != nil {
-		field, kind := fieldPath(te.Field, declaredNames(out)), jsonKind(te.Value)
-		cause := &json.UnmarshalTypeError{Value: kind, Type: te.Type, Offset: te.Offset}
+	if te, ok := errors.AsType[*json.UnmarshalTypeError](err); ok {
+		field, kind, typ := fieldPath(te.Field, declaredNames(out)), jsonKind(te.Value), answerType(out, te.Type)
+		cause := &json.UnmarshalTypeError{Value: kind, Type: typ}
 		if field != "" {
 			// A Struct with no Field renders as "Go struct field T. of type".
-			cause.Struct, cause.Field = te.Struct, field
+			cause.Struct, cause.Field = rootTypeName(out, te.Struct), field
 		}
 		return decodeFault{
 			cause:  cause,
 			field:  field,
-			reason: "a JSON " + kind + " cannot decode into " + te.Type.String(),
+			reason: "a JSON " + kind + " cannot decode into " + typ.String(),
 		}
 	}
 	if _, ok := errors.AsType[*time.ParseError](err); ok {
 		return decodeFault{reason: "a date-time is not RFC 3339"}
 	}
 	return decodeFault{reason: "the answer does not match the expected shape"}
+}
+
+// answerType returns want when it is identical to a type out reaches, and out's
+// element type otherwise. reflect.Type is an interface, so a field type can satisfy it
+// with a String of the answer's own bytes, or build a real type with reflect.StructOf
+// out of an identifier taken from them; only identity with a declared type establishes
+// that the name is not the answer's. The replacement is never nil, because
+// UnmarshalTypeError's Error dereferences Type.
+func answerType(out, want reflect.Type) reflect.Type {
+	if want != nil && reaches(out, want, map[reflect.Type]bool{}) {
+		return want
+	}
+	for out.Kind() == reflect.Pointer {
+		out = out.Elem()
+	}
+	return out
+}
+
+// refusalTyper is a wire field type whose UnmarshalJSON refuses a value with a
+// *json.UnmarshalTypeError naming RefusalType, a type the decode target does not hold.
+type refusalTyper interface{ RefusalType() reflect.Type }
+
+// reaches reports whether want is t, the type *t's RefusalType names, or a type the
+// decoder walks into from t: a pointer, slice or array element, a map key or element,
+// or an exported or embedded field. seen bounds a type that holds itself.
+func reaches(t, want reflect.Type, seen map[reflect.Type]bool) bool {
+	if t == want {
+		return true
+	}
+	if seen[t] {
+		return false
+	}
+	seen[t] = true
+	if typer, ok := reflect.TypeAssert[refusalTyper](reflect.New(t)); ok && typer.RefusalType() == want {
+		return true
+	}
+	switch t.Kind() {
+	case reflect.Pointer, reflect.Slice, reflect.Array:
+		return reaches(t.Elem(), want, seen)
+	case reflect.Map:
+		return reaches(t.Key(), want, seen) || reaches(t.Elem(), want, seen)
+	case reflect.Struct:
+		for _, f := range reflect.VisibleFields(t) {
+			if (f.IsExported() || f.Anonymous) && reaches(f.Type, want, seen) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// rootTypeName returns name when it names out's element type, the type encoding/json
+// names in Struct, and "" otherwise.
+func rootTypeName(out reflect.Type, name string) string {
+	for out.Kind() == reflect.Pointer {
+		out = out.Elem()
+	}
+	if name == out.Name() {
+		return name
+	}
+	return ""
 }
 
 // jsonKind keeps only the kind word of UnmarshalTypeError.Value, which can go on to

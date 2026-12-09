@@ -65,10 +65,13 @@ type HistoryRecord struct {
 // eventToken is a wire eventType: its string token, else 0.
 type eventToken EventType
 
+// RefusalType is the type a refused value names: EventType.
+func (*eventToken) RefusalType() reflect.Type { return reflect.TypeFor[EventType]() }
+
 // UnmarshalJSON maps an unknown token, a number and null to 0.
 func (e *eventToken) UnmarshalJSON(b []byte) error {
 	*e = 0
-	s, err := stringToken(b, "eventType", reflect.TypeFor[EventType]())
+	s, err := stringToken(b, "eventType", e.RefusalType())
 	if s == "" {
 		return err
 	}

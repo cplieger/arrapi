@@ -166,7 +166,8 @@ func (e *RedirectRefusedError) Error() string {
 // call reads. Its own fields and its Error text hold no byte of the body: Error renders
 // arrapi's own sentence, naming the path, a field the type declares and the Go type.
 // Err is the one exception: when it is a *json.SyntaxError, its text quotes the one
-// invalid character or escape sequence, at most 12 bytes, escaped by Go's quoting.
+// invalid character or escape sequence, at most 12 bytes, escaped by Go's quoting. No
+// Offset reaches Err, since an answer's bytes or a field type can choose it.
 type DecodeError struct {
 	Err         error  // the decoder's error with server values removed (see Unwrap); nil when arrapi's own null check refused a decoded value, or when no scrubbed form exists
 	Method      string // the request method; "GET" on every DecodeError arrapi returns; a logged one from a command's answer says "POST"
@@ -192,9 +193,10 @@ func (e *DecodeError) Error() string {
 	return "arrapi: decode " + path + ": " + reason
 }
 
-// Unwrap returns Err: a *json.SyntaxError as the decoder returned it, a
-// *json.UnmarshalTypeError rebuilt from its kind word, the declared field path and
-// the Go types, or nil. Err is nil whenever its text would render the client's key.
+// Unwrap returns Err: a *json.SyntaxError with its text and no offset, a
+// *json.UnmarshalTypeError rebuilt from its kind word, the declared field path and a
+// Go type the call's target declares, or nil. Err is nil whenever its text would
+// render the client's key.
 func (e *DecodeError) Unwrap() error { return e.Err }
 
 // UnsupportedReason says why a server cannot be read.

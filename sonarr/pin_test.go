@@ -128,6 +128,28 @@ func TestPinnedReadRetriesOnThePin(t *testing.T) {
 	})
 }
 
+func TestPinnedHistoryForSeriesReadsOnThePin(t *testing.T) {
+	const route = "GET /api/v3/history/series"
+	f := newFake().sonarr4(v4)
+	c := newClient(t, f)
+	p := pin(t, c)
+	f.clearLog()
+	f.on(route, ans(200, v4, `[{"id":3,"seriesId":7,"date":"2001-01-01T00:00:03Z","eventType":"grabbed"},
+		{"id":2,"seriesId":7,"date":"2001-01-01T00:00:02Z","eventType":"episodeFileDeleted"}]`))
+	got, err := p.HistoryForSeries(t.Context(), 7, EventGrabbed)
+	if err != nil || len(got) != 1 || got[0].ID != 3 {
+		t.Fatalf("HistoryForSeries = (%+v, %v), want the grabbed record", got, err)
+	}
+	wantRequests(t, f, route)
+	f.clearLog()
+	f.on(route, ans(200, v5, `[]`))
+	got, err = p.HistoryForSeries(t.Context(), 7)
+	if got != nil {
+		t.Errorf("HistoryForSeries from another version returned %+v, want nothing", got)
+	}
+	wantChangedTo(t, err, v5)
+}
+
 // After an in-place upgrade a Client read moves onto Sonarr v5 (API v5); a pinned
 // read refuses instead and sends nothing to /api/v5.
 func TestPinnedReadNeverSwitchesEngines(t *testing.T) {

@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/cplieger/arrapi/v4/internal/detect"
 	"github.com/cplieger/arrapi/v4/internal/transport"
 )
 
@@ -38,6 +39,7 @@ const (
 	RelPath                   // a file path relative to its folder: [Season NN/]Role-<synthetic id><ext>
 	Path                      // an absolute file path: Root/folder-<n>/ and the RelPath form
 	RootPath                  // a root folder: Root/root-<n>
+	omit                      // a member no fixture keeps
 )
 
 // Rule is one member's rewrite.
@@ -81,12 +83,18 @@ type file struct {
 // framework or a proxy put in a ProblemDetails, so neither is public metadata.
 var errorRules = map[string]Rule{"message": {Kind: Pseudo, Role: "error"}, "title": {Kind: Pseudo, Role: "error"}}
 
+// statusRules leave out instanceName, user text defaulting to appName: its pseudonym
+// would put appName on the private list and refuse every default install's recording.
+var statusRules = map[string]Rule{"instanceName": {Kind: omit}}
+
 // NewRecording returns an empty recording whose JSON answers are rewritten by rules,
-// and whose transport.ErrorDoc answers have their message and title replaced.
+// whose transport.ErrorDoc answers have their message and title replaced, and whose
+// detect.StatusDoc answers lose instanceName.
 func NewRecording(rules Rules) *Recording {
 	all := Rules{}
 	maps.Copy(all, rules)
 	all[reflect.TypeFor[transport.ErrorDoc]()] = errorRules
+	all[reflect.TypeFor[detect.StatusDoc]()] = statusRules
 	return &Recording{rules: all, carried: map[carry]int{}}
 }
 

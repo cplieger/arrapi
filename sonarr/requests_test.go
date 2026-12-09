@@ -2,6 +2,7 @@ package sonarr
 
 import (
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -123,6 +124,17 @@ func TestEngineRequests(t *testing.T) {
 				}
 				wantURIs(t, f, "GET "+ec.prefix+"/history/since?date=2001-02-03T04:05:06Z")
 			})
+			t.Run("HistoryForSeries", func(t *testing.T) {
+				c, f := engineClient(t, ec)
+				f.on("GET "+ec.prefix+"/history/series", ans(200, ec.version,
+					`[{"id":2,"seriesId":41,"date":"2001-02-04T04:05:06Z","eventType":"downloadFolderImported"},
+					  {"id":1,"seriesId":41,"date":"2001-02-03T04:05:06Z","eventType":"grabbed"}]`))
+				got, err := c.HistoryForSeries(t.Context(), 41)
+				if err != nil || len(got) != 2 || got[0].ID != 2 || got[1].EventType != EventGrabbed || got[1].SeriesID != 41 {
+					t.Fatalf("HistoryForSeries = (%+v, %v), want both records in the server's order", got, err)
+				}
+				wantURIs(t, f, "GET "+ec.prefix+"/history/series?seriesId=41")
+			})
 			t.Run("Tags", func(t *testing.T) {
 				c, f := engineClient(t, ec)
 				f.on("GET "+ec.prefix+"/tag", ans(200, ec.version, `[{"id":2,"label":"anime"}]`))
@@ -213,7 +225,7 @@ func TestEpisodesWithFilesPersistent500IsStatus(t *testing.T) {
 	})
 }
 
-func TestHistorySinceFiltersClientSide(t *testing.T) {
+func TestHistoryFiltersClientSide(t *testing.T) {
 	const records = `[
 		{"id":1,"seriesId":1,"date":"2001-01-01T00:00:01Z","eventType":"grabbed"},
 		{"id":2,"seriesId":1,"date":"2001-01-01T00:00:02Z","eventType":"somethingNew"},
@@ -227,6 +239,17 @@ func TestHistorySinceFiltersClientSide(t *testing.T) {
 		}
 		return out
 	}
+	reads := map[string]struct {
+		route string
+		read  func(*Client, ...EventType) ([]HistoryRecord, error)
+	}{
+		"HistorySince": {"GET /api/v3/history/since", func(c *Client, types ...EventType) ([]HistoryRecord, error) {
+			return c.HistorySince(t.Context(), time.Unix(0, 0), types...)
+		}},
+		"HistoryForSeries": {"GET /api/v3/history/series", func(c *Client, types ...EventType) ([]HistoryRecord, error) {
+			return c.HistoryForSeries(t.Context(), 1, types...)
+		}},
+	}
 	for name, tc := range map[string]struct {
 		types []EventType
 		want  []int
@@ -234,32 +257,43 @@ func TestHistorySinceFiltersClientSide(t *testing.T) {
 		"no types keeps every record, unknown kinds included": {nil, []int{1, 2, 3, 4}},
 		"listed types in the server's order":                  {[]EventType{EventFileDeleted, EventGrabbed}, []int{1, 3, 4}},
 		"an unlisted type keeps nothing":                      {[]EventType{EventDownloadFailed}, []int{}},
+		"EventType(0) matches nothing":                        {[]EventType{EventType(0)}, []int{}},
 	} {
-		t.Run(name, func(t *testing.T) {
-			c, f := engineClient(t, engineCases()["Sonarr v4 (API v3)"])
-			f.on("GET /api/v3/history/since", ans(200, v4, records))
-			got, err := c.HistorySince(t.Context(), time.Unix(0, 0), tc.types...)
-			if err != nil {
-				t.Fatalf("HistorySince: %v", err)
-			}
-			if !slices.Equal(ids(got), tc.want) {
-				t.Errorf("HistorySince ids = %v, want %v", ids(got), tc.want)
-			}
-			if n := len(f.requestURIs()); n != 1 {
-				t.Errorf("HistorySince sent %d requests, want 1", n)
-			}
-		})
+		for readName, r := range reads {
+			t.Run(readName+" "+name, func(t *testing.T) {
+				c, f := engineClient(t, engineCases()["Sonarr v4 (API v3)"])
+				f.on(r.route, ans(200, v4, records))
+				got, err := r.read(c, tc.types...)
+				if err != nil {
+					t.Fatalf("%s: %v", readName, err)
+				}
+				if !slices.Equal(ids(got), tc.want) {
+					t.Errorf("%s ids = %v, want %v", readName, ids(got), tc.want)
+				}
+				if n := len(f.requestURIs()); n != 1 {
+					t.Errorf("%s sent %d requests, want 1", readName, n)
+				}
+			})
+		}
 	}
 }
 
-func TestHistorySinceZeroTypeMatchesNothing(t *testing.T) {
-	c, f := engineClient(t, engineCases()["Sonarr v4 (API v3)"])
-	f.on("GET /api/v3/history/since", ans(200, v4,
-		`[{"id":1,"seriesId":1,"date":"2001-01-01T00:00:01Z","eventType":"somethingNew"},
-		  {"id":2,"seriesId":1,"date":"2001-01-01T00:00:02Z","eventType":"grabbed"}]`))
-	got, err := c.HistorySince(t.Context(), time.Unix(0, 0), EventType(0))
-	if err != nil || len(got) != 0 {
-		t.Errorf("HistorySince(EventType(0)) = (%+v, %v), want no record", got, err)
+// TestHistoryForSeriesMissingSeriesIsStatusError pins the answer Sonarr's exception
+// handler writes when GetSeriesHistory's GetSeries finds no series: a 404 without
+// X-Application-Version on Sonarr 4, which is the caller's *arrapi.StatusError after
+// one request, never an empty history.
+func TestHistoryForSeriesMissingSeriesIsStatusError(t *testing.T) {
+	for name, ec := range engineCases() {
+		t.Run(name, func(t *testing.T) {
+			c, f := engineClient(t, ec)
+			f.on("GET "+ec.prefix+"/history/series", ans(404, "", `{"message":"NotFound"}`))
+			got, err := c.HistoryForSeries(t.Context(), 9)
+			se, ok := errors.AsType[*arrapi.StatusError](err)
+			if !ok || se.Code != http.StatusNotFound || got != nil {
+				t.Fatalf("HistoryForSeries = (%+v, %v), want no records and a 404 *arrapi.StatusError", got, err)
+			}
+			wantURIs(t, f, "GET "+ec.prefix+"/history/series?seriesId=9")
+		})
 	}
 }
 
@@ -346,6 +380,10 @@ func TestNullAnswersAreDecodeErrors(t *testing.T) {
 		}},
 		"HistorySince": {"/history/since", func(c *Client) (bool, error) {
 			got, err := c.HistorySince(t.Context(), time.Unix(0, 0))
+			return got != nil, err
+		}},
+		"HistoryForSeries": {"/history/series", func(c *Client) (bool, error) {
+			got, err := c.HistoryForSeries(t.Context(), 41)
 			return got != nil, err
 		}},
 		"Tags": {"/tag", func(c *Client) (bool, error) {

@@ -323,7 +323,7 @@ func TestCheckServer(t *testing.T) {
 			if !ok {
 				t.Fatalf("errors.As(*DecodeError) = false: %v", err)
 			}
-			if err.Error() != de.Error() || !strings.HasPrefix(err.Error(), "arrapi: decode /api/v3/system/status: invalid JSON at byte ") {
+			if err.Error() != de.Error() || err.Error() != "arrapi: decode /api/v3/system/status: invalid JSON" {
 				t.Errorf("Error() = %q, want the *DecodeError's text %q", err.Error(), de.Error())
 			}
 			if strings.Contains(err.Error(), "base path") {

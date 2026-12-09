@@ -10,9 +10,9 @@ import (
 	"strings"
 )
 
-// UnknownField is the member Project adds to every object, so a fixture keeps the
+// unknownField is the member Project adds to every object, so a fixture keeps the
 // path that ignores a member the DTO does not declare.
-const UnknownField = "arrapiUnknownField"
+const unknownField = "arrapiUnknownField"
 
 var (
 	unmarshalerType = reflect.TypeFor[json.Unmarshaler]()
@@ -20,7 +20,7 @@ var (
 )
 
 // Project returns v, generic JSON as Decode returns it, with only the members t's
-// JSON tags declare, recursively, and UnknownField in every object. It fails, naming
+// JSON tags declare, recursively, and unknownField in every object. It fails, naming
 // the member and never its value, on a value t cannot decode: a JSON kind other than
 // the member's, a value the member's type refuses, or an object or list under a member
 // that decodes itself (a time, a token). So a live answer the engine would reject
@@ -82,7 +82,7 @@ func projectList(items []any, t reflect.Type, at string) ([]any, error) {
 }
 
 func projectObject(obj map[string]any, t reflect.Type, at string) (map[string]any, error) {
-	out := map[string]any{UnknownField: json.Number("1")}
+	out := map[string]any{unknownField: json.Number("1")}
 	for name, ft := range fields(t) {
 		v, present := obj[name]
 		if !present {

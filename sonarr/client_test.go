@@ -154,6 +154,42 @@ func TestInfoReportsDeprecated(t *testing.T) {
 	}
 }
 
+// Info, Pinned.Info and Check report the status answer's instanceName; an answer
+// without one reports "".
+func TestInfoReportsInstanceName(t *testing.T) {
+	const name = "Sonarr (4K)"
+	for label, tc := range map[string]struct {
+		serve     func(*fake) *fake
+		v, status string
+	}{
+		"Sonarr v4 (API v3)": {func(f *fake) *fake { return f.sonarr4(v4) }, v4, "GET /api/v3/system/status"},
+		"Sonarr v5 (API v5)": {func(f *fake) *fake { return f.sonarr5(v5) }, v5, "GET /api/v5/system/status"},
+	} {
+		t.Run(label, func(t *testing.T) {
+			f := tc.serve(newFake())
+			f.on(tc.status, ans(200, tc.v, `{"appName":"Sonarr","version":"`+tc.v+`","instanceName":"`+name+`"}`))
+			c := newClient(t, f)
+			info, err := c.Info(t.Context())
+			if err != nil {
+				t.Fatalf("Info: %v", err)
+			}
+			checked, err := checkVia(t, f, fakeBase, testKey)
+			if err != nil {
+				t.Fatalf("Check: %v", err)
+			}
+			for via, got := range map[string]Info{"Info": info, "Pinned.Info": pin(t, c).Info(), "Check": checked} {
+				if got.InstanceName != name || got.Version != tc.v {
+					t.Errorf("%s = %+v, want InstanceName %q at %s", via, got, name, tc.v)
+				}
+			}
+			f.on(tc.status, ans(200, tc.v, statusBody("Sonarr", tc.v)))
+			if got, err := c.Info(t.Context()); err != nil || got.InstanceName != "" {
+				t.Errorf("Info without instanceName = %+v, %v; want InstanceName \"\"", got, err)
+			}
+		})
+	}
+}
+
 func TestInfoAfterAContradictionDuringItsRunIsServerChanged(t *testing.T) {
 	f := newFake().sonarr4(v4)
 	c := newClient(t, f)

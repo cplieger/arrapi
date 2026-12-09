@@ -40,6 +40,15 @@ func historySincePath(since time.Time) string {
 	return radarrPrefix + "/history/since?date=" + since.UTC().Format(time.RFC3339) + "&includeMovie=false"
 }
 
+func (e radarrAPIv3) historyForMovie(ctx context.Context, d *transport.Detection, movieID int) ([]HistoryRecord, transport.Result) {
+	return transport.GetList(ctx, e.t, d, historyForMoviePath(movieID), (*radarrHistory).record)
+}
+
+// historyForMoviePath sends includeMovie=false for the reason historySincePath does.
+func historyForMoviePath(movieID int) string {
+	return radarrPrefix + "/history/movie?movieId=" + strconv.Itoa(movieID) + "&includeMovie=false"
+}
+
 func (e radarrAPIv3) tags(ctx context.Context, d *transport.Detection) ([]arrapi.Tag, transport.Result) {
 	return transport.GetList(ctx, e.t, d, radarrPrefix+"/tag", (*radarrTag).tag)
 }
@@ -251,6 +260,9 @@ var radarrFlagNames = map[string]IndexerFlags{
 const radarrFlagsAll = FlagFreeleech | FlagHalfleech | FlagDoubleUpload | FlagPTPGolden | FlagPTPApproved |
 	FlagInternal | FlagAHDInternal | FlagScene | FlagFreeleech75 | FlagFreeleech25 | FlagAHDUserRelease | FlagNuked
 
+// RefusalType is the type a refused value names: IndexerFlags.
+func (*radarrIndexerFlags) RefusalType() reflect.Type { return reflect.TypeFor[IndexerFlags]() }
+
 func (f *radarrIndexerFlags) UnmarshalJSON(b []byte) error {
 	var kind string
 	switch c := b[0]; {
@@ -282,7 +294,7 @@ func (f *radarrIndexerFlags) UnmarshalJSON(b []byte) error {
 	default:
 		kind = tokenKind(c)
 	}
-	return &json.UnmarshalTypeError{Value: kind, Type: reflect.TypeFor[IndexerFlags](), Field: "indexerFlags"}
+	return &json.UnmarshalTypeError{Value: kind, Type: f.RefusalType(), Field: "indexerFlags"}
 }
 
 func (w *radarrRelease) release() Release {

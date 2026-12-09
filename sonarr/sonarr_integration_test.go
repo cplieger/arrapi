@@ -74,6 +74,9 @@ func (l liveSonarr) wantShape(t *testing.T, env string, api arrapi.API, major in
 	if info.API != api || err != nil || n < major || (major == 4 && n != 4) {
 		t.Fatalf("%s answered Sonarr %s (API %s): the %s tests run only against a Sonarr %d.x", env, info.Version, info.API, label, major)
 	}
+	if info.InstanceName == "" {
+		t.Errorf("%s: Info reports no instance name; Sonarr always sends one", env)
+	}
 	return info
 }
 
@@ -114,6 +117,7 @@ type reads interface {
 	EpisodesWithFiles(ctx context.Context, seriesID int) ([]Episode, error)
 	EpisodeFiles(ctx context.Context, seriesID int) ([]EpisodeFile, error)
 	HistorySince(ctx context.Context, since time.Time, types ...EventType) ([]HistoryRecord, error)
+	HistoryForSeries(ctx context.Context, seriesID int, types ...EventType) ([]HistoryRecord, error)
 	Tags(ctx context.Context) ([]arrapi.Tag, error)
 	RootFolders(ctx context.Context) ([]string, error)
 	Commands(ctx context.Context) ([]Command, error)
@@ -233,6 +237,22 @@ func readAll(t *testing.T, l liveSonarr, r reads) {
 		}
 	}
 	t.Logf("history: %d records in 24 h, %d of the four import and file kinds", len(all), len(some))
+
+	cgHistory, err := r.HistoryForSeries(ctx, cg.ID)
+	l.check(t, "HistoryForSeries", err)
+	if !slices.IsSortedFunc(cgHistory, func(a, b HistoryRecord) int { return b.Date.Compare(a.Date) }) {
+		t.Error("HistoryForSeries is not newest first")
+	}
+	for _, rec := range cgHistory {
+		if rec.SeriesID != cg.ID {
+			t.Errorf("HistoryForSeries(%d): record %d names series %d", cg.ID, rec.ID, rec.SeriesID)
+		}
+	}
+	_, err = r.HistoryForSeries(ctx, absentSeriesID)
+	if se, ok := errors.AsType[*arrapi.StatusError](err); !ok || se.Code != http.StatusNotFound {
+		t.Errorf("HistoryForSeries(%d) = %v, want a 404 *arrapi.StatusError", absentSeriesID, err)
+	}
+	t.Logf("history: %d records for series %d", len(cgHistory), cg.ID)
 
 	tags, err := r.Tags(ctx)
 	l.check(t, "Tags", err)

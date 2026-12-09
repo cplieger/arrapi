@@ -21,6 +21,7 @@ type engine interface {
 	episodes(ctx context.Context, d *transport.Detection, seriesID int, withFiles bool) ([]Episode, transport.Result)
 	episodeFiles(ctx context.Context, d *transport.Detection, seriesID int) ([]EpisodeFile, transport.Result)
 	historySince(ctx context.Context, d *transport.Detection, since time.Time) ([]HistoryRecord, transport.Result)
+	historyForSeries(ctx context.Context, d *transport.Detection, seriesID int) ([]HistoryRecord, transport.Result)
 	tags(ctx context.Context, d *transport.Detection) ([]arrapi.Tag, transport.Result)
 	rootFolders(ctx context.Context, d *transport.Detection) ([]string, transport.Result)
 	commands(ctx context.Context, d *transport.Detection) ([]Command, transport.Result)

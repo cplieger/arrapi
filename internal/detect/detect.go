@@ -33,8 +33,9 @@ type APIDoc struct {
 
 // StatusDoc is every member of a system/status answer detection reads.
 type StatusDoc struct {
-	AppName string `json:"appName"`
-	Version string `json:"version"`
+	AppName      string `json:"appName"`
+	Version      string `json:"version"`
+	InstanceName string `json:"instanceName"`
 }
 
 // prober runs one detection's probes, each in its own attempt loop.
@@ -187,10 +188,11 @@ func (p *prober) status(o *probeOutcome, st StatusDoc, path string, ev evidence)
 	}
 	epoch, _ := p.r.Anchor()
 	return &transport.Detection{
-		Identity:   transport.Identity{App: p.app, AppVersion: o.meta.AppVersion},
-		Epoch:      epoch,
-		API:        sel.api,
-		Deprecated: sel.deprecated,
-		Version:    present(p.t, st.Version),
+		Identity:     transport.Identity{App: p.app, AppVersion: o.meta.AppVersion},
+		Epoch:        epoch,
+		API:          sel.api,
+		Deprecated:   sel.deprecated,
+		Version:      present(p.t, st.Version),
+		InstanceName: present(p.t, st.InstanceName),
 	}, nil
 }

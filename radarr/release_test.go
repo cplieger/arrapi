@@ -173,6 +173,18 @@ func TestMovieReleasesRefusesABadItem(t *testing.T) {
 	}
 }
 
+// TestMovieReleasesFlagRefusalNamesIndexerFlags pins that a refused indexerFlags
+// names the type a caller reads, IndexerFlags, rather than the wire type decoded into.
+func TestMovieReleasesFlagRefusalNamesIndexerFlags(t *testing.T) {
+	f := newFake().radarr(vRadarr)
+	f.on(releaseSearch, ans(200, vRadarr, `[{"indexerFlags":{}}]`))
+	_, err := newClient(t, f).MovieReleases(t.Context(), 41)
+	const want = ": field indexerFlags: a JSON object cannot decode into radarr.IndexerFlags"
+	if err == nil || !strings.HasSuffix(err.Error(), want) {
+		t.Errorf("MovieReleases error = %v, want it to end %q", err, want)
+	}
+}
+
 func TestMovieReleasesRefusesBadInputBeforeAnyRequest(t *testing.T) {
 	for _, id := range []int{0, -1} {
 		t.Run(fmt.Sprint(id), func(t *testing.T) {

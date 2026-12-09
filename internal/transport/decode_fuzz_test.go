@@ -14,7 +14,7 @@ import (
 )
 
 var decodeTextGrammar = regexp.MustCompile(`^arrapi: decode ` + regexp.QuoteMeta(decodePath) + `: (` +
-	`invalid JSON at byte \d+` +
+	`invalid JSON` +
 	`|a date-time is not RFC 3339` +
 	`|the answer does not match the expected shape` +
 	`|(field (date|id|size|hasFile|ids|nested|eventType|count)(\.(count))?: )?` +

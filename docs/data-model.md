@@ -53,6 +53,8 @@ A file that holds several episodes appears on each of them with the same `FileID
 
 Sonarr joins each record with its series and its episode, and Radarr with its movie. A deleted item's records are not returned, and a later call never brings them back.
 
+`HistoryForSeries(ctx, seriesID, types...)` on Sonarr and `HistoryForMovie(ctx, movieID, types...)` on Radarr return, in one request, every history record of one series or one movie, newest first, with the same `EventType` filter. Neither route pages, so a long history returns one large answer, up to the 64 MiB list cap, about 70,000 records at the 900 bytes a recorded grab takes. A series Sonarr does not have is an `*arrapi.StatusError` with `Code` 404. A movie Radarr does not have returns no records and no error. Sonarr's route can also scope to one season, which arrapi does not offer: Sonarr 5 moves that scope to its own route, so it would be its own method.
+
 A `HistoryRecord` carries `ID`, `Date`, `EventType` and `SeriesID` from Sonarr or `MovieID` from Radarr. The two services number their events differently, so each package has its own `EventType` constants: `EventGrabbed`, `EventFolderImported`, `EventDownloadImported`, `EventDownloadFailed`, `EventFileDeleted`, `EventFileRenamed` and `EventDownloadIgnored`. An event token arrapi does not know decodes to 0. `EventType` implements `fmt.Stringer` for logs.
 
 Each record also carries the fields a download leaves behind:

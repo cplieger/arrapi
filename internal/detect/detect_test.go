@@ -418,11 +418,12 @@ func TestDetectWrongBasePathSPAFallback(t *testing.T) {
 
 func TestDetectNotAnArr(t *testing.T) {
 	for name, body := range map[string]string{
-		"JSON without appName":  `{"version":"4.0.20.3014"}`,
-		"JSON without version":  `{"appName":"Sonarr"}`,
-		"appName not a string":  `{"appName":7,"version":"4.0"}`,
-		"over the probe cap":    `{"appName":"Sonarr","version":"` + strings.Repeat("9", 1<<20) + `"}`,
-		"a JSON array, not one": `[]`,
+		"JSON without appName":      `{"version":"4.0.20.3014"}`,
+		"JSON without version":      `{"appName":"Sonarr"}`,
+		"appName not a string":      `{"appName":7,"version":"4.0"}`,
+		"instanceName not a string": `{"appName":"Sonarr","version":"4.0","instanceName":7}`,
+		"over the probe cap":        `{"appName":"Sonarr","version":"` + strings.Repeat("9", 1<<20) + `"}`,
+		"a JSON array, not one":     `[]`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFake()
@@ -504,6 +505,19 @@ func TestDetectPresentationIsBounded(t *testing.T) {
 		bounded(t, "Detection.Version", d.Version)
 		if d.API != arrapi.APIv3 || d.Identity.AppVersion != v4 {
 			t.Errorf("engine = %q at %q, want the clean value's Sonarr v4 (API v3) at %s", d.API, d.Identity.AppVersion, v4)
+		}
+	})
+	t.Run("an instanceName reaching the detection", func(t *testing.T) {
+		f := newFake()
+		serveSonarr4(f, v4)
+		f.on("GET /api/v3/system/status", ans(200, v4, `{"appName":"Sonarr","version":"`+v4+`","instanceName":"`+jsonEscape(hostile)+`"}`))
+		d, err := run(t, newClient(t, f, transport.Config{}), arrapi.AppSonarr)
+		if err != nil {
+			t.Fatalf("walkArms: %v", err)
+		}
+		bounded(t, "Detection.InstanceName", d.InstanceName)
+		if !strings.HasPrefix(d.InstanceName, "Ra") || d.Version != v4 {
+			t.Errorf("detection = %+v, want the name's presentation beside version %s", d, v4)
 		}
 	})
 	t.Run("a deprecated list keeps at most 8 tokens", func(t *testing.T) {

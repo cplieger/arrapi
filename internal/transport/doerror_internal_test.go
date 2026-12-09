@@ -1,11 +1,19 @@
 package transport
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/url"
+	"os"
 	"strings"
+	"syscall"
 	"testing"
+
+	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/go/httpclient/v2"
 )
 
 func TestSafeDoError(t *testing.T) {
@@ -55,11 +63,105 @@ func TestSafeDoError(t *testing.T) {
 	})
 }
 
+// TestRedactionKeepsRedirectRefusal: a key that is a word of the refusal's own wording
+// makes the error render it, and the refusal still reaches errors.As with its Reason
+// and Followed, its Path, Origin and URL holding no key.
+func TestRedactionKeepsRedirectRefusal(t *testing.T) {
+	tests := []struct {
+		key     string
+		refusal redirectRefusedError
+		reason  arrapi.RedirectReason
+	}{
+		{"refused", redirectRefusedError{target: &url.URL{Scheme: "http", Host: "refused.example"}}, arrapi.RedirectOtherOrigin},
+		{"redirect", redirectRefusedError{target: &url.URL{Scheme: "http", Host: "other.example"}, followed: 2}, arrapi.RedirectOtherOrigin},
+		{"change", redirectRefusedError{target: &url.URL{Scheme: "https", Host: "change.example"}, upgrade: true}, arrapi.RedirectHTTPSUpgrade},
+		{"stopped", redirectRefusedError{target: &url.URL{Scheme: "http", Host: "stopped.example"}, followed: 5, tooMany: true}, arrapi.RedirectTooMany},
+	}
+	for _, tc := range tests {
+		t.Run(tc.key, func(t *testing.T) {
+			c := internalClient(t, tc.key)
+			tc.refusal.cause = errors.New("refused by the policy")
+			err := c.safeDoError("/api/v3/"+tc.key, &tc.refusal)
+			if strings.Contains(err.Error(), tc.key) {
+				t.Errorf("Error() = %q renders the key", err.Error())
+			}
+			refused, ok := errors.AsType[*arrapi.RedirectRefusedError](err)
+			if !ok {
+				t.Fatalf("Err = %v, want a *arrapi.RedirectRefusedError reachable through errors.As", err)
+			}
+			if refused.Reason != tc.reason || refused.Followed != tc.refusal.followed {
+				t.Errorf("Reason, Followed = %v, %d, want %v, %d", refused.Reason, refused.Followed, tc.reason, tc.refusal.followed)
+			}
+			for name, v := range map[string]string{"Path": refused.Path, "Origin": refused.Origin, "URL": refused.URL} {
+				if strings.Contains(v, tc.key) {
+					t.Errorf("%s = %q holds the key", name, v)
+				}
+			}
+			if refused.Origin == "" || (tc.reason == arrapi.RedirectHTTPSUpgrade) != (refused.URL != "") {
+				t.Errorf("Origin, URL = %q, %q, want the origin and a URL only for an upgrade", refused.Origin, refused.URL)
+			}
+		})
+	}
+}
+
+// TestRedactionKeepsCauses: a key that is a word of a cause's fixed text, or of the
+// class httpclient renders a cause as, keeps errors.Is and the transient verdict
+// answering as they do without the key, and errors.As reaches no value that renders it.
+func TestRedactionKeepsCauses(t *testing.T) {
+	refused := &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}
+	tests := []struct {
+		key       string
+		cause     error
+		is        error
+		transient bool
+	}{
+		{"refused", refused, syscall.ECONNREFUSED, true},
+		{"transport", &url.Error{Op: "Get", URL: "http://x", Err: refused}, syscall.ECONNREFUSED, true},
+		{"failure", &url.Error{Op: "Get", URL: "http://x", Err: fmt.Errorf("read: %w", syscall.ECONNRESET)}, syscall.ECONNRESET, true},
+		{"reset", fmt.Errorf("read: %w", syscall.ECONNRESET), syscall.ECONNRESET, true},
+		{"unexpected", fmt.Errorf("read body: %w", io.ErrUnexpectedEOF), io.ErrUnexpectedEOF, true},
+		{"deadline", fmt.Errorf("dial: %w", context.DeadlineExceeded), context.DeadlineExceeded, false},
+		{"transport", &url.Error{Op: "Get", URL: "http://x", Err: foreign{inner: context.DeadlineExceeded}}, context.DeadlineExceeded, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.key, func(t *testing.T) {
+			c := internalClient(t, tc.key)
+			err := c.safeDoError("/api/v3/series", tc.cause)
+			if e := treeNodeRendering(err, tc.key); e != nil {
+				t.Errorf("tree error %T renders the key", e)
+			}
+			if !errors.Is(err, tc.is) {
+				t.Errorf("Err = %v, want %v reachable through errors.Is", err, tc.is)
+			}
+			if got := httpclient.IsTransient(err); got != tc.transient {
+				t.Errorf("IsTransient = %v, want %v", got, tc.transient)
+			}
+			if op, ok := errors.AsType[*net.OpError](err); ok && strings.Contains(op.Error(), tc.key) {
+				t.Errorf("errors.As reached %q, which renders the key", op.Error())
+			}
+		})
+	}
+	t.Run("a cause rendering no key stays reachable", func(t *testing.T) {
+		c := internalClient(t, "body")
+		err := c.safeDoError("/api/v3/series", fmt.Errorf("read body: %w", refused))
+		if op, ok := errors.AsType[*net.OpError](err); !ok || op != refused {
+			t.Errorf("errors.As(*net.OpError) = %v, %v, want the dial error", op, ok)
+		}
+	})
+}
+
 // quiet renders a fixed text over an inner error that holds more.
 type quiet struct{ inner error }
 
 func (quiet) Error() string   { return "request failed" }
 func (q quiet) Unwrap() error { return q.inner }
+
+// foreign renders its inner error's text behind a type httpclient classifies as a
+// "transport failure", whose cause only its Is and As reach.
+type foreign struct{ inner error }
+
+func (f foreign) Error() string { return "op: " + f.inner.Error() }
+func (f foreign) Unwrap() error { return f.inner }
 
 // branched renders a fixed text over several errors that hold more.
 type branched struct{ errs []error }
