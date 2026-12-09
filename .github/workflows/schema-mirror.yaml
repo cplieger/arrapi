@@ -60,7 +60,7 @@ jobs:
           : >docs/commits
           mirror() { # $1 = mirror file, $2 = owner/repo, $3 = branch, $4 = path in repo
             sha=$(git ls-remote "https://github.com/$2.git" "refs/heads/$3" | cut -f1)
-            if ! printf '%s' "$sha" | grep -Eq '^[0-9a-f]{40}$'; then
+            if ! grep -Eq '^[0-9a-f]{40}$' <<<"$sha"; then
               .github/scripts/annotate.sh error 'Unresolved upstream branch' \
                 "could not resolve $2 $3 to a commit (got: ${sha})" >&2
               exit 1
