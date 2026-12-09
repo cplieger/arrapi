@@ -22,7 +22,6 @@ This reaches every caller. A `masked.Secret` prints no key through either route 
 
 Check: build, then log the struct that holds your key and expect no key in the line: `[redacted]` where the key is an exported field, an address or masked bytes where it is an unexported one.
 
-
 ## Upgrading from v3.2.0-dev.23
 
 Four changes land together: an observer's type moves to `httpclient/v2`, a refused redirect is arrapi's own error, a `*StatusError`'s text no longer carries the server's words, and an `*UnsupportedAPIError`'s text no longer carries a version, a generation token or an application name arrapi does not read.
