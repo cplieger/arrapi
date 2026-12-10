@@ -3,6 +3,7 @@ package radarr
 import (
 	"log/slog"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/cplieger/arrapi/v4/internal/transport"
@@ -21,13 +22,26 @@ type options struct{ cfg transport.Config }
 // it too; a command follows none. c's Transport must not follow redirects itself (the
 // http.RoundTripper contract): one that does hides a redirect from arrapi and can turn a
 // command into a GET that reads as success. The context deadline and WithTimeout still
-// bound each attempt.
+// bound each attempt. A non-nil WithProxy beside it is refused at construction: set the
+// proxy on c's transport.
 func WithHTTPClient(c *http.Client) Option {
 	return func(o *options) {
 		if c != nil {
 			o.cfg.HTTPClient = c
 		}
 	}
+}
+
+// WithProxy sends the default client's requests through the proxy fn names for each
+// one, as http.Transport.Proxy does: a nil URL dials direct. Without it, or with a nil
+// fn, the client dials every server direct and reads no proxy from the environment.
+// A non-nil fn beside WithHTTPClient, whose transport the caller owns, is refused at
+// construction with an error naming both options. The proxy
+// sees the X-Api-Key header of every request to an http base URL, and of one to an
+// https base URL only the host and port its CONNECT names. httpclient.ProxyFunc builds
+// fn from an app's proxy settings.
+func WithProxy(fn func(*http.Request) (*url.URL, error)) Option {
+	return func(o *options) { o.cfg.Proxy = fn }
 }
 
 // WithMaxAttempts bounds the attempts one read sends, wherever they go, and the attempts

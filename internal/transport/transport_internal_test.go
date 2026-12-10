@@ -1,6 +1,7 @@
 package transport
 
 import (
+	"errors"
 	"net/http"
 	"net/url"
 	"testing"
@@ -35,6 +36,29 @@ func TestDefaultClientShape(t *testing.T) {
 	}
 	if err := c.cmd.CheckRedirect(req, via); err != http.ErrUseLastResponse {
 		t.Errorf("cmd client CheckRedirect = %v, want http.ErrUseLastResponse", err)
+	}
+}
+
+func TestDefaultClientSendsThroughConfigProxy(t *testing.T) {
+	proxyURL := &url.URL{Scheme: "http", Host: "proxy.example:3128"}
+	c, err := New("http://sonarr:8989", masked.NewSecret("test-key"), Config{Proxy: http.ProxyURL(proxyURL)})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer c.Close()
+	pool := c.data.Transport.(*observer).next.(*http.Transport)
+	if pool.Proxy == nil {
+		t.Fatal("pooled transport has no Proxy, want Config.Proxy")
+	}
+	got, err := pool.Proxy(&http.Request{URL: &url.URL{Scheme: "http", Host: "sonarr:8989"}})
+	if err != nil || got == nil || *got != *proxyURL {
+		t.Errorf("pooled transport's Proxy = (%v, %v), want %v", got, err, proxyURL)
+	}
+
+	own := &http.Client{Transport: &http.Transport{}}
+	if _, err := New("http://sonarr:8989", masked.NewSecret("test-key"),
+		Config{HTTPClient: own, Proxy: http.ProxyURL(proxyURL)}); !errors.Is(err, errProxyWithHTTPClient) || !IsOptionConflict(err) {
+		t.Errorf("New with Proxy and HTTPClient = %v, want errProxyWithHTTPClient", err)
 	}
 }
 

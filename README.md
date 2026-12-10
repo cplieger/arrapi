@@ -88,7 +88,7 @@ The `radarr` package has the same shape: `radarr.New`, `Info`, `Movies` and so o
 - `radarr.Client` reads `Movies`, `MovieByID`, `HistorySince`, `HistoryForMovie`, `Commands`, `Queue`, `Tags` and `RootFolders`, runs the interactive search `MovieReleases`, and sends `RescanMovie`, `MoviesSearch` and `Grab`.
 - `MediaCoverURL` builds an image URL under your base URL, `MediaCover` reads that image's bytes with your key up to a limit you pass, and `Series.WebURL` and `Movie.WebURL` link to an item's web UI page.
 - `arrapi.TagIDs` and `arrapi.HasAnyTag` filter by tag label.
-- The options are `WithHTTPClient`, `WithMaxAttempts`, `WithBaseDelay`, `WithTimeout`, `WithLogger`, `WithLoggedErrorText` and `WithObserver`, in each package. A nil option is ignored, so a slice built by conditional appends needs no filtering.
+- The options are `WithHTTPClient`, `WithProxy`, `WithMaxAttempts`, `WithBaseDelay`, `WithTimeout`, `WithLogger`, `WithLoggedErrorText` and `WithObserver`, in each package. A nil option is ignored, so a slice built by conditional appends needs no filtering.
 - Errors are `*arrapi.StatusError`, `*arrapi.ResponseTooLargeError`, `*arrapi.DecodeError`, `*arrapi.RedirectRefusedError`, `*arrapi.UnsupportedAPIError` with a reason and a fix, `*arrapi.ServerChangedError`, `*arrapi.CheckError`, `*arrapi.GrabError`, and `arrapi.ErrCommandNotSent` or `arrapi.ErrCommandOutcomeUnknown` on a command whose outcome the server did not confirm.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/arrapi/v4). [Data types](docs/data-model.md) covers the normalized types, episode orders, audio languages, history, the command list, the queue and release searches.
@@ -121,6 +121,7 @@ A read can follow the server across an upgrade, so values from separate calls ca
 - The key arrives as a `masked.Secret` and stays one inside the client: arrapi reveals it only to validate it, to set the `X-Api-Key` header and to match it for redaction. A client, or a struct holding one or the key in any field, exported or not, prints no key through `fmt`, `slog` or `encoding/json`.
 - Every read follows a redirect only to the same scheme, host and port, for at most 5 redirects. That holds for the default client and for one passed to `WithHTTPClient`, so a redirect never takes the API key to another origin or from `https` down to `http`. A redirect from `http` to `https` is refused with the URL to configure instead. See [Redirects](docs/request-behavior.md#redirects).
 - A base URL carrying a user name or password is refused at construction. Sonarr and Radarr authenticate with the API key alone, and the refusal names the fault and the fix without rendering the URL, so a start-up log never records the password. `Series.WebURL` and `Movie.WebURL` drop user info from the base URL you pass them.
+- arrapi reads no proxy from the environment. A request goes through a proxy only when you pass one with `WithProxy`, and a proxy sees the API key of every request to an `http` base URL. See [Outbound proxy](docs/request-behavior.md#outbound-proxy).
 - An `http` base URL sends the API key unencrypted on every request. Configure an `https` base URL when the connection to the server needs to be confidential.
 
 ## Unsupported by design
@@ -135,7 +136,7 @@ arrapi reads a library, checks the connection, queues rescans and searches, and 
 
 ## Documentation
 
-- [Request behavior](docs/request-behavior.md) is for callers who tune retries and timeouts, bring their own HTTP client, run behind a reverse proxy or log errors.
+- [Request behavior](docs/request-behavior.md) is for callers who tune retries and timeouts, bring their own HTTP client, send through an outbound proxy, run behind a reverse proxy or log errors.
 - [Data types](docs/data-model.md) is for callers who read episode orders, audio languages, history, file revisions or web links.
 - [Upgrading](docs/migrating.md) is for callers moving off the dev tag it names.
 

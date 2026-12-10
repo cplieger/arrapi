@@ -64,7 +64,7 @@ A failure is an `*arrapi.CheckError`. Its `Reason` says what to fix, and `errors
 | any other status | `CheckServer`, with its `*arrapi.StatusError` |
 | `New` refuses the URL, or a dial, DNS, TLS or redirect failure, or the 5-second bound | `CheckURL` |
 
-A 401 from a sign-in proxy also reads as `CheckKey`, since no header tells it from Sonarr's own. A forward-auth proxy that redirects to a sign-in page on another origin is refused before the key leaves the origin, so it reads as `CheckURL`, and the error names that origin. `CheckError.Error` renders the cause's text, except under `CheckServer` over a cut JSON answer, where it renders the `*arrapi.DecodeError`'s text instead of the base-path advice. When your context ends before the check finishes, `Check` returns `ctx.Err()`, not a `CheckError`.
+A 401 from a sign-in proxy also reads as `CheckKey`, since no header tells it from Sonarr's own. A forward-auth proxy that redirects to a sign-in page on another origin is refused before the key leaves the origin, so it reads as `CheckURL`, and the error names that origin. `CheckError.Error` renders the cause's text, except under `CheckServer` over a cut JSON answer, where it renders the `*arrapi.DecodeError`'s text instead of the base-path advice. When your context ends before the check finishes, `Check` returns `ctx.Err()`, not a `CheckError`. A non-nil `WithProxy` beside `WithHTTPClient` is a fault in your code, not the connection, so `Check` returns the same error `New` does, not a `CheckError`.
 
 ## Why every answer needs `X-Application-Version`
 
@@ -182,6 +182,22 @@ A `*GrabError` wraps the refusal's `*arrapi.StatusError`, so `errors.As` reaches
 - arrapi's `WithTimeout` still bounds each attempt when your context has no deadline.
 
 `WithHTTPClient` is also how you share a connection pool, pin a CA with `httpclient.CATransport`, or inject a test client.
+
+## Outbound proxy
+
+arrapi reads no proxy from the environment: without `WithProxy`, the default client dials Sonarr or Radarr directly, even when `HTTP_PROXY` or `HTTPS_PROXY` is set. `WithProxy(fn)` sends the default client's requests, detection and `Check` included, through the proxy `fn` returns for each request, as `http.Transport.Proxy` does. A `nil` URL from `fn` dials that request directly, and a `nil` `fn` is the same as leaving the option out. `New` and `Check` refuse a non-nil `WithProxy` beside `WithHTTPClient`, because your client's transport would send around the proxy. The error names both options. Set the proxy on your own transport instead. `WithProxy(nil)` beside `WithHTTPClient` is accepted.
+
+An app that takes its proxy from `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` reads them once at start and passes the result:
+
+```go
+proxy, err := envx.Proxy(httpclient.ProxyFunc) // github.com/cplieger/go/envx/v3
+if err != nil {
+	return err // a malformed value; the error names the variable, not its value
+}
+c, err := sonarr.New(baseURL, key, sonarr.WithProxy(proxy))
+```
+
+The redirect rules, the key redaction and the size limits hold the same through a proxy. A proxy sees the `X-Api-Key` header of every request to an `http` base URL. To an `https` base URL it sees only the host and port of the tunnel arrapi opens through it.
 
 ## Redirects
 
