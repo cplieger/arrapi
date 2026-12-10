@@ -3,6 +3,7 @@ package sonarr
 import (
 	"log/slog"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/cplieger/arrapi/v4/internal/transport"
@@ -28,6 +29,17 @@ func WithHTTPClient(c *http.Client) Option {
 			o.cfg.HTTPClient = c
 		}
 	}
+}
+
+// WithProxy sends the default client's requests through the proxy fn names for each
+// one, as http.Transport.Proxy does: a nil URL dials direct. Without it, or with a nil
+// fn, the client dials every server direct and reads no proxy from the environment.
+// It has no effect with WithHTTPClient, whose transport the caller owns. The proxy
+// sees the X-Api-Key header of every request to an http base URL, and of one to an
+// https base URL only the host and port its CONNECT names. httpclient.ProxyFunc builds
+// fn from an app's proxy settings.
+func WithProxy(fn func(*http.Request) (*url.URL, error)) Option {
+	return func(o *options) { o.cfg.Proxy = fn }
 }
 
 // WithMaxAttempts bounds the attempts one read sends, wherever they go, and the attempts

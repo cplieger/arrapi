@@ -8,6 +8,7 @@ package transport
 
 import (
 	"net/http"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -57,7 +58,7 @@ func New(baseURL string, key masked.Secret, cfg Config) (*Client, error) {
 
 	base := c.cfg.HTTPClient
 	if base == nil {
-		base = &http.Client{Transport: pooledTransport()}
+		base = &http.Client{Transport: pooledTransport(c.cfg.Proxy)}
 	}
 	next := base.Transport
 	if next == nil {
@@ -76,10 +77,12 @@ func New(baseURL string, key masked.Secret, cfg Config) (*Client, error) {
 }
 
 // pooledTransport is sized for a single server. The client it serves sets no
-// http.Client.Timeout: each attempt is bounded by its own context. It takes no Proxy,
-// the environment's included, because a proxy would carry the API key.
-func pooledTransport() *http.Transport {
+// http.Client.Timeout: each attempt is bounded by its own context. It sends through
+// proxy, or direct when proxy is nil, and never through the environment's proxy: a
+// proxy sees the API key of every request to an http base URL.
+func pooledTransport(proxy func(*http.Request) (*url.URL, error)) *http.Transport {
 	return &http.Transport{
+		Proxy:               proxy,
 		MaxIdleConns:        20,
 		MaxIdleConnsPerHost: 5,
 		IdleConnTimeout:     90 * time.Second,

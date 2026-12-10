@@ -183,6 +183,22 @@ A `*GrabError` wraps the refusal's `*arrapi.StatusError`, so `errors.As` reaches
 
 `WithHTTPClient` is also how you share a connection pool, pin a CA with `httpclient.CATransport`, or inject a test client.
 
+## Outbound proxy
+
+arrapi reads no proxy from the environment: without `WithProxy`, the default client dials Sonarr or Radarr directly, even when `HTTP_PROXY` or `HTTPS_PROXY` is set. `WithProxy(fn)` sends the default client's requests, detection and `Check` included, through the proxy `fn` returns for each request, as `http.Transport.Proxy` does. A `nil` URL from `fn` dials that request directly, and a `nil` `fn` is the same as leaving the option out. With `WithHTTPClient` the option has no effect, because your transport decides its own proxy.
+
+An app that takes its proxy from `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` reads them once at start and passes the result:
+
+```go
+proxy, err := envx.Proxy(httpclient.ProxyFunc) // github.com/cplieger/go/envx/v3
+if err != nil {
+	return err // a malformed value; the error names the variable, not its value
+}
+c, err := sonarr.New(baseURL, key, sonarr.WithProxy(proxy))
+```
+
+The redirect rules, the key redaction and the size limits hold the same through a proxy. A proxy sees the `X-Api-Key` header of every request to an `http` base URL. To an `https` base URL it sees only the host and port of the tunnel arrapi opens through it.
+
 ## Redirects
 
 Every request carries the `X-Api-Key` header and a `User-Agent` that names arrapi. Go forwards `X-Api-Key` across a redirect, because `net/http` withholds only the headers it treats as sensitive, such as `Authorization` and `Cookie`. So every read, through the default client or your own, follows a redirect only to the same origin, the same scheme, host and port:

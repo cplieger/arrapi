@@ -38,6 +38,34 @@ func TestDefaultClientShape(t *testing.T) {
 	}
 }
 
+func TestDefaultClientSendsThroughConfigProxy(t *testing.T) {
+	proxyURL := &url.URL{Scheme: "http", Host: "proxy.example:3128"}
+	c, err := New("http://sonarr:8989", masked.NewSecret("test-key"), Config{Proxy: http.ProxyURL(proxyURL)})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer c.Close()
+	pool := c.data.Transport.(*observer).next.(*http.Transport)
+	if pool.Proxy == nil {
+		t.Fatal("pooled transport has no Proxy, want Config.Proxy")
+	}
+	got, err := pool.Proxy(&http.Request{URL: &url.URL{Scheme: "http", Host: "sonarr:8989"}})
+	if err != nil || got == nil || *got != *proxyURL {
+		t.Errorf("pooled transport's Proxy = (%v, %v), want %v", got, err, proxyURL)
+	}
+
+	own := &http.Transport{}
+	c2, err := New("http://sonarr:8989", masked.NewSecret("test-key"),
+		Config{HTTPClient: &http.Client{Transport: own}, Proxy: http.ProxyURL(proxyURL)})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer c2.Close()
+	if c2.data.Transport.(*observer).next != own || own.Proxy != nil {
+		t.Error("Config.Proxy reached the caller's transport, want it unused with HTTPClient")
+	}
+}
+
 func TestCallerClientCopiesKeepItsPolicy(t *testing.T) {
 	var asked int
 	own := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { asked++; return nil }}
