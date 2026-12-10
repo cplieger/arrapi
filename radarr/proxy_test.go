@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"os/exec"
 	"strings"
 	"sync"
 	"testing"
@@ -106,9 +108,21 @@ func TestWithProxyRedactsTheKeyAProxiedAnswerEchoes(t *testing.T) {
 	}
 }
 
-// fakeBase does not resolve, so a client that dials direct fails, and one that took
-// the environment's proxy would reach it.
+// net/http reads the proxy environment once per process, so the check runs in a
+// fresh test process that no earlier request has cached it in. fakeBase does not
+// resolve: a client that dials direct fails, and one that took the proxy reaches it.
 func TestNoProxyWithoutWithProxyDespiteEnvironment(t *testing.T) {
+	const child = "ARRAPI_PROXY_ENV_CHILD"
+	if os.Getenv(child) != "1" {
+		name := "TestNoProxyWithoutWithProxyDespiteEnvironment"
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+name+"$", "-test.count=1", "-test.v")
+		cmd.Env = append(os.Environ(), child+"=1")
+		out, err := cmd.CombinedOutput()
+		if err != nil || !strings.Contains(string(out), "--- PASS: "+name) {
+			t.Fatalf("fresh test process: %v\n%s", err, out)
+		}
+		return
+	}
 	p := newForwardProxy(t, newFake().radarr(vRadarr))
 	for _, k := range []string{"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy"} {
 		t.Setenv(k, p.srv.URL)
