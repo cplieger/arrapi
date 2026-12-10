@@ -1,6 +1,7 @@
 package radarr
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/cplieger/arrapi/v4"
 )
 
 // forwardProxy is an HTTP forward proxy that answers every request with h itself,
@@ -140,4 +143,44 @@ func TestNoProxyWithoutWithProxyDespiteEnvironment(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestWithProxyBesideWithHTTPClient(t *testing.T) {
+	own := WithHTTPClient(&http.Client{Transport: newFake().radarr(vRadarr)})
+	proxy := WithProxy(http.ProxyURL(&url.URL{Scheme: "http", Host: "proxy.test:3128"}))
+	refused := func(t *testing.T, err error) {
+		t.Helper()
+		if err == nil {
+			t.Fatal("err = nil, want the refusal of WithProxy beside WithHTTPClient")
+		}
+		if _, ok := errors.AsType[*arrapi.CheckError](err); ok {
+			t.Errorf("err = %v, a *arrapi.CheckError; want New's refusal itself", err)
+		}
+		for _, name := range []string{"WithProxy", "WithHTTPClient"} {
+			if !strings.Contains(err.Error(), name) {
+				t.Errorf("err = %q, want it to name %s", err, name)
+			}
+		}
+		if strings.Contains(err.Error(), "proxy.test") || strings.Contains(err.Error(), testKeyText) {
+			t.Errorf("err = %q renders a value", err)
+		}
+	}
+	t.Run("New refuses", func(t *testing.T) {
+		c, err := New(fakeBase, testKey, own, proxy)
+		if c != nil {
+			t.Error("New returned a client beside its error")
+		}
+		refused(t, err)
+	})
+	t.Run("Check refuses", func(t *testing.T) {
+		_, err := Check(t.Context(), fakeBase, testKey, proxy, own)
+		refused(t, err)
+	})
+	t.Run("a nil proxy is accepted", func(t *testing.T) {
+		c, err := New(fakeBase, testKey, own, WithProxy(nil))
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		c.Close()
+	})
 }

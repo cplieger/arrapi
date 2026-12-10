@@ -1,6 +1,7 @@
 package transport
 
 import (
+	"errors"
 	"net/http"
 	"net/url"
 	"testing"
@@ -54,15 +55,10 @@ func TestDefaultClientSendsThroughConfigProxy(t *testing.T) {
 		t.Errorf("pooled transport's Proxy = (%v, %v), want %v", got, err, proxyURL)
 	}
 
-	own := &http.Transport{}
-	c2, err := New("http://sonarr:8989", masked.NewSecret("test-key"),
-		Config{HTTPClient: &http.Client{Transport: own}, Proxy: http.ProxyURL(proxyURL)})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	defer c2.Close()
-	if c2.data.Transport.(*observer).next != own || own.Proxy != nil {
-		t.Error("Config.Proxy reached the caller's transport, want it unused with HTTPClient")
+	own := &http.Client{Transport: &http.Transport{}}
+	if _, err := New("http://sonarr:8989", masked.NewSecret("test-key"),
+		Config{HTTPClient: own, Proxy: http.ProxyURL(proxyURL)}); !errors.Is(err, errProxyWithHTTPClient) || !IsOptionConflict(err) {
+		t.Errorf("New with Proxy and HTTPClient = %v, want errProxyWithHTTPClient", err)
 	}
 }
 

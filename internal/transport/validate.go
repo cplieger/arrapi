@@ -22,6 +22,13 @@ var (
 	errKeyAlphabet     = errors.New("arrapi: key may hold only letters, digits, '.', '_' and '-'")
 )
 
+// errProxyWithHTTPClient refuses a proxy beside a caller's client: that client's
+// transport would send around the proxy with nothing logged.
+var errProxyWithHTTPClient = errors.New("arrapi: WithProxy cannot be combined with WithHTTPClient, whose client brings its own transport: set the proxy on that transport instead")
+
+// IsOptionConflict reports whether err is New's refusal of two options given together.
+func IsOptionConflict(err error) bool { return errors.Is(err, errProxyWithHTTPClient) }
+
 // IsKeyInvalid reports whether err is New's refusal of the key rather than of the URL.
 func IsKeyInvalid(err error) bool {
 	return errors.Is(err, errKeyEmpty) || errors.Is(err, errKeyAlphabet)

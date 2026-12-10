@@ -14,8 +14,8 @@ import (
 type Config struct {
 	HTTPClient *http.Client // nil: the default pooled client with the redirect policy of redirect.go
 	Logger     *slog.Logger // nil: slog.Default()
-	// Proxy is the default client's http.Transport.Proxy; nil dials direct. It is
-	// unused with HTTPClient.
+	// Proxy is the default client's http.Transport.Proxy; nil dials direct. New
+	// refuses it beside HTTPClient.
 	Proxy       func(*http.Request) (*url.URL, error)
 	Observer    httpclient.Observer // the attempt loop reports each call's attempts and outcome to it; the zero value reports nothing
 	MaxAttempts int                 // < 1: the default 3

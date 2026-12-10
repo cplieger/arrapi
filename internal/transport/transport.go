@@ -40,9 +40,13 @@ type Client struct {
 
 // New validates baseURL (absolute http or https, a host, no query or fragment, no user
 // name or password; a path is allowed) and key (not empty or whitespace; only letters,
-// digits, '.', '_' and '-'), and sends nothing. A validation error is one fixed
-// sentence that renders neither the URL nor the key.
+// digits, '.', '_' and '-'), and sends nothing. It refuses a Proxy beside an HTTPClient
+// before either. A validation error is one fixed sentence that renders neither the URL
+// nor the key.
 func New(baseURL string, key masked.Secret, cfg Config) (*Client, error) {
+	if cfg.Proxy != nil && cfg.HTTPClient != nil {
+		return nil, errProxyWithHTTPClient
+	}
 	u, err := validate(baseURL, key)
 	if err != nil {
 		return nil, err
