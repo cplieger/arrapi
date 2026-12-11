@@ -191,7 +191,7 @@ func staleUnder(root, dir string, rendered map[string][]byte) ([]string, error) 
 	var out []string
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		switch {
-		case err != nil && p == dir && errors.Is(err, fs.ErrNotExist):
+		case p == dir && errors.Is(err, fs.ErrNotExist):
 			return nil
 		case err != nil:
 			return err
@@ -379,8 +379,12 @@ func Find(list []any, member string, want int64) (map[string]any, bool) {
 }
 
 // Sample keeps at most limit items of list, in their order: the first item of each
-// distinct member value, then the earliest of the rest.
+// distinct member value, then the earliest of the rest. A list within limit is
+// returned as is.
 func Sample(list []any, member string, limit int) []any {
+	if len(list) <= limit {
+		return list
+	}
 	keep := make([]bool, len(list))
 	seen := map[string]bool{}
 	n := 0

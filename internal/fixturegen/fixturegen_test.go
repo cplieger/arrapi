@@ -605,8 +605,13 @@ func TestSampleCoversEveryKind(t *testing.T) {
 	if want := `[{"eventType":"grabbed","id":1},{"eventType":"grabbed","id":2},{"eventType":"deleted","id":3},{"eventType":"imported","id":5}]`; got != want {
 		t.Fatalf("Sample\n got %s\nwant %s", got, want)
 	}
-	if got := fixturegen.Sample(recs, "eventType", 10); len(got) != len(recs) {
-		t.Fatalf("Sample under the bound kept %d of %d", len(got), len(recs))
+	for _, limit := range []int{len(recs), 10} {
+		if got := fixturegen.Sample(recs, "eventType", limit); len(got) != len(recs) || &got[0] != &recs[0] {
+			t.Fatalf("Sample within the bound %d = %d items, want recs itself", limit, len(got))
+		}
+	}
+	if got := fixturegen.Sample(nil, "eventType", 0); got != nil {
+		t.Fatalf("Sample(nil) = %#v, want nil", got)
 	}
 }
 
@@ -1031,6 +1036,20 @@ func TestWriteCountsFilesOnlyUnderAnIDOwner(t *testing.T) {
 }
 
 // A directory the stale check cannot read stops Write before it writes any file.
+// A top-level name held by a file is itself a stale fixture.
+func TestWriteRefusesAFileWhereItWritesADirectory(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "a"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := fixturegen.NewRecording(rules)
+	r.AddJSON("a/tags.json", decode(t, `[{"id": 3}]`), reflect.TypeFor[[]tag]())
+	n, err := r.Write(root)
+	if refused, ok := errors.AsType[*fixturegen.RefusedError](err); !ok || n != 0 || !slices.Contains(refused.Findings, "a: a stale fixture this recording does not write") {
+		t.Fatalf("Write = %d, %v; want the file a refused as stale", n, err)
+	}
+}
+
 func TestWriteStopsWhenTheStaleCheckFails(t *testing.T) {
 	r := fixturegen.NewRecording(rules)
 	r.AddJSON("a/tags.json", decode(t, `[{"id": 3}]`), reflect.TypeFor[[]tag]())
