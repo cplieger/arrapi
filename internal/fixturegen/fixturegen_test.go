@@ -995,8 +995,10 @@ func TestWriteNamesFoldersByTheirFiles(t *testing.T) {
 	for _, f := range fs[:4] {
 		paths = append(paths, f["path"])
 	}
-	want := []any{"/tv/folder-2/episode-file-1.mkv", "/tv/folder-2/episode-file-2.mkv",
-		"/tv/folder-1/episode-file-3.mkv", "/tv/folder-1/episode-file-4.mkv"}
+	want := []any{
+		"/tv/folder-2/episode-file-1.mkv", "/tv/folder-2/episode-file-2.mkv",
+		"/tv/folder-1/episode-file-3.mkv", "/tv/folder-1/episode-file-4.mkv",
+	}
 	if !slices.Equal(paths, want) {
 		t.Errorf("paths = %q, want %q", paths, want)
 	}
