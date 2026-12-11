@@ -60,7 +60,7 @@ func maskMagnetLinks(s string) string {
 	if i < 0 {
 		return s
 	}
-	if strings.HasSuffix(s, cutMarker) && len(s)-i-len(cutMarker) >= len(magnetScheme) {
+	if strings.HasSuffix(s, cutMarker) {
 		return s[:i] + magnetMask + cutMarker
 	}
 	return s[:i] + magnetMask
