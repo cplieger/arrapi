@@ -11,9 +11,9 @@ import (
 const maxDiscardBytes = 2 << 10
 
 // discardBody is the only code that throws a body away. A body declared longer than
-// maxDiscardBytes is closed unread.
+// maxDiscardBytes is closed unread; an unknown length (-1) is drained to the bound.
 func discardBody(resp *http.Response) {
-	if resp.ContentLength == -1 || resp.ContentLength <= maxDiscardBytes {
+	if resp.ContentLength <= maxDiscardBytes {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxDiscardBytes))
 	}
 	_ = resp.Body.Close()

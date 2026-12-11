@@ -55,6 +55,12 @@ func TestSafeDoError(t *testing.T) {
 			t.Errorf("tree error %T renders the key", e)
 		}
 	})
+	t.Run("a key only %+v renders", func(t *testing.T) {
+		err := c.safeDoError("/api/v3/series", verbose{detail: "X-Api-Key: " + key})
+		if e := treeNodeRendering(err, key); e != nil {
+			t.Errorf("tree error %T renders the key", e)
+		}
+	})
 	t.Run("an error tree without the key is kept", func(t *testing.T) {
 		tree := branched{errs: []error{cause, errors.New("dial refused")}}
 		if err := c.safeDoError("/api/v3/series", tree); !errors.Is(err, cause) {
@@ -189,4 +195,17 @@ func treeNodeRendering(err error, s string) error {
 		}
 	}
 	return nil
+}
+
+// verbose renders its detail only under %+v, as a stack-carrying error does.
+type verbose struct{ detail string }
+
+func (verbose) Error() string { return "request failed" }
+
+func (v verbose) Format(f fmt.State, verb rune) {
+	if verb == 'v' && f.Flag('+') {
+		_, _ = io.WriteString(f, "request failed: "+v.detail)
+		return
+	}
+	_, _ = io.WriteString(f, "request failed")
 }

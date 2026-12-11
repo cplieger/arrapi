@@ -171,6 +171,18 @@ func TestCommandSentVerdict(t *testing.T) {
 				return answeredCommand(t, f, reply(http.StatusGatewayTimeout, "", "gateway timeout"))
 			},
 		},
+		"a header-less 500": {
+			commands: 1,
+			send: func(t *testing.T, f *fake) transport.Result {
+				return answeredCommand(t, f, reply(http.StatusInternalServerError, "", "boom"))
+			},
+		},
+		"an attributed 502": {
+			commands: 1,
+			send: func(t *testing.T, f *fake) transport.Result {
+				return answeredCommand(t, f, reply(http.StatusBadGateway, v4, "bad gateway"))
+			},
+		},
 		"a 2xx from another version": {
 			unknown: true, commands: 1,
 			send: func(t *testing.T, f *fake) transport.Result {

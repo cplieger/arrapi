@@ -56,6 +56,8 @@ func TestHistoryRecordEventToken(t *testing.T) {
 		{"tokens match exactly", `"Grabbed"`, 0},
 		{"an empty token is 0", `""`, 0},
 		{"a number is 0", `3`, 0},
+		{"zero is 0", `0`, 0},
+		{"nine is 0", `9`, 0},
 		{"a negative number is 0", `-1`, 0},
 		{"an out-of-range number is 0", `1e999`, 0},
 		{"null is 0", `null`, 0},

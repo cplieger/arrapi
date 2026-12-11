@@ -184,7 +184,7 @@ func hasForeignPath(s string) bool {
 		if r != '/' && r != '\\' {
 			continue
 		}
-		if prev, _ := utf8.DecodeLastRuneInString(s[:i]); i > 0 && isNameRune(prev) {
+		if prev, _ := utf8.DecodeLastRuneInString(s[:i]); isNameRune(prev) {
 			continue
 		}
 		if r == '\\' {

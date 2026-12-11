@@ -288,3 +288,29 @@ func TestGrabRefusesBadInputBeforeAnyRequest(t *testing.T) {
 		})
 	}
 }
+
+// The lowest id or limit each method takes passes its input check and is sent.
+func TestLowestValidInputIsSent(t *testing.T) {
+	for name, call := range map[string]func(*Client) error{
+		"MediaCover": func(c *Client) error {
+			_, _, err := c.MediaCover(t.Context(), 1, "poster.jpg", 1)
+			return err
+		},
+		"MovieReleases": func(c *Client) error { _, err := c.MovieReleases(t.Context(), 1); return err },
+		"Grab":          func(c *Client) error { return c.Grab(t.Context(), "g-1", 1) },
+		"MoviesSearch":  func(c *Client) error { _, err := c.MoviesSearch(t.Context(), []int{1}); return err },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake().radarr(vRadarr)
+			err := call(newClient(t, f))
+			for _, refusal := range []error{errMediaCoverID, errMediaCoverLimit, errReleaseMovieID, errGrabIndexer, errSearchMovies} {
+				if errors.Is(err, refusal) {
+					t.Fatalf("%s refused its lowest valid input: %v", name, err)
+				}
+			}
+			if len(f.requests()) == 0 {
+				t.Errorf("%s sent nothing", name)
+			}
+		})
+	}
+}

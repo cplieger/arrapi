@@ -1,6 +1,7 @@
 package transport
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -109,5 +110,28 @@ func TestStatusErrorBodyCappedAtTheWire(t *testing.T) {
 	se := captureBody(t, strings.Repeat("x", maxErrorBodyBytes)+"after-limit", "irrelevant-key")
 	if len(se.Body) != maxErrorBodyBytes || !strings.HasSuffix(se.Body, cutMarker) || strings.Contains(se.Body, "after-limit") {
 		t.Errorf("Body is %d bytes, want the %d cap with the marker and nothing past it", len(se.Body), maxErrorBodyBytes)
+	}
+}
+
+// A body exactly the window long is read whole: nothing was lost, so once its keys
+// are masked under the cap it is kept uncut, with its message.
+func TestStatusErrorBodyOfExactlyTheWindowIsNotLost(t *testing.T) {
+	const key = "0123456789abcdef" // gitleaks:allow (fake key, redaction test fixture)
+	head, tail := `{"message":"m","pad":"`+key+key+key, `"}`
+	body := head + strings.Repeat("a", maxErrorBodyBytes+len(key)-len(head)-len(tail)) + tail
+	se := captureBody(t, body, key)
+	if se.Message != "m" || strings.HasSuffix(se.Body, cutMarker) {
+		t.Errorf("Message = %q, Body ends %q; want m and no cut", se.Message, se.Body[len(se.Body)-8:])
+	}
+}
+
+func TestDeclaredNamesReadsPastAnUndecodedField(t *testing.T) {
+	type dto struct {
+		hidden int
+		Skip   int `json:"-"`
+		Kept   int `json:"kept"`
+	}
+	if names := declaredNames(reflect.TypeFor[dto]()); !names["kept"] || names["Skip"] || names["hidden"] {
+		t.Errorf("declaredNames = %v, want kept only", names)
 	}
 }

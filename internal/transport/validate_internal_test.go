@@ -27,3 +27,15 @@ func TestDropUserinfo(t *testing.T) {
 		}
 	}
 }
+
+func TestIsKeyInvalid(t *testing.T) {
+	for key, want := range map[string]bool{"": true, " ": true, "a+b": true, "ok-key": false} {
+		_, err := validate("http://sonarr:8989", masked.NewSecret(key))
+		if got := IsKeyInvalid(err); got != want {
+			t.Errorf("IsKeyInvalid(validate(key %q) = %v) = %v, want %v", key, err, got, want)
+		}
+	}
+	if _, err := validate("ftp://sonarr", masked.NewSecret("ok-key")); IsKeyInvalid(err) {
+		t.Errorf("IsKeyInvalid(%v) = true for a URL refusal", err)
+	}
+}

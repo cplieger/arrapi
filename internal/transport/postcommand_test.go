@@ -72,6 +72,15 @@ func TestPostCommandReadsTheID(t *testing.T) {
 	}
 }
 
+func TestPostCommandReadsTheLowestID(t *testing.T) {
+	for _, code := range []int{200, 299} {
+		id, res, _ := postCommand(t, reply(code, v4, `{"id":1}`))
+		if id != 1 || res.Err != nil || res.Verdict != transport.VerdictAccept {
+			t.Errorf("%d: PostCommand = (%d, err %v, verdict %v), want (1, nil, accept)", code, id, res.Err, res.Verdict)
+		}
+	}
+}
+
 func TestPostCommandUnreadableAnswerIsAcceptedWithIDZero(t *testing.T) {
 	cut := func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("X-Application-Version", v4)

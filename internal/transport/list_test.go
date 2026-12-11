@@ -149,15 +149,27 @@ func (k *token) UnmarshalJSON(b []byte) error {
 
 var _ json.Unmarshaler = (*token)(nil)
 
+// IDs is embedded untagged: encoding/json names its field IDs and promotes nothing.
+type IDs []int
+
+// wireTagged is embedded with a tag: encoding/json decodes it as the member "tagged".
+type wireTagged struct {
+	Items []int `json:"items"`
+}
+
 type wireNested struct {
 	wireExtra
-	Stats   *wireStats       `json:"stats"`
-	ByName  map[string][]int `json:"byName"`
-	Seasons []wireSeason     `json:"seasons"`
-	Tags    []int            `json:"tags"`
-	Tokens  []token          `json:"tokens"`
-	Title   string           `json:"title"`
-	ID      int              `json:"id"`
+	IDs
+	wireTagged `json:"tagged"`
+	Any        any              `json:"any"`
+	Pair       [2]int           `json:"pair"`
+	Stats      *wireStats       `json:"stats"`
+	ByName     map[string][]int `json:"byName"`
+	Seasons    []wireSeason     `json:"seasons"`
+	Tags       []int            `json:"tags"`
+	Tokens     []token          `json:"tokens"`
+	Title      string           `json:"title"`
+	ID         int              `json:"id"`
 }
 
 type wireSeason struct {
@@ -198,6 +210,11 @@ func TestNestedNullItemIsADecodeError(t *testing.T) {
 		"padded by JSON":          {"[{\"id\":1,\"tags\":[ 1 ,\n null ]}]", "arrapi: decode " + path + ": field tags: item 1 is null", nil},
 		"a promoted field":        {`[{"id":1,"extra":[null]}]`, "arrapi: decode " + path + ": field extra: item 0 is null", nil},
 		"a map value":             {`[{"id":1,"byName":{"a key":[1,null]}}]`, "arrapi: decode " + path + ": field byName: item 1 is null", nil},
+		"a fixed-size array item": {`[{"id":1,"pair":[1,null]}]`, "arrapi: decode " + path + ": field pair: item 1 is null", nil},
+		"a tagged embedded field": {`[{"id":1,"tagged":{"items":[null]}}]`, "arrapi: decode " + path + ": field tagged.items: item 0 is null", nil},
+		"an embedded named slice": {`[{"id":1,"IDs":[1,null]}]`, "arrapi: decode " + path + ": field IDs: item 1 is null", nil},
+		"after a string of nulls": {`[{"id":1,"title":"nullnull","tags":[null]}]`, "arrapi: decode " + path + ": field tags: item 0 is null", nil},
+		"an untyped array":        {`[{"id":1,"any":[null]}]`, "", []wireNested{{ID: 1, Any: []any{nil}}}},
 		"before a null list item": {`[null,{"id":1,"tags":[null]}]`, "arrapi: decode " + path + ": field tags: item 0 is null", nil},
 		"an undeclared array":     {`[{"id":1,"genres":[null],"ratings":{"votes":[null]}}]`, "", []wireNested{{ID: 1}}},
 		"a self-decoding item":    {`[{"id":1,"tokens":[null,2]}]`, "", []wireNested{{ID: 1, Tokens: []token{-1, 0}}}},

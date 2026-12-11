@@ -179,3 +179,9 @@ func TestDefaultClientRefusesDowngrade(t *testing.T) {
 		t.Errorf("the http origin received %d requests, want none", n)
 	}
 }
+
+func TestASCIILower(t *testing.T) {
+	if got, want := asciiLower("@AZ[`az{\u00c9"), "@az[`az{\u00c9"; got != want {
+		t.Errorf("asciiLower = %q, want %q", got, want)
+	}
+}

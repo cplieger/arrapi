@@ -35,6 +35,17 @@ var eventTokens = [...]string{
 	EventDownloadIgnored:  "downloadIgnored",
 }
 
+// tokenEvents inverts eventTokens without the unset value 0's "".
+var tokenEvents = func() map[string]EventType {
+	m := make(map[string]EventType, len(eventTokens))
+	for v, tok := range eventTokens {
+		if tok != "" {
+			m[tok] = EventType(v)
+		}
+	}
+	return m
+}()
+
 // String returns the wire token, or "EventType(<n>)" for a value Sonarr does not define.
 func (e EventType) String() string {
 	if e > 0 && int(e) < len(eventTokens) {
@@ -75,12 +86,7 @@ func (e *eventToken) UnmarshalJSON(b []byte) error {
 	if s == "" {
 		return err
 	}
-	for v, tok := range eventTokens {
-		if v > 0 && tok == s {
-			*e = eventToken(v)
-			break
-		}
-	}
+	*e = eventToken(tokenEvents[s])
 	return nil
 }
 

@@ -109,6 +109,30 @@ func TestObserveLostCASIsJudgedAgain(t *testing.T) {
 	}
 }
 
+// A lost CAS against a third version is judged again and stores the answer's own.
+func TestObserveLostCASToAnotherVersionStoresTheAnswer(t *testing.T) {
+	srv := httptest.NewServer(versioned(iv5, `[]`))
+	t.Cleanup(srv.Close)
+	c, err := New(srv.URL, masked.NewSecret("test-key"), Config{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(c.Close)
+	c.state.Store(&State{Epoch: 1, AppVersion: iv4})
+	d := &Detection{Identity: Identity{App: "Sonarr", AppVersion: iv4}, Epoch: 1}
+	var once atomic.Bool
+	c.afterCompare = func() {
+		if once.CompareAndSwap(false, true) {
+			storeFromOutside(c, "6.0.0.1")
+		}
+	}
+	var out any
+	c.GetJSON(t.Context(), d, "/api/v3/series", MaxListBytes, &out)
+	if s := c.State(); s.Epoch != 3 || s.AppVersion != iv5 || s.Path != "/api/v3/series" {
+		t.Errorf("State = %+v, want epoch 3 at %s from /api/v3/series", s, iv5)
+	}
+}
+
 type closeTracker struct {
 	io.Reader
 	closed atomic.Bool
@@ -231,4 +255,24 @@ func TestUnsentWitnessesTheConnection(t *testing.T) {
 			t.Errorf("unsent() = %v (delivered %v), want false once a connection answered", tg.unsent(), tg.delivered.Load())
 		}
 	})
+}
+
+// A self-marked attempt whose header-less answer arrives after another header-less
+// store holds a mark that is no longer the State's, so its answer advances the epoch.
+func TestHeaderlessAnswerPastItsSelfMarkAdvances(t *testing.T) {
+	c, err := New("http://sonarr:8989", masked.NewSecret("test-key"), Config{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(c.Close)
+	c.state.Store(&State{Epoch: 3, Path: "/api/v3/tag"})
+	d := (&Detection{Identity: Identity{App: "Sonarr", AppVersion: iv4}, Epoch: 1}).UnderSelfMark(2)
+	tg := newTag("/api/v3/series", d, nil)
+	c.markHeaderless(tg)
+	if s := c.State(); s.Epoch != 4 || s.AppVersion != "" || s.Path != "/api/v3/series" {
+		t.Errorf("State = %+v, want epoch 4 with no version from /api/v3/series", s)
+	}
+	if tg.holdsSelfMark() {
+		t.Errorf("the attempt still holds self mark %d after a store past it", tg.selfMark)
+	}
 }

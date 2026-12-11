@@ -278,3 +278,37 @@ func TestJoinAfterDoomLeadsNextRun(t *testing.T) {
 		})
 	})
 }
+
+// TestCacheWaiterTakesASuccessItsLeaderOutlived: the leader's context ends after
+// its run's last answer arrived, so the run succeeds; a waiter takes that detection
+// and sends nothing of its own.
+func TestCacheWaiterTakesASuccessItsLeaderOutlived(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFake()
+		serveSonarr4(f, v4)
+		hold, release := releaser(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		f.on("GET /api/v3/system/status", held(hold, ans(200, v4, statusBody("Sonarr", v4))))
+		f.beforeDecode("GET /api/v3/system/status", cancel)
+		c := newClient(t, f, transport.Config{})
+		cache := newCache(c, arrapi.AppSonarr)
+		type outcome struct {
+			d   *transport.Detection
+			err error
+		}
+		leader, waiter := make(chan outcome, 1), make(chan outcome, 1)
+		go func() { d, err := cache.run(ctx); leader <- outcome{d, err} }()
+		synctest.Wait()
+		go func() { d, err := cache.run(t.Context()); waiter <- outcome{d, err} }()
+		synctest.Wait()
+		release()
+		l, w := <-leader, <-waiter
+		if l.err != nil || ctx.Err() == nil {
+			t.Fatalf("leader = %v with its context's error %v, want a success outliving its context", l.err, ctx.Err())
+		}
+		if w.err != nil || w.d != l.d {
+			t.Errorf("waiter = (%p, %v), want the leader's detection %p", w.d, w.err, l.d)
+		}
+		wantRequests(t, f, "GET /api", "GET /api/v3/system/status")
+	})
+}

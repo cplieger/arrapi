@@ -40,7 +40,12 @@ const testDoc = `{
       "loose": {"type": "object"},
       "dict": {"type": "object", "additionalProperties": {"type": "string", "nullable": true}, "nullable": true},
       "closed": {"type": "object", "additionalProperties": false},
-      "mixed": {"allOf": [{"$ref": "#/components/schemas/Child"}]}
+      "mixed": {"allOf": [{"$ref": "#/components/schemas/Child"}]},
+      "either": {"oneOf": [{"$ref": "#/components/schemas/Child"}]},
+      "anyone": {"anyOf": [{"$ref": "#/components/schemas/Child"}]},
+      "ghost": {"$ref": "#/components/schemas/Ghost"},
+      "free": {"description": "no type"},
+      "untyped": {"properties": {"n": {"type": "integer"}}}
     }},
     "Child": {"type": "object", "properties": {"n": {"type": "integer"}}},
     "Tok": {"enum": ["unknown", "a", "b"], "type": "string"},
@@ -178,6 +183,43 @@ func TestCheckDTO(t *testing.T) {
 		wantProblems(t, d.CheckDTO("Thing", reflect.TypeFor[dto](), nil),
 			`dto.mixed decodes JSON object but Thing.mixed is composed`)
 	})
+	t.Run("oneOf and anyOf schemas are composed too", func(t *testing.T) {
+		type dto struct {
+			Either child `json:"either"`
+			Anyone child `json:"anyone"`
+		}
+		wantProblems(t, d.CheckDTO("Thing", reflect.TypeFor[dto](), nil),
+			`dto.anyone decodes JSON object but Thing.anyone is composed`, `dto.either decodes JSON object but Thing.either is composed`)
+	})
+	t.Run("a reference to an undeclared schema is an object without properties", func(t *testing.T) {
+		type str struct {
+			Ghost string `json:"ghost"`
+		}
+		type obj struct {
+			Ghost child `json:"ghost"`
+		}
+		wantProblems(t, d.CheckDTO("Thing", reflect.TypeFor[str](), nil), `str.ghost decodes JSON string but Thing.ghost is object`)
+		wantProblems(t, d.CheckDTO("Thing", reflect.TypeFor[obj](), nil), `obj.ghost: Ghost declares no properties`)
+	})
+	t.Run("an untyped schema is an object only with properties", func(t *testing.T) {
+		type dto struct {
+			Free    string `json:"free"`
+			Untyped string `json:"untyped"`
+		}
+		wantProblems(t, d.CheckDTO("Thing", reflect.TypeFor[dto](), nil), `dto.untyped decodes JSON string but Thing.untyped is object`)
+	})
+	t.Run("every field is checked after a problem", func(t *testing.T) {
+		type dto struct {
+			Token tok    `json:"token"`
+			Gone  int    `json:"gone"`
+			ID    string `json:"id"`
+			Name  int    `json:"name"`
+			When  int    `json:"when"`
+		}
+		wantProblems(t, d.CheckDTO("Thing", reflect.TypeFor[dto](), nil),
+			`dto.gone: Thing declares no property "gone"`, `dto.id decodes JSON string`, `dto.name decodes JSON number`,
+			`dto.token decodes through`, `dto.when decodes JSON number`)
+	})
 	t.Run("a custom decoder whose kind is not named", func(t *testing.T) {
 		type dto struct {
 			Token tok `json:"token"`
@@ -238,10 +280,29 @@ func TestCheckRequest(t *testing.T) {
 		"an undeclared method":            {"POST", "/api/v9/thing/latest", []string{`declares no POST on /api/v9/thing/latest`}},
 		"an undeclared path":              {"GET", "/api/v9/other", []string{`Example v9 (API v9) declares no path matching /api/v9/other`}},
 		"a longer path":                   {"GET", "/api/v9/thing/41/x", []string{`declares no path matching`}},
+		"a mismatch before literals":      {"GET", "/api/v8/thing/latest", []string{`declares no path matching`}},
+		"an empty segment":                {"GET", "/api/v9/thing/", []string{`declares no path matching`}},
+		"every key is checked":            {"GET", "/api/v9/thing?a=1&b=2", []string{`declares no "a" query`, `declares no "b" query`}},
+		"an enum after a plain parameter": {"GET", "/api/v9/thing?flag=true&include=z", []string{`include=z is not a value of Sub`}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			wantProblems(t, d.CheckRequest(tc.method, tc.uri), tc.want...)
 		})
+	}
+}
+
+// match scores a template by its literal segments, whatever its first segment is, and
+// a tie goes to the first template in sorted order.
+func TestMatchScores(t *testing.T) {
+	get := &pathItem{Get: &operation{}}
+	d := &Doc{contract: "x", Paths: map[string]*pathItem{
+		"/{id}": get, "{id}": get, "{p}/x": get, "/a/{x}": get, "/{y}/b": get,
+		"/b/x}": get, "/b/{y": get,
+	}}
+	for concrete, want := range map[string]string{"/41": "/{id}", "41": "{id}", "a/y": "", "/a/b": "/a/{x}", "/b/c": ""} {
+		if got, item := d.match(concrete); got != want || (item != nil) != (want != "") {
+			t.Errorf("match(%q) = (%q, %v), want %q", concrete, got, item, want)
+		}
 	}
 }
 
@@ -335,14 +396,23 @@ func TestFetchDoc(t *testing.T) {
 	})
 	t.Run("an answer that is no OpenAPI document falls back", func(t *testing.T) {
 		for body, want := range map[string]string{
-			"<!doctype html><p>moved</p>":              "parse",
-			`{"paths":{},"components":{"schemas":{}}}`: "no schemas or paths",
+			"<!doctype html><p>moved</p>":                     "parse",
+			`{"paths":{},"components":{"schemas":{}}}`:        "no schemas or paths",
+			`{"paths":{"/x":{}},"components":{"schemas":{}}}`: "no schemas or paths",
+			`{"paths":{},"components":{"schemas":{"X":{}}}}`:  "no schemas or paths",
 		} {
 			up, _ := server(t, body, 200)
 			mirror, _ := server(t, testDoc, 200)
 			if d, warning, err := fetchDoc(t.Context(), name, up.URL, mirror.URL, 0); err != nil || d == nil || !strings.Contains(warning, want) {
 				t.Errorf("body %q: fetchDoc = (%q, %v), want the mirror with a warning naming %q", body, warning, err, want)
 			}
+		}
+	})
+	t.Run("a document at the size bound is read", func(t *testing.T) {
+		up, _ := server(t, testDoc+strings.Repeat(" ", maxSpecBytes-len(testDoc)), 200)
+		mirror, _ := server(t, "", 404)
+		if d, _, err := fetchDoc(t.Context(), name, up.URL, mirror.URL, 0); err != nil || d == nil {
+			t.Errorf("fetchDoc = (%v, %v), want the document", d, err)
 		}
 	})
 	t.Run("an oversized document is refused", func(t *testing.T) {
