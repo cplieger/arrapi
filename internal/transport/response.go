@@ -200,13 +200,9 @@ func (c *Client) acceptCommand(a *attempt, resp *http.Response, sent Identity, p
 
 // nullListItem finds the first nil item of a top-level list of pointers, GetList's
 // shape, which a null item decodes to: no resource list holds one, and GetList's
-// mapper would dereference it.
+// mapper would dereference it. out is the non-nil pointer readInto decoded into.
 func nullListItem(out any) (index int, found bool) {
-	v := reflect.ValueOf(out)
-	if v.Kind() != reflect.Pointer || v.IsNil() {
-		return 0, false
-	}
-	list := v.Elem()
+	list := reflect.ValueOf(out).Elem()
 	if list.Kind() != reflect.Slice || list.Type().Elem().Kind() != reflect.Pointer {
 		return 0, false
 	}

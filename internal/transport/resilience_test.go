@@ -2,7 +2,9 @@ package transport_test
 
 import (
 	"errors"
+	"net"
 	"net/http"
+	"syscall"
 	"testing"
 	"time"
 
@@ -63,5 +65,36 @@ func TestStatusErrorRedactsTheKeyOverTheWire(t *testing.T) {
 	}
 	if se.Message != "key [redacted] is not recognized" {
 		t.Errorf("Message = %q", se.Message)
+	}
+}
+
+// A transport failure httpclient does not judge transient ends the read under a live
+// context; a refused connection is retried.
+func TestTransportFailureRetriedOnlyWhenTransient(t *testing.T) {
+	for name, tc := range map[string]struct {
+		cause error
+		next  transport.Next
+	}{
+		"an unclassified failure": {errors.New("took the request, then failed"), transport.NextDone},
+		"a refused connection":    {&net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}, transport.NextRetry},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake(t, nil)
+			next := &http.Transport{}
+			t.Cleanup(next.CloseIdleConnections)
+			fails := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.URL.Path == "/api/v3/series" {
+					return nil, tc.cause
+				}
+				return next.RoundTrip(req)
+			})
+			c := newClient(t, f.srv.URL, transport.Config{HTTPClient: &http.Client{Transport: fails}})
+			d := detect(t, c, f, v4)
+			var out any
+			res := c.GetJSON(t.Context(), d, "/api/v3/series", transport.MaxListBytes, &out)
+			if res.Err == nil || res.Verdict != transport.VerdictTransport || res.Next != tc.next {
+				t.Errorf("GetJSON = (%v, %v, %v), want a transport failure with next %v", res.Err, res.Verdict, res.Next, tc.next)
+			}
+		})
 	}
 }

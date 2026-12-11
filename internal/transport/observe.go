@@ -15,12 +15,12 @@ import (
 // that called client.Do owns every field but the two connection witnesses, which
 // net/http/httptrace may set from another goroutine.
 type tag struct {
-	det       *Detection // a data request's or command's detection
-	run       *ProbeRun  // a probe's run
-	rec       *redirectRecord
-	path      string // the attempt's path as errors and the State carry it (attempt.shown)
-	admitted  uint64 // the epoch the send check admits the attempt at
-	selfMark  uint64 // the self mark the attempt holds while it equals admitted
+	det       *Detection      // a data request's or command's detection
+	run       *ProbeRun       // a probe's run
+	rec       *redirectRecord // the latest hop's 3xx, so a hop after the first finds it set
+	path      string          // the attempt's path as errors and the State carry it (attempt.shown)
+	admitted  uint64          // the epoch the send check admits the attempt at
+	selfMark  uint64          // the self mark the attempt holds, 0 for none; newTag and stored set admitted to it or clear it, so a set one equals admitted
 	gotten    atomic.Bool
 	delivered atomic.Bool
 	left      bool // a request of the attempt was handed to the next RoundTripper
@@ -74,7 +74,7 @@ func newTag(path string, det *Detection, run *ProbeRun) *tag {
 
 func (t *tag) unanchoredProbe() bool { return t.run != nil && !t.run.anchored }
 
-func (t *tag) holdsSelfMark() bool { return t.selfMark != 0 && t.selfMark == t.admitted }
+func (t *tag) holdsSelfMark() bool { return t.selfMark != 0 }
 
 // sentOn is the Identity the attempt is judged against: its detection's, or its run's
 // running Identity.
@@ -119,7 +119,7 @@ func (o *observer) RoundTrip(req *http.Request) (*http.Response, error) {
 			return nil, &notSentError{err: o.c.ChangedError(s, t.sentOn().AppVersion)}
 		}
 	}
-	if t.left && t.rec != nil {
+	if t.rec != nil {
 		t.rec.forwarded = true
 	}
 	t.left, t.charged = true, true

@@ -109,6 +109,30 @@ func TestObserveLostCASIsJudgedAgain(t *testing.T) {
 	}
 }
 
+// A lost CAS against a third version is judged again and stores the answer's own.
+func TestObserveLostCASToAnotherVersionStoresTheAnswer(t *testing.T) {
+	srv := httptest.NewServer(versioned(iv5, `[]`))
+	t.Cleanup(srv.Close)
+	c, err := New(srv.URL, masked.NewSecret("test-key"), Config{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(c.Close)
+	c.state.Store(&State{Epoch: 1, AppVersion: iv4})
+	d := &Detection{Identity: Identity{App: "Sonarr", AppVersion: iv4}, Epoch: 1}
+	var once atomic.Bool
+	c.afterCompare = func() {
+		if once.CompareAndSwap(false, true) {
+			storeFromOutside(c, "6.0.0.1")
+		}
+	}
+	var out any
+	c.GetJSON(t.Context(), d, "/api/v3/series", MaxListBytes, &out)
+	if s := c.State(); s.Epoch != 3 || s.AppVersion != iv5 || s.Path != "/api/v3/series" {
+		t.Errorf("State = %+v, want epoch 3 at %s from /api/v3/series", s, iv5)
+	}
+}
+
 type closeTracker struct {
 	io.Reader
 	closed atomic.Bool
