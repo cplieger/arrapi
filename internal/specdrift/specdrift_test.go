@@ -297,8 +297,9 @@ func TestMatchScores(t *testing.T) {
 	get := &pathItem{Get: &operation{}}
 	d := &Doc{contract: "x", Paths: map[string]*pathItem{
 		"/{id}": get, "{id}": get, "{p}/x": get, "/a/{x}": get, "/{y}/b": get,
+		"/b/x}": get, "/b/{y": get,
 	}}
-	for concrete, want := range map[string]string{"/41": "/{id}", "41": "{id}", "a/y": "", "/a/b": "/a/{x}"} {
+	for concrete, want := range map[string]string{"/41": "/{id}", "41": "{id}", "a/y": "", "/a/b": "/a/{x}", "/b/c": ""} {
 		if got, item := d.match(concrete); got != want || (item != nil) != (want != "") {
 			t.Errorf("match(%q) = (%q, %v), want %q", concrete, got, item, want)
 		}

@@ -256,3 +256,23 @@ func TestUnsentWitnessesTheConnection(t *testing.T) {
 		}
 	})
 }
+
+// A self-marked attempt whose header-less answer arrives after another header-less
+// store holds a mark that is no longer the State's, so its answer advances the epoch.
+func TestHeaderlessAnswerPastItsSelfMarkAdvances(t *testing.T) {
+	c, err := New("http://sonarr:8989", masked.NewSecret("test-key"), Config{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(c.Close)
+	c.state.Store(&State{Epoch: 3, Path: "/api/v3/tag"})
+	d := (&Detection{Identity: Identity{App: "Sonarr", AppVersion: iv4}, Epoch: 1}).UnderSelfMark(2)
+	tg := newTag("/api/v3/series", d, nil)
+	c.markHeaderless(tg)
+	if s := c.State(); s.Epoch != 4 || s.AppVersion != "" || s.Path != "/api/v3/series" {
+		t.Errorf("State = %+v, want epoch 4 with no version from /api/v3/series", s)
+	}
+	if tg.holdsSelfMark() {
+		t.Errorf("the attempt still holds self mark %d after a store past it", tg.selfMark)
+	}
+}

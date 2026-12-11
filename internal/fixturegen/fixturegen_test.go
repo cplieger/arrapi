@@ -887,9 +887,9 @@ func TestCheckFindsAPathAfterAnyBoundary(t *testing.T) {
 		})
 	}
 	words := titles(t, "東京/大阪", "東京/Zero", "Fate/Zero", "English / Japanese", "a /", "AC/DC",
-		`Season 01\x.mkv`, "Season 01/x.mkv", "/tv/folder-1/Season 01/x.mkv", "/movies/folder-1/x.mkv")
+		"v1./b", "a_/b", "a-/b", "a~/b", `Season 01\x.mkv`, "Season 01/x.mkv", "/tv/folder-1/Season 01/x.mkv", "/movies/folder-1/x.mkv")
 	if err := fixturegen.Check(words); err != nil {
-		t.Fatalf("Check refused a slash inside or between words, a relative path or a synthetic root: %v", err)
+		t.Fatalf("Check refused a slash inside or between words, after a name character, in a relative path or at a synthetic root: %v", err)
 	}
 }
 

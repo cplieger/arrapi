@@ -15,12 +15,12 @@ import (
 // that called client.Do owns every field but the two connection witnesses, which
 // net/http/httptrace may set from another goroutine.
 type tag struct {
-	det       *Detection      // a data request's or command's detection
-	run       *ProbeRun       // a probe's run
-	rec       *redirectRecord // the latest hop's 3xx, so a hop after the first finds it set
-	path      string          // the attempt's path as errors and the State carry it (attempt.shown)
-	admitted  uint64          // the epoch the send check admits the attempt at
-	selfMark  uint64          // the self mark the attempt holds, 0 for none; newTag and stored set admitted to it or clear it, so a set one equals admitted
+	det       *Detection // a data request's or command's detection
+	run       *ProbeRun  // a probe's run
+	rec       *redirectRecord
+	path      string // the attempt's path as errors and the State carry it (attempt.shown)
+	admitted  uint64 // the epoch the send check admits the attempt at
+	selfMark  uint64 // the self mark the attempt holds, 0 for none; newTag and stored set admitted to it or clear it, so a set one equals admitted
 	gotten    atomic.Bool
 	delivered atomic.Bool
 	left      bool // a request of the attempt was handed to the next RoundTripper

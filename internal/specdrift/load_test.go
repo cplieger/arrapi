@@ -1,6 +1,8 @@
 package specdrift
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -48,14 +50,26 @@ func (g *rawGitHub) requests() int {
 }
 
 // serve routes c's upstream and mirror URLs through http.DefaultTransport, which
-// Load's client uses, for the test's lifetime.
+// Load's client uses, for the test's lifetime, with c out of Load's cache on both
+// ends so a rerun in the same binary downloads again.
 func serve(t *testing.T, c *Contract, upstream, mirror []int) *rawGitHub {
 	t.Helper()
 	g := &rawGitHub{codes: map[string][]int{c.URL(): upstream, c.MirrorURL(): mirror}, hits: map[string]int{}}
 	saved := http.DefaultTransport
 	http.DefaultTransport = g
-	t.Cleanup(func() { http.DefaultTransport = saved })
+	forget(c)
+	t.Cleanup(func() {
+		http.DefaultTransport = saved
+		forget(c)
+	})
 	return g
+}
+
+func forget(c *Contract) {
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	delete(cache.docs, *c)
+	delete(cache.errs, *c)
 }
 
 // recordTB records Load's logs and fatal failures, ending the goroutine on Fatal as
@@ -132,4 +146,21 @@ func TestLoad(t *testing.T) {
 			}
 		})
 	})
+}
+
+// A download on a cancelled context sends its first attempt at once and no retry.
+func TestDownloadCancelledSendsOnlyTheFirstAttempt(t *testing.T) {
+	c := contract("download-cancelled")
+	g := serve(t, c, []int{500}, []int{500})
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	const downloads = 64
+	for range downloads {
+		if d, err := download(ctx, c.URL(), time.Second); d != nil || !errors.Is(err, context.Canceled) {
+			t.Fatalf("download = (%v, %v), want context.Canceled", d, err)
+		}
+	}
+	if n := g.requests(); n != downloads {
+		t.Errorf("%d cancelled downloads sent %d requests, want one each", downloads, n)
+	}
 }
