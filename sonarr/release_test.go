@@ -399,3 +399,31 @@ func TestGrabRefusesBadInputBeforeAnyRequest(t *testing.T) {
 		})
 	}
 }
+
+// The lowest id or limit each method takes passes its input check and is sent.
+func TestLowestValidInputIsSent(t *testing.T) {
+	for name, call := range map[string]func(*Client) error{
+		"MediaCover": func(c *Client) error {
+			_, _, err := c.MediaCover(t.Context(), 1, "poster.jpg", 1)
+			return err
+		},
+		"SeasonReleases":  func(c *Client) error { _, err := c.SeasonReleases(t.Context(), SeasonRef{SeriesID: 1}); return err },
+		"EpisodeReleases": func(c *Client) error { _, err := c.EpisodeReleases(t.Context(), 1); return err },
+		"Grab":            func(c *Client) error { return c.Grab(t.Context(), "g-1", 1) },
+		"SeriesSearch":    func(c *Client) error { _, err := c.SeriesSearch(t.Context(), 1); return err },
+		"EpisodeSearch":   func(c *Client) error { _, err := c.EpisodeSearch(t.Context(), []int{1}); return err },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake().sonarr4(v4)
+			err := call(newClient(t, f))
+			for _, refusal := range []error{errMediaCoverID, errMediaCoverLimit, errReleaseSeriesID, errReleaseEpisodeID, errGrabIndexer, errSearchSeriesID, errSearchEpisodes} {
+				if errors.Is(err, refusal) {
+					t.Fatalf("%s refused its lowest valid input: %v", name, err)
+				}
+			}
+			if len(f.requests()) == 0 {
+				t.Errorf("%s sent nothing", name)
+			}
+		})
+	}
+}

@@ -431,7 +431,7 @@ func TestCheckEndedContext(t *testing.T) {
 
 func TestCheckLeavesTheCallerPool(t *testing.T) {
 	tr := &idleCounter{RoundTripper: newFake().sonarr4(v4)}
-	if _, err := Check(t.Context(), fakeBase, testKey, WithHTTPClient(&http.Client{Transport: tr})); err != nil {
+	if _, err := Check(t.Context(), fakeBase, testKey, nil, WithHTTPClient(&http.Client{Transport: tr})); err != nil {
 		t.Fatal(err)
 	}
 	if n := tr.closed.Load(); n != 0 {

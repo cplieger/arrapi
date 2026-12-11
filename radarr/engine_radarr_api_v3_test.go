@@ -502,6 +502,8 @@ func TestRadarrIndexerFlags(t *testing.T) {
 		"null":                    {`null`, 0},
 		"unknown names":           {`["Unknown","0"]`, 0},
 		"an integer":              {`640`, 640},
+		"zero":                    {`0`, 0},
+		"nine":                    {`9`, 9},
 		"an integer's other bits": {`4097`, 1},
 		"other entries skipped":   {`[1,null,{},"Nuked","nuked"]`, FlagNuked},
 		"every name":              {`["G_Freeleech","G_Halfleech","G_DoubleUpload","PTP_Golden","PTP_Approved","G_Internal","AHD_Internal","G_Scene","G_Freeleech75","G_Freeleech25","AHD_UserRelease","Nuked"]`, 4095},
