@@ -63,6 +63,9 @@ func TestASCIIEqualFold(t *testing.T) {
 		{"Radarr", "Sonarr", false},
 		{"Sonar", "Sonarr", false},
 		{"Sonarr ", "Sonarr", false},
+		{"AZ", "az", true},
+		{"az", "AZ", true},
+		{"@[", "`{", false},
 	}
 	for _, tc := range tests {
 		t.Run(fmt.Sprintf("%q", tc.a), func(t *testing.T) {
@@ -82,6 +85,8 @@ func TestGeneration(t *testing.T) {
 		{"v3", 3, true},
 		{"v5", 5, true},
 		{"v123", 123, true},
+		{"v9", 9, true},
+		{"v10", 10, true},
 		{"v", 0, false},
 		{"v0", 0, false},
 		{"v05", 0, false},
@@ -89,6 +94,8 @@ func TestGeneration(t *testing.T) {
 		{"V5", 0, false},
 		{"../x", 0, false},
 		{"v5 ", 0, false},
+		{"v-1", 0, false},
+		{"v+1", 0, false},
 		{"5", 0, false},
 		{"", 0, false},
 	}

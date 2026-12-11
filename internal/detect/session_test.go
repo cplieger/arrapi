@@ -319,3 +319,24 @@ func TestAdmitPinNamesTheRefusedDetection(t *testing.T) {
 		})
 	}
 }
+
+func TestSessionCheck(t *testing.T) {
+	t.Run("a detection", func(t *testing.T) {
+		f := newFake()
+		serveSonarr4(f, v4)
+		d, err := newSession(newClient(t, f, transport.Config{})).Check(t.Context())
+		if err != nil || d == nil || d.API != arrapi.APIv3 {
+			t.Fatalf("Check = (%+v, %v), want the API v3 detection", d, err)
+		}
+	})
+	t.Run("a failure", func(t *testing.T) {
+		f := newFake()
+		serveSonarr4(f, v4)
+		f.on("GET /api/v3/system/status", ans(401, v4, ""))
+		d, err := newSession(newClient(t, f, transport.Config{})).Check(t.Context())
+		ce, ok := errors.AsType[*arrapi.CheckError](err)
+		if d != nil || !ok || ce.Reason != arrapi.CheckKey {
+			t.Fatalf("Check = (%+v, %v), want a CheckKey *arrapi.CheckError", d, err)
+		}
+	})
+}

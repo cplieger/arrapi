@@ -153,9 +153,10 @@ func TestDetectRefusesAnnouncedAPIv5Blocked(t *testing.T) {
 
 func TestDetectProxyHidesAPI(t *testing.T) {
 	hidden := map[string]step{
-		"404 without the header": ans(404, "", "not found"),
-		"a landing page":         ans(200, "", "<!doctype html><title>proxy</title>"),
-		"JSON without current":   ans(200, v4, `{"deprecated":[]}`),
+		"404 without the header":           ans(404, "", "not found"),
+		"a landing page":                   ans(200, "", "<!doctype html><title>proxy</title>"),
+		"JSON without current":             ans(200, v4, `{"deprecated":[]}`),
+		"current in JSON of another shape": ans(200, v4, `{"current":"v3","deprecated":"none"}`),
 	}
 	for name, api := range hidden {
 		t.Run(name+" then Sonarr v4 (API v3)", func(t *testing.T) {

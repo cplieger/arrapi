@@ -58,6 +58,7 @@ func TestClassify(t *testing.T) {
 		{notAPI("application/jsonp", syntax), "cut, a JSON-like type", arrapi.CheckNotArrAPI},
 		{notAPI("application/json+xml", syntax), "cut, json not the suffix", arrapi.CheckNotArrAPI},
 		{notAPI("+json", syntax), "cut, a bare suffix", arrapi.CheckNotArrAPI},
+		{notAPI("application/+json", syntax), "cut, a suffix without a subtype name", arrapi.CheckNotArrAPI},
 		{notAPI("application/json", shape), "JSON of another shape", arrapi.CheckNotArrAPI},
 		{notAPI("application/json", nil), "a decode error without a cause", arrapi.CheckNotArrAPI},
 		{&arrapi.UnsupportedAPIError{Reason: arrapi.ReasonNotAPI}, "a status without appName", arrapi.CheckNotArrAPI},

@@ -625,6 +625,12 @@ func TestAttemptLoopRecords(t *testing.T) {
 			t.Errorf("recovery records = %v", got)
 		}
 	})
+	t.Run("a first-attempt success logs no recovery", func(t *testing.T) {
+		rec := read(t, 3, false, nil, rOK())
+		if got := rec.find("arrapi succeeded after retry"); len(got) != 0 {
+			t.Errorf("recovery records = %v, want none", got)
+		}
+	})
 	t.Run("exhaustion at Warn above a budget of 1", func(t *testing.T) {
 		r := rHeadered(503, transport.NextRetry)
 		rec := read(t, 3, false, nil, r, r, r)
