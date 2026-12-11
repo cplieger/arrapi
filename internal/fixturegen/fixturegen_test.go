@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -535,7 +536,7 @@ func TestCheck(t *testing.T) {
 		"v4/history-since.json": []byte(`[{"date":"2001-01-01T02:00:00Z","id":1,"eventType":"grabbed"}]`),
 		"v5/history-since.json": []byte(`[{"date":"2001-01-01T02:00:00Z","data":{"guid":"guid-1","indexer":"indexer-1","nzbInfoUrl":"infourl-1",
 			"releaseSource":"Rss","message":"message-1","arrapiUnknownField":"text-1"}},{"date":"2001-01-01T03:00:00Z","data":null}]`),
-		"v4/files.json":         []byte(`[{"size":0,"path":"/tv/folder-1/Season 01/x.mkv"},{"size":1003000000,"path":"/movies/folder-1/x.mkv"}]`),
+		"v4/files.json":         []byte(`[{"size":0,"path":"/tv/folder-1/Season 01/x.mkv"},{"size":1003000000,"path":"/movies/folder-1/x.mkv"},{"size":9223372036000000000}]`),
 		"v4/series.json":        []byte(`[{"title":"Fate/Zero","relativePath":"Season 01/x.mkv","audioLanguages":"English / Japanese","t":"a /"}]`),
 		"v4/series-404.headers": []byte("X-Application-Version: 4.0.20.3014\n"),
 		"v5/missing.headers":    []byte(""),
@@ -544,20 +545,23 @@ func TestCheck(t *testing.T) {
 		t.Fatalf("Check refused clean fixtures: %v", err)
 	}
 	bad := map[string]map[string][]byte{
-		"planted URL":         {"v4/series.json": []byte(`[{"title":"http://host.invalid"}]`)},
-		"real-looking date":   {"v4/history-since.json": []byte(`[{"date":"2026-10-16T12:00:00Z"}]`)},
-		"extra status field":  {"v4/system-status.json": []byte(`{"appName":"Sonarr","version":"4.0","instanceName":"x"}`)},
-		"history data":        {"v4/history-since.json": []byte(`[{"date":"2001-01-01T00:00:00Z","data":{"downloadUrl":"x"}}]`)},
-		"history data hash":   {"v4/history-since.json": []byte(`[{"date":"2001-01-01T00:00:00Z","data":{"torrentInfoHash":"x"}}]`)},
-		"history data array":  {"v4/history-since.json": []byte(`[{"date":"2001-01-01T00:00:00Z","data":["x"]}]`)},
-		"history data string": {"v4/history-since.json": []byte(`[{"date":"2001-01-01T00:00:00Z","data":"x"}]`)},
-		"non-synthetic size":  {"v4/files.json": []byte(`[{"size":1234567}]`)},
-		"absolute path":       {"v4/files.json": []byte(`[{"path":"/data/x.mkv"}]`)},
-		"40-hex":              {"v4/files.json": []byte(`[{"sceneName":"x-0123456789abcdef0123456789abcdef01234567"}]`)},
-		"extra header line":   {"v4/series-404.headers": []byte("X-Application-Version: 4.0\nServer: Kestrel\n")},
-		"unexpected file":     {"v4/notes.txt": []byte("x")},
-		"not JSON":            {"v4/series.json": []byte(`{`)},
-		"real date as string": {"v4/series.json": []byte(`[{"date":"2026-10-16"}]`)},
+		"planted URL":               {"v4/series.json": []byte(`[{"title":"http://host.invalid"}]`)},
+		"real-looking date":         {"v4/history-since.json": []byte(`[{"date":"2026-10-16T12:00:00Z"}]`)},
+		"extra status field":        {"v4/system-status.json": []byte(`{"appName":"Sonarr","version":"4.0","instanceName":"x"}`)},
+		"history data":              {"v4/history-since.json": []byte(`[{"date":"2001-01-01T00:00:00Z","data":{"downloadUrl":"x"}}]`)},
+		"history data hash":         {"v4/history-since.json": []byte(`[{"date":"2001-01-01T00:00:00Z","data":{"torrentInfoHash":"x"}}]`)},
+		"history data array":        {"v4/history-since.json": []byte(`[{"date":"2001-01-01T00:00:00Z","data":["x"]}]`)},
+		"history data string":       {"v4/history-since.json": []byte(`[{"date":"2001-01-01T00:00:00Z","data":"x"}]`)},
+		"non-synthetic size":        {"v4/files.json": []byte(`[{"size":1234567}]`)},
+		"size off the step":         {"v4/files.json": []byte(`[{"size":1000000001}]`)},
+		"path after a word":         {"v4/series.json": []byte(`[{"title":"Fate/Zero /config/x"}]`)},
+		"path after a spaced slash": {"v4/series.json": []byte(`[{"title":"English / Japanese /config/x"}]`)},
+		"absolute path":             {"v4/files.json": []byte(`[{"path":"/data/x.mkv"}]`)},
+		"40-hex":                    {"v4/files.json": []byte(`[{"sceneName":"x-0123456789abcdef0123456789abcdef01234567"}]`)},
+		"extra header line":         {"v4/series-404.headers": []byte("X-Application-Version: 4.0\nServer: Kestrel\n")},
+		"unexpected file":           {"v4/notes.txt": []byte("x")},
+		"not JSON":                  {"v4/series.json": []byte(`{`)},
+		"real date as string":       {"v4/series.json": []byte(`[{"date":"2026-10-16"}]`)},
 	}
 	for name, files := range bad {
 		t.Run(name, func(t *testing.T) {
@@ -603,6 +607,13 @@ func TestSampleCoversEveryKind(t *testing.T) {
 	}
 	if got := fixturegen.Sample(recs, "eventType", 10); len(got) != len(recs) {
 		t.Fatalf("Sample under the bound kept %d of %d", len(got), len(recs))
+	}
+}
+
+func TestSampleKeepsOnlyLimitKinds(t *testing.T) {
+	recs := decode(t, `[{"id":1,"eventType":"a"},{"id":2,"eventType":"b"},{"id":3,"eventType":"c"},{"id":4,"eventType":"d"}]`).([]any)
+	if got, want := render(t, fixturegen.Sample(recs, "eventType", 2)), `[{"eventType":"a","id":1},{"eventType":"b","id":2}]`; got != want {
+		t.Fatalf("Sample\n got %s\nwant %s", got, want)
 	}
 }
 
@@ -695,8 +706,9 @@ func TestGetErrorChecksTheHeaderItExpects(t *testing.T) {
 	if err != nil || a.Code != 404 || a.AppVersion != "4.0.20.3014" || render(t, a.Body) != `{"title":"Not Found","traceId":"00-x"}` {
 		t.Fatalf("GetError = %+v, %v", a, err)
 	}
-	if _, err := fixturegen.GetError(ctx, tc, d, "/api/v3/series/9", false); err == nil {
-		t.Fatal("GetError accepted a header its step did not expect")
+	_, err = fixturegen.GetError(ctx, tc, d, "/api/v3/series/9", false)
+	if want := "fixturegen: /api/v3/series/9: X-Application-Version present is true, the recording expects false"; err == nil || err.Error() != want {
+		t.Fatalf("GetError = %v, want %q", err, want)
 	}
 	if _, err := fixturegen.GetError(ctx, tc, d, "/api/v3/tag", true); err == nil {
 		t.Fatal("GetError accepted a success")
@@ -895,5 +907,197 @@ func TestCheckRefusesAHandEditedErrorMessage(t *testing.T) {
 				t.Fatalf("Check = %v, want it to name %q", err, want)
 			}
 		})
+	}
+}
+
+func count(list []string, s string) int {
+	n := 0
+	for _, x := range list {
+		if x == s {
+			n++
+		}
+	}
+	return n
+}
+
+func refusal(t *testing.T, r *fixturegen.Recording) []string {
+	t.Helper()
+	root := t.TempDir()
+	_, err := r.Write(root)
+	refused, ok := errors.AsType[*fixturegen.RefusedError](err)
+	if !ok {
+		t.Fatalf("Write = %v, want a *RefusedError", err)
+	}
+	if len(readTree(t, root)) != 0 {
+		t.Fatal("a refused recording wrote files")
+	}
+	return refused.Findings
+}
+
+// Each scan rule is one finding per file however many values it matches, and a file
+// added twice stops neither the files after it nor their scans.
+func TestWriteFindingsPerFile(t *testing.T) {
+	t.Run("one finding per rule", func(t *testing.T) {
+		r := plantedRecording(t)
+		r.Secret(func(s string) bool { return strings.Contains(s, "k-one") })
+		r.Secret(func(s string) bool { return strings.Contains(s, "k-two") })
+		r.Private("first-instance", "second-instance")
+		r.AddJSON("a/title.json", map[string]any{"title": "k-one k-two first-instance second-instance " +
+			"1234567 " + plantedSize + " 2026-10-01T10:00:00Z " + plantedDate}, reflect.TypeFor[series]())
+		findings := refusal(t, r)
+		for _, rule := range []string{"holds a secret", "holds a deployment string", "holds a real file size", "holds a real history time"} {
+			if n := count(findings, "a/title.json: "+rule); n != 1 {
+				t.Errorf("%q found %d times, want once: %q", rule, n, findings)
+			}
+		}
+	})
+	t.Run("a file added twice", func(t *testing.T) {
+		r := plantedRecording(t)
+		r.Secret(func(s string) bool { return strings.Contains(s, "k-one") })
+		r.AddJSON("a/dup.json", decode(t, `[{"id": 3}]`), reflect.TypeFor[[]tag]())
+		r.AddJSON("a/dup.json", decode(t, `[{"id": 3}]`), reflect.TypeFor[[]tag]())
+		r.AddJSON("a/z.json", map[string]any{"title": "k-one"}, reflect.TypeFor[series]())
+		findings := refusal(t, r)
+		if count(findings, "a/dup.json: added twice") != 1 || count(findings, "a/z.json: holds a secret") != 1 {
+			t.Errorf("findings = %q, want the duplicate and the later file's secret", findings)
+		}
+	})
+}
+
+// A private string of 8 bytes or more is refused anywhere in a file, in its JSON
+// escaped form too.
+func TestWriteRefusesALongPrivateStringInsideText(t *testing.T) {
+	for _, p := range []string{"abcdefgh", `inst"name`} {
+		t.Run(p, func(t *testing.T) {
+			r := plantedRecording(t)
+			r.Private(p)
+			r.AddJSON("a/title.json", map[string]any{"title": "see " + p + " here"}, reflect.TypeFor[series]())
+			if findings := refusal(t, r); count(findings, "a/title.json: holds a deployment string") != 1 {
+				t.Errorf("findings = %q, want the private string", findings)
+			}
+		})
+	}
+}
+
+// A file's folder is its path with the relative path cut off, else the path's
+// directory; the files of one folder share its pseudonym, and a member the answer
+// lacks stays absent.
+func TestWriteNamesFoldersByTheirFiles(t *testing.T) {
+	r := fixturegen.NewRecording(rules)
+	r.AddJSON("a/files.json", decode(t, `[
+		{"id": 1, "relativePath": "Season 01/a.mkv", "path": "/media/tv/Show/Season 01/a.mkv"},
+		{"id": 2, "relativePath": "Season 02/b.mkv", "path": "/media/tv/Show/Season 02/b.mkv"},
+		{"id": 3, "relativePath": "renamed-c.mkv", "path": "/media/tv/Other/c.mkv"},
+		{"id": 4, "relativePath": "renamed-d.mkv", "path": "/media/tv/Other/d.mkv"},
+		{"id": 5}]`), reflect.TypeFor[[]file]())
+	fs := list(t, written(t, r)["a/files.json"])
+	var paths []any
+	for _, f := range fs[:4] {
+		paths = append(paths, f["path"])
+	}
+	want := []any{"/tv/folder-2/episode-file-1.mkv", "/tv/folder-2/episode-file-2.mkv",
+		"/tv/folder-1/episode-file-3.mkv", "/tv/folder-1/episode-file-4.mkv"}
+	if !slices.Equal(paths, want) {
+		t.Errorf("paths = %q, want %q", paths, want)
+	}
+	for _, member := range []string{"path", "relativePath"} {
+		if v, ok := fs[4][member]; ok {
+			t.Errorf("a file without %s was written with %s %v", member, member, v)
+		}
+	}
+}
+
+// Only an ID rule's id owns the counts its object encloses.
+func TestWriteCountsFilesOnlyUnderAnIDOwner(t *testing.T) {
+	type owner struct {
+		Statistics stats `json:"statistics"`
+		ID         int   `json:"id"`
+	}
+	r := fixturegen.NewRecording(fixturegen.Rules{
+		reflect.TypeFor[owner](): {"id": {Kind: fixturegen.Size, Role: "series"}},
+		reflect.TypeFor[stats](): {"episodeFileCount": {Kind: fixturegen.FileCount, Role: "series"}},
+	})
+	r.AddJSON("a/owner.json", decode(t, `{"id": 7, "statistics": {"episodeFileCount": 3}}`), reflect.TypeFor[owner]())
+	r.Carries("a", 7, 5)
+	var got owner
+	if err := json.Unmarshal([]byte(written(t, r)["a/owner.json"]), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Statistics.EpisodeFileCount != 1 {
+		t.Errorf("episodeFileCount = %d, want 1: a Size id owns nothing", got.Statistics.EpisodeFileCount)
+	}
+}
+
+// A directory the stale check cannot read stops Write before it writes any file.
+func TestWriteStopsWhenTheStaleCheckFails(t *testing.T) {
+	r := fixturegen.NewRecording(rules)
+	r.AddJSON("a/tags.json", decode(t, `[{"id": 3}]`), reflect.TypeFor[[]tag]())
+	r.AddJSON(strings.Repeat("b", 300)+"/tags.json", decode(t, `[{"id": 4}]`), reflect.TypeFor[[]tag]())
+	root := t.TempDir()
+	if _, err := r.Write(root); err == nil {
+		t.Fatal("Write succeeded with a top-level name no file system holds")
+	}
+	if got := readTree(t, root); len(got) != 0 {
+		t.Fatalf("Write wrote %q before failing", slices.Sorted(maps.Keys(got)))
+	}
+}
+
+func TestProjectRefusesAMapAndKeepsAnArray(t *testing.T) {
+	type doc struct {
+		M map[string]int `json:"m"`
+		A [2]int         `json:"a"`
+	}
+	_, err := fixturegen.Project(decode(t, `{"m": {"x": 1}}`), reflect.TypeFor[doc]())
+	if want := "fixturegen: member m: a map, which fixturegen does not project"; err == nil || err.Error() != want {
+		t.Errorf("Project(map) = %v, want %q", err, want)
+	}
+	if got, want := render(t, project(t, decode(t, `{"a": [1, 2]}`), reflect.TypeFor[doc]())), `{"a":[1,2],"arrapiUnknownField":1}`; got != want {
+		t.Errorf("Project(array) = %s, want %s", got, want)
+	}
+}
+
+// A Reader adds each answer it read; its first failure stops every later call, which
+// sends nothing and adds nothing.
+func TestReaderStopsAtItsFirstFailure(t *testing.T) {
+	var sent atomic.Int32
+	h := sonarr4(server{
+		"/api/v3/series":   {"4.0.20.3014", `[{"id":7,"title":"T"}]`, 200},
+		"/api/v3/series/9": {"4.0.20.3014", `{"message":"m"}`, 404},
+		"/api/v3/series/8": {"4.0.20.3014", ``, 404},
+	})
+	tc, d := detection(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sent.Add(1)
+		h.ServeHTTP(w, r)
+	}))
+	ctx := t.Context()
+	rec := fixturegen.NewRecording(rules)
+	r := fixturegen.NewReader(rec, tc, d, "a")
+	l := r.List(ctx, "/api/v3/series")
+	r.Add("series.json", l, reflect.TypeFor[[]series]())
+	if obj := r.Find(l, "id", 7); obj == nil || obj["title"] != "T" {
+		t.Fatalf("Find = %v", obj)
+	}
+	r.Error(ctx, "series-9", "/api/v3/series/9", true)
+	r.Error(ctx, "series-8", "/api/v3/series/8", true)
+	if r.Err != nil {
+		t.Fatalf("Err = %v", r.Err)
+	}
+	if obj := r.Find(l, "id", 99); obj != nil || r.Err == nil || r.Err.Error() != "fixturegen: a: no item has id 99" {
+		t.Fatalf("Find(99) = %v, Err = %v", obj, r.Err)
+	}
+	failed, before := r.Err, sent.Load()
+	if r.Get(ctx, "/api/v3/series", transport.MaxListBytes) != nil || r.List(ctx, "/api/v3/series") != nil ||
+		r.Read(ctx, "late.json", "/api/v3/series", transport.MaxListBytes, reflect.TypeFor[[]series]()) != nil ||
+		r.Find(l, "id", 7) != nil {
+		t.Error("a failed Reader returned an answer")
+	}
+	r.Error(ctx, "series-8b", "/api/v3/series/8", true)
+	r.Add("late2.json", l, reflect.TypeFor[[]series]())
+	if sent.Load() != before || r.Err != failed {
+		t.Errorf("a failed Reader sent %d requests, Err = %v", sent.Load()-before, r.Err)
+	}
+	got := slices.Sorted(maps.Keys(written(t, rec)))
+	if want := []string{"a/series-8.headers", "a/series-9.headers", "a/series-9.json", "a/series.json"}; !slices.Equal(got, want) {
+		t.Errorf("files = %q, want %q", got, want)
 	}
 }

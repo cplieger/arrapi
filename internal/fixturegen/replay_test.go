@@ -85,11 +85,21 @@ func TestReplayServesTheRecordedAnswers(t *testing.T) {
 			t.Errorf("GET %s = %+v, want %+v", tc.uri, got, tc.want)
 		}
 	}
+	for uri, want := range map[string]string{"/api/v3/series?x=1": "application/json", "/api/v5/system/status": ""} {
+		resp, err := http.Get(srv.URL + uri)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if got := resp.Header.Get("Content-Type"); got != want {
+			t.Errorf("GET %s Content-Type = %q, want %q", uri, got, want)
+		}
+	}
 	if got, want := p.Misses(), []string{"GET /api/v3/series", "GET /api/v3/series?x=2"}; !slices.Equal(got, want) {
 		t.Errorf("Misses = %q, want %q", got, want)
 	}
-	if got := p.Requests(); len(got) != 8 || got[0] != "GET /api/v3/system/status" || got[7] != "GET /api/v3/series?x=2" {
-		t.Errorf("Requests = %q, want the 8 requests in arrival order", got)
+	if got := p.Requests(); len(got) != 10 || got[0] != "GET /api/v3/system/status" || got[7] != "GET /api/v3/series?x=2" {
+		t.Errorf("Requests = %q, want the 10 requests in arrival order", got)
 	}
 }
 

@@ -381,9 +381,6 @@ func Find(list []any, member string, want int64) (map[string]any, bool) {
 // Sample keeps at most limit items of list, in their order: the first item of each
 // distinct member value, then the earliest of the rest.
 func Sample(list []any, member string, limit int) []any {
-	if len(list) <= limit {
-		return list
-	}
 	keep := make([]bool, len(list))
 	seen := map[string]bool{}
 	n := 0
@@ -395,15 +392,12 @@ func Sample(list []any, member string, limit int) []any {
 		}
 	}
 	for i := range list {
-		if n == limit {
-			break
-		}
-		if !keep[i] {
+		if !keep[i] && n < limit {
 			keep[i] = true
 			n++
 		}
 	}
-	out := make([]any, 0, limit)
+	out := make([]any, 0, n)
 	for i, item := range list {
 		if keep[i] {
 			out = append(out, item)

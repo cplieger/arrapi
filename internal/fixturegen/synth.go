@@ -344,11 +344,7 @@ func (s *synth) counts() map[string]int {
 
 // privateStrings are the real strings the run replaced.
 func (s *synth) privateStrings() []string {
-	n := 0
-	for _, m := range s.pseudo {
-		n += len(m)
-	}
-	out := make([]string, 0, n)
+	var out []string
 	for _, m := range s.pseudo {
 		out = append(out, slices.Collect(maps.Keys(m))...)
 	}
