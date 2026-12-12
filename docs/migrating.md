@@ -20,7 +20,7 @@ if pce, ok := httpclient.ProxyConnectErrorOf(err); ok && pce.ProxyConnectReason(
 }
 ```
 
-A SOCKS5 proxy's refusal, and an `http` proxy that closes the connection before it answers the `CONNECT`, are an `*httpclient.ProxyConnectError` too, where they read `transport failure` and `unexpected EOF`. A SOCKS5 proxy failing on its side is now retried within the call's attempts. This reaches a caller that told those failures apart by their text.
+A SOCKS5 proxy's refusal, and an `http` proxy that closes the connection before it answers the `CONNECT`, are an `*httpclient.ProxyConnectError` too, where they read `transport failure` and `unexpected EOF`. A SOCKS5 proxy failing on its side, or closing the connection during its handshake, is now retried within the call's attempts. This reaches a caller that told those failures apart by their text.
 
 Check: point `WithProxy` at a proxy that answers `CONNECT` with 407 and expect `httpclient.ProxyAuthRequired`.
 
