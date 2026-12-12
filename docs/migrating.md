@@ -2,6 +2,28 @@
 
 This page lists, newest first, what each major version and each dev release asks of a caller. It is not a history of the lane: a dev release that asks nothing of a caller has no section here. Pin one exact dev tag of `github.com/cplieger/arrapi/v4`, and read every section above your current pin before you move it.
 
+## Upgrading from v4.0.0-dev.12
+
+### A proxy reason is a typed constant
+
+`ProxyConnectReason()` on the `*httpclient.ProxyConnectError` returns the type `httpclient.ProxyConnectReason`, where it returned a `string`, so a comparison with a string literal no longer compiles. Compare with the constants, and call `String()` where you need the label, which is unchanged.
+
+```go
+// Before.
+if pce, ok := httpclient.ProxyConnectErrorOf(err); ok && pce.ProxyConnectReason() == "proxy_auth_required" {
+	return errProxyLogin
+}
+
+// Now.
+if pce, ok := httpclient.ProxyConnectErrorOf(err); ok && pce.ProxyConnectReason() == httpclient.ProxyAuthRequired {
+	return errProxyLogin
+}
+```
+
+A SOCKS5 proxy's refusal, and an `http` proxy that closes the connection before it answers the `CONNECT`, are an `*httpclient.ProxyConnectError` too, where they read `transport failure` and `unexpected EOF`. A SOCKS5 proxy failing on its side is now retried within the call's attempts. This reaches a caller that told those failures apart by their text.
+
+Check: point `WithProxy` at a proxy that answers `CONNECT` with 407 and expect `httpclient.ProxyAuthRequired`.
+
 ## Upgrading from v4.0.0-dev.10
 
 ### A refused proxy tunnel is typed

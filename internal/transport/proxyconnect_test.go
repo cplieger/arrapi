@@ -3,6 +3,7 @@ package transport_test
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -51,13 +52,13 @@ func proxiedClient(t *testing.T, key string, proxy *url.URL) *transport.Client {
 // text, which keeps neither the type nor the verdict from the caller.
 func TestRefusedTunnelIsTyped(t *testing.T) {
 	tests := []struct {
-		reason string
+		reason httpclient.ProxyConnectReason
 		code   int
 		next   transport.Next
 	}{
-		{"proxy_auth_required", http.StatusProxyAuthRequired, transport.NextDone},
-		{"proxy_refused", http.StatusForbidden, transport.NextDone},
-		{"proxy_unavailable", http.StatusServiceUnavailable, transport.NextRetry},
+		{httpclient.ProxyAuthRequired, http.StatusProxyAuthRequired, transport.NextDone},
+		{httpclient.ProxyRefused, http.StatusForbidden, transport.NextDone},
+		{httpclient.ProxyUnavailable, http.StatusServiceUnavailable, transport.NextRetry},
 	}
 	for _, key := range []string{testKeyText, "proxy"} {
 		for _, tc := range tests {
@@ -107,5 +108,112 @@ func TestProxyDialCauseRendersNoKey(t *testing.T) {
 	}
 	if !errors.Is(res.Err, syscall.ECONNREFUSED) || !httpclient.IsTransient(res.Err) || res.Next != transport.NextRetry {
 		t.Errorf("Err = %q, Next = %v, want ECONNREFUSED reachable, transient and retried", res.Err, res.Next)
+	}
+}
+
+// hangUpProxy is a forward proxy that takes the CONNECT and closes the connection
+// before it answers.
+func hangUpProxy(t *testing.T) *url.URL {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		conn, _, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			t.Errorf("hijack: %v", err)
+			return
+		}
+		_ = conn.Close()
+	}))
+	t.Cleanup(srv.Close)
+	return &url.URL{Scheme: "http", Host: srv.Listener.Addr().String(), User: url.UserPassword(proxyUser, proxyPass)}
+}
+
+// socksProxy is a SOCKS5 proxy that asks for the login and answers each connection
+// with reply: 0 refuses the login, any other value is the CONNECT reply code.
+func socksProxy(t *testing.T, reply byte) *url.URL {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go socksAnswer(conn, reply)
+		}
+	}()
+	return &url.URL{Scheme: "socks5", Host: ln.Addr().String(), User: url.UserPassword(proxyUser, proxyPass)}
+}
+
+// socksAnswer reads the RFC 1928 greeting and RFC 1929 login, then refuses the login
+// or replies with reply to the CONNECT, which names a host name (address type 03).
+func socksAnswer(conn net.Conn, reply byte) {
+	defer func() { _ = conn.Close() }()
+	read := func(n int) []byte {
+		b := make([]byte, n)
+		if _, err := io.ReadFull(conn, b); err != nil {
+			return nil
+		}
+		return b
+	}
+	write := func(b ...byte) { _, _ = conn.Write(b) }
+	hello := read(2)
+	if hello == nil || read(int(hello[1])) == nil {
+		return
+	}
+	write(5, 2)
+	login := read(2)
+	if login == nil || read(int(login[1])) == nil {
+		return
+	}
+	passLen := read(1)
+	if passLen == nil || read(int(passLen[0])) == nil {
+		return
+	}
+	if reply == 0 {
+		write(1, 1)
+		return
+	}
+	write(1, 0)
+	req := read(5)
+	if req == nil || read(int(req[4])+2) == nil {
+		return
+	}
+	write(5, reply, 0, 1, 0, 0, 0, 0, 0, 0)
+}
+
+// TestProxyFailureBeforeTheTunnelIsTyped: a proxy that hangs up after the CONNECT and
+// a SOCKS5 proxy's refusal are httpclient's *ProxyConnectError, retried only when the
+// proxy failed on its side, and their text names neither the proxy nor its login.
+func TestProxyFailureBeforeTheTunnelIsTyped(t *testing.T) {
+	tests := []struct {
+		name   string
+		proxy  func(*testing.T) *url.URL
+		reason httpclient.ProxyConnectReason
+		next   transport.Next
+	}{
+		{"http hang-up", hangUpProxy, httpclient.ProxyDialFailed, transport.NextRetry},
+		{"socks login refused", func(t *testing.T) *url.URL { return socksProxy(t, 0) }, httpclient.ProxyAuthRequired, transport.NextDone},
+		{"socks connection refused", func(t *testing.T) *url.URL { return socksProxy(t, 5) }, httpclient.ProxyUnavailable, transport.NextRetry},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			proxy := tc.proxy(t)
+			var out any
+			res := proxiedClient(t, testKeyText, proxy).GetJSON(t.Context(), &transport.Detection{}, "/api/v3/series", transport.MaxListBytes, &out)
+			if res.Err == nil {
+				t.Fatal("a failed tunnel returned no error")
+			}
+			if pce, ok := httpclient.ProxyConnectErrorOf(res.Err); !ok || pce.ProxyConnectReason() != tc.reason {
+				t.Errorf("ProxyConnectErrorOf(%q) = %v, %v, want reason %s", res.Err, pce, ok, tc.reason)
+			}
+			if res.Verdict != transport.VerdictTransport || res.Next != tc.next {
+				t.Errorf("Verdict, Next = %v, %v, want %v, %v", res.Verdict, res.Next, transport.VerdictTransport, tc.next)
+			}
+			assertNoNeedle(t, "Error()", res.Err.Error(), testKeyText, proxy.Host, proxyUser, proxyPass)
+		})
 	}
 }
