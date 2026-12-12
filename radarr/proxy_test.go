@@ -8,12 +8,15 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/go/httpclient/v2"
 )
 
 // forwardProxy is an HTTP forward proxy that answers every request with h itself,
@@ -183,4 +186,60 @@ func TestWithProxyBesideWithHTTPClient(t *testing.T) {
 		}
 		c.Close()
 	})
+}
+
+// TestWithProxyTypesARefusedTunnel: a proxy that refuses the tunnel to an https base
+// URL fails the call with httpclient's *ProxyConnectError, which names neither the
+// proxy, its login nor its answer, and only a 5xx refusal is sent again.
+func TestWithProxyTypesARefusedTunnel(t *testing.T) {
+	tests := []struct {
+		reason    string
+		code      int
+		transient bool
+	}{
+		{"proxy_auth_required", http.StatusProxyAuthRequired, false},
+		{"proxy_refused", http.StatusForbidden, false},
+		{"proxy_unavailable", http.StatusServiceUnavailable, true},
+	}
+	for _, tc := range tests {
+		t.Run(strconv.Itoa(tc.code), func(t *testing.T) {
+			var connects atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodConnect {
+					connects.Add(1)
+				}
+				w.WriteHeader(tc.code)
+			}))
+			t.Cleanup(srv.Close)
+			proxy, err := url.Parse(srv.URL)
+			if err != nil {
+				t.Fatalf("parse proxy URL: %v", err)
+			}
+			proxy.User = url.UserPassword("proxy-user", "proxy-pass-91c2")
+			c, err := New("https://radarr.test", testKey, WithProxy(http.ProxyURL(proxy)), WithMaxAttempts(3),
+				WithBaseDelay(time.Millisecond), WithLogger(slog.New(slog.DiscardHandler)))
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			t.Cleanup(c.Close)
+			_, err = c.Movies(t.Context())
+			if err == nil {
+				t.Fatal("Movies succeeded through a proxy that refuses every tunnel")
+			}
+			if pce, ok := httpclient.ProxyConnectErrorOf(err); !ok || pce.ProxyConnectReason() != tc.reason {
+				t.Errorf("ProxyConnectErrorOf(%q) = %v, %v, want reason %s", err, pce, ok, tc.reason)
+			}
+			for _, s := range []string{proxy.Host, "proxy-user", "proxy-pass-91c2", http.StatusText(tc.code)} {
+				if strings.Contains(err.Error(), s) {
+					t.Errorf("Error() = %q holds %q", err, s)
+				}
+			}
+			if got := httpclient.IsTransient(err); got != tc.transient {
+				t.Errorf("IsTransient = %v, want %v", got, tc.transient)
+			}
+			if n := connects.Load(); (n > 1) != tc.transient || n == 0 {
+				t.Errorf("the proxy saw %d CONNECTs, want one, or several for a transient refusal", n)
+			}
+		})
+	}
 }
