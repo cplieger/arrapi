@@ -160,8 +160,9 @@ func (c *Client) treeRendersKey(err error) bool {
 	return c.treeRendersKey(errors.Unwrap(err))
 }
 
-// proxyDialCause is the *net.OpError behind a dial-side *httpclient.ProxyConnectError,
-// which its As reaches and no Unwrap does; nil for a refused CONNECT.
+// proxyDialCause is the *net.OpError behind a dial-side or SOCKS5
+// *httpclient.ProxyConnectError, which its As reaches and no Unwrap does; nil for a
+// refused CONNECT answer.
 func proxyDialCause(pce *httpclient.ProxyConnectError) error {
 	if op, ok := errors.AsType[*net.OpError](pce); ok {
 		return op

@@ -193,13 +193,13 @@ func TestWithProxyBesideWithHTTPClient(t *testing.T) {
 // proxy, its login nor its answer, and only a 5xx refusal is sent again.
 func TestWithProxyTypesARefusedTunnel(t *testing.T) {
 	tests := []struct {
-		reason    string
+		reason    httpclient.ProxyConnectReason
 		code      int
 		transient bool
 	}{
-		{"proxy_auth_required", http.StatusProxyAuthRequired, false},
-		{"proxy_refused", http.StatusForbidden, false},
-		{"proxy_unavailable", http.StatusServiceUnavailable, true},
+		{httpclient.ProxyAuthRequired, http.StatusProxyAuthRequired, false},
+		{httpclient.ProxyRefused, http.StatusForbidden, false},
+		{httpclient.ProxyUnavailable, http.StatusServiceUnavailable, true},
 	}
 	for _, tc := range tests {
 		t.Run(strconv.Itoa(tc.code), func(t *testing.T) {
