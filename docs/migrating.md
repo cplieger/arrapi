@@ -2,7 +2,7 @@
 
 This page lists, newest first, what each major version and each dev release asks of a caller. It is not a history of the lane: a dev release that asks nothing of a caller has no section here. Pin one exact dev tag of `github.com/cplieger/arrapi/v4`, and read every section above your current pin before you move it.
 
-## Upgrading from v4.0.0-dev.9
+## Upgrading from v4.0.0-dev.10
 
 ### A refused proxy tunnel is typed
 
