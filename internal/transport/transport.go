@@ -83,15 +83,16 @@ func New(baseURL string, key masked.Secret, cfg Config) (*Client, error) {
 // pooledTransport is sized for a single server. The client it serves sets no
 // http.Client.Timeout: each attempt is bounded by its own context. It sends through
 // proxy, or direct when proxy is nil, and never through the environment's proxy: a
-// proxy sees the API key of every request to an http base URL.
+// proxy sees the API key of every request to an http base URL. A proxy's refusal of a
+// tunnel is an *httpclient.ProxyConnectError.
 func pooledTransport(proxy func(*http.Request) (*url.URL, error)) *http.Transport {
-	return &http.Transport{
-		Proxy:               proxy,
-		MaxIdleConns:        20,
-		MaxIdleConnsPerHost: 5,
-		IdleConnTimeout:     90 * time.Second,
-		TLSHandshakeTimeout: 10 * time.Second,
-	}
+	// httpclient.New's transport, not CloneDefaultTransport's: it clones http.DefaultTransport
+	// as it stood when httpclient initialized, so a program that wraps or retunes the global
+	// later neither fails New nor changes arrapi's TLS settings.
+	t := httpclient.New(0, httpclient.WithProxy(proxy)).Transport.(*http.Transport) //nolint:errcheck // New documents its transport as its own *http.Transport clone
+	t.MaxIdleConns, t.MaxIdleConnsPerHost = 20, 5
+	t.IdleConnTimeout, t.TLSHandshakeTimeout = 90*time.Second, 10*time.Second
+	return t
 }
 
 // BaseURL returns the configured base URL without a trailing slash.

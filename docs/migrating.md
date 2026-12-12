@@ -2,6 +2,21 @@
 
 This page lists, newest first, what each major version and each dev release asks of a caller. It is not a history of the lane: a dev release that asks nothing of a caller has no section here. Pin one exact dev tag of `github.com/cplieger/arrapi/v4`, and read every section above your current pin before you move it.
 
+## Upgrading from v4.0.0-dev.10
+
+### A refused proxy tunnel is typed
+
+Through `WithProxy`, a proxy's refusal of the tunnel to an `https` base URL is an `*httpclient.ProxyConnectError` where it was an error that read `transport failure`, and a 5xx refusal is now retried within the call's attempts. This reaches a caller that told a proxy's refusal apart by that text or by the net/http error under it.
+
+```go
+// Now: read the reason.
+if pce, ok := httpclient.ProxyConnectErrorOf(err); ok {
+	log.Printf("the proxy refused the connection: %s", pce.ProxyConnectReason())
+}
+```
+
+Check: point `WithProxy` at a proxy that answers `CONNECT` with 407 and expect the reason `proxy_auth_required`.
+
 ## Upgrading from v4.0.0-dev.1
 
 ### A decode error names no byte position

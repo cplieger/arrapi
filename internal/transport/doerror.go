@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"reflect"
 	"slices"
 
@@ -63,15 +64,25 @@ func (e *redactedError) Error() string   { return e.text }
 func (e *redactedError) Unwrap() []error { return e.kept }
 
 // keyFree appends to kept each largest subtree of err that renders no key, a copy of a
-// *arrapi.RedirectRefusedError with Path, Origin and URL redacted, and each leaf that
+// *arrapi.RedirectRefusedError with Path, Origin and URL redacted, a
+// *httpclient.ProxyConnectError whose dial cause renders no key, and each leaf that
 // renders the key behind keyedLeafError, so a key that is a word of fixed wording
-// ("refused", "transport") cuts neither errors.Is nor httpclient's transient verdict.
+// ("refused", "transport", "proxy") cuts neither errors.Is nor httpclient's transient
+// verdict.
 func (c *Client) keyFree(err error, kept []error) []error {
 	if err == nil {
 		return kept
 	}
 	if !c.treeRendersKey(err) {
 		return append(kept, err)
+	}
+	if pce, ok := err.(*httpclient.ProxyConnectError); ok {
+		// Its own text is httpclient's fixed wording, which renders a key only as a word of
+		// that wording, so only a dial cause rendering the key costs the caller the type.
+		if cause := proxyDialCause(pce); c.treeRendersKey(cause) {
+			return c.keyFree(cause, kept)
+		}
+		return append(kept, pce)
 	}
 	if r, ok := err.(*arrapi.RedirectRefusedError); ok {
 		redacted := *r
@@ -143,5 +154,17 @@ func (c *Client) treeRendersKey(err error) bool {
 	if multi, ok := err.(interface{ Unwrap() []error }); ok {
 		return slices.ContainsFunc(multi.Unwrap(), c.treeRendersKey)
 	}
+	if pce, ok := err.(*httpclient.ProxyConnectError); ok {
+		return c.treeRendersKey(proxyDialCause(pce))
+	}
 	return c.treeRendersKey(errors.Unwrap(err))
+}
+
+// proxyDialCause is the *net.OpError behind a dial-side *httpclient.ProxyConnectError,
+// which its As reaches and no Unwrap does; nil for a refused CONNECT.
+func proxyDialCause(pce *httpclient.ProxyConnectError) error {
+	if op, ok := errors.AsType[*net.OpError](pce); ok {
+		return op
+	}
+	return nil
 }
