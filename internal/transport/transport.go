@@ -88,7 +88,8 @@ func New(baseURL string, key masked.Secret, cfg Config) (*Client, error) {
 func pooledTransport(proxy func(*http.Request) (*url.URL, error)) *http.Transport {
 	// httpclient.New's transport, not CloneDefaultTransport's: it clones http.DefaultTransport
 	// as it stood when httpclient initialized, so a program that wraps or retunes the global
-	// later neither fails New nor changes arrapi's TLS settings.
+	// later neither fails New nor changes arrapi's TLS settings. New panics when a package
+	// that initializes before httpclient has already wrapped the global.
 	t := httpclient.New(0, httpclient.WithProxy(proxy)).Transport.(*http.Transport) //nolint:errcheck // New documents its transport as its own *http.Transport clone
 	t.MaxIdleConns, t.MaxIdleConnsPerHost = 20, 5
 	t.IdleConnTimeout, t.TLSHandshakeTimeout = 90*time.Second, 10*time.Second
