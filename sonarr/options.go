@@ -1,3 +1,5 @@
+// copy-of: radarr/options.go
+
 package sonarr
 
 import (
