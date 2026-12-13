@@ -319,8 +319,10 @@ func reaches(t, want reflect.Type, seen map[reflect.Type]bool) bool {
 				return true
 			}
 		}
+		return false
+	default:
+		return false
 	}
-	return false
 }
 
 // rootTypeName returns name when it names out's element type, the type encoding/json
