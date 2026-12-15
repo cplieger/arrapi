@@ -109,6 +109,32 @@ func TestStatusErrorIsTransient(t *testing.T) {
 	}
 }
 
+// TestStatusErrorIsMatchesHTTPClient: for every code and class sentinel, arrapi's
+// verdict is httpclient's own, bare and through each wrapper that reaches it.
+func TestStatusErrorIsMatchesHTTPClient(t *testing.T) {
+	sentinels := []error{httpclient.ErrUnauthorized, httpclient.ErrForbidden, httpclient.ErrRateLimited, httpclient.ErrServerError}
+	for code := 100; code <= 699; code++ {
+		se := &arrapi.StatusError{Code: code, Path: "/api/v3/release"}
+		wrapped := map[string]error{
+			"bare":          se,
+			"fmt wrap":      fmt.Errorf("wrapped: %w", se),
+			"GrabError":     &arrapi.GrabError{Err: se, Reason: arrapi.GrabUnavailable},
+			"ServerChanged": &arrapi.ServerChangedError{Status: se},
+		}
+		for _, target := range sentinels {
+			want := errors.Is(httpclient.NewStatusError(code, 0), target)
+			for name, err := range wrapped {
+				if got := errors.Is(err, target); got != want {
+					t.Errorf("HTTP %d %s: errors.Is(%v) = %v, want %v", code, name, target, got, want)
+				}
+			}
+		}
+	}
+	if errors.Is(&arrapi.StatusError{Code: 401}, errors.New("unauthorized")) {
+		t.Error("errors.Is matched a sentinel that is not httpclient's")
+	}
+}
+
 func TestStatusErrorRetryAfterHintWithoutHint(t *testing.T) {
 	var hint httpclient.RetryAfterHint = &arrapi.StatusError{Code: 503, Path: "/api/v3/series"}
 	if got := hint.RetryAfterHint(); got != 0 {
