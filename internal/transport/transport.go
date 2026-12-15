@@ -86,10 +86,9 @@ func New(baseURL string, key masked.Secret, cfg Config) (*Client, error) {
 // proxy sees the API key of every request to an http base URL. A proxy's refusal of a
 // tunnel is an *httpclient.ProxyConnectError.
 func pooledTransport(proxy func(*http.Request) (*url.URL, error)) *http.Transport {
-	// httpclient.New's transport, not CloneDefaultTransport's: it is built from net/http's
-	// DefaultTransport settings and never reads http.DefaultTransport, so a program that
-	// wraps or retunes the global neither fails New nor changes arrapi's TLS settings.
-	t := httpclient.New(0, httpclient.WithProxy(proxy)).Transport.(*http.Transport) //nolint:errcheck // New documents its transport as its own *http.Transport clone
+	// Never a clone of http.DefaultTransport: a program that wraps or retunes the global
+	// neither fails New nor changes arrapi's TLS settings.
+	t := httpclient.Transport(httpclient.WithProxy(proxy))
 	t.MaxIdleConns, t.MaxIdleConnsPerHost = 20, 5
 	t.IdleConnTimeout, t.TLSHandshakeTimeout = 90*time.Second, 10*time.Second
 	return t
