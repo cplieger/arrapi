@@ -134,12 +134,15 @@ func (e *keyedLeafError) As(target any) bool {
 }
 
 // oneLineError renders its error's text with every rune unsafe in a single-line sink
-// a space: a cause httpclient leaves unclassified, a failure reading a response body
-// for instance, can quote bytes the server sent. errors.Is and errors.As reach the
-// error.
+// a space, capped at maxMessageBytes as the key-bearing branch of leaving is: a cause
+// httpclient leaves unclassified, a failure reading a response body for instance, can
+// quote bytes the server sent. errors.Is and errors.As reach the error.
 type oneLineError struct{ err error }
 
-func (e *oneLineError) Error() string { return textsafe.SanitizeSingleLine(e.err.Error()) }
+func (e *oneLineError) Error() string {
+	text, _ := textsafe.SanitizeSingleLineCapped(e.err.Error(), maxMessageBytes, cutMarker)
+	return text
+}
 func (e *oneLineError) Unwrap() error { return e.err }
 
 // treeRendersKey walks both Unwrap forms, as errors.Is and errors.As do, so a key
