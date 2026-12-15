@@ -71,6 +71,7 @@ func TestCallerTransportErrorTreeCarriesNoKey(t *testing.T) {
 func TestTransportErrorRendersOneLine(t *testing.T) {
 	forged := errors.New("lookup evil\r\nlevel=INFO msg=forged\x1b[2J")
 	const shown = "lookup evil  level=INFO msg=forged [2J"
+	long := errors.New(strings.Repeat("x", 1<<20))
 	f := newFake(t, nil)
 	tr := &http.Transport{}
 	t.Cleanup(tr.CloseIdleConnections)
@@ -81,6 +82,7 @@ func TestTransportErrorRendersOneLine(t *testing.T) {
 		cause  error
 		want   string
 		absent string
+		maxLen int
 	}{
 		{
 			name: "caller transport error",
@@ -104,6 +106,18 @@ func TestTransportErrorRendersOneLine(t *testing.T) {
 				return &http.Response{StatusCode: http.StatusOK, Header: h, Body: io.NopCloser(iotest.ErrReader(forged)), Request: r}, nil
 			},
 			want: "arrapi: request /api/v3/series: " + shown, cause: forged,
+		},
+		{
+			name: "long body read error",
+			path: "/api/v3/series",
+			trip: func(r *http.Request) (*http.Response, error) {
+				if r.URL.Path != "/api/v3/series" {
+					return tr.RoundTrip(r)
+				}
+				h := http.Header{"X-Application-Version": {v4}}
+				return &http.Response{StatusCode: http.StatusOK, Header: h, Body: io.NopCloser(iotest.ErrReader(long)), Request: r}, nil
+			},
+			want: "arrapi: request /api/v3/series: xxx", cause: long, maxLen: 512,
 		},
 		{
 			name: "unbuildable request",
@@ -132,6 +146,9 @@ func TestTransportErrorRendersOneLine(t *testing.T) {
 			}
 			if tc.absent != "" && strings.Contains(got, tc.absent) {
 				t.Errorf("Error() = %q, want none of the cause's own text (%q)", got, tc.absent)
+			}
+			if tc.maxLen > 0 && (len(got) > tc.maxLen || !strings.HasSuffix(got, "...")) {
+				t.Errorf("Error() is %d bytes, want at most %d ending in ...", len(got), tc.maxLen)
 			}
 			if tc.cause != nil && !errors.Is(res.Err, tc.cause) {
 				t.Errorf("Err = %v, want the cause kept in the chain", res.Err)
