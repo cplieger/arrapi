@@ -84,8 +84,11 @@ func DropUserinfo(baseURL string) string {
 }
 
 // originOf renders scheme://host[:port] of u: no user info, and the port only when
-// it is not the scheme's default.
+// it is not the scheme's default; a nil u renders empty.
 func originOf(u *url.URL) string {
+	if u == nil {
+		return ""
+	}
 	scheme := strings.ToLower(u.Scheme)
 	host := u.Hostname()
 	port := u.Port()

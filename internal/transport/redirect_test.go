@@ -354,6 +354,70 @@ func TestCallerPolicyRewritingTheURLIsRefused(t *testing.T) {
 	}
 }
 
+// noResponseRequest is a RoundTripper whose responses name no request, as a
+// caller's own transport may leave them.
+type noResponseRequest struct{}
+
+func (noResponseRequest) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := http.DefaultTransport.RoundTrip(req)
+	if resp != nil {
+		resp.Request = nil
+	}
+	return resp, err
+}
+
+func TestCallerPolicyClearingAURLIsRefused(t *testing.T) {
+	cases := []struct {
+		name      string
+		transport http.RoundTripper
+		clear     func(req *http.Request, via []*http.Request)
+		refused   string // the path whose request must never be sent
+	}{
+		{"the hop's URL", nil, func(req *http.Request, _ []*http.Request) { req.URL = nil }, "/moved/one"},
+		{"the hop's URL, no response request", noResponseRequest{}, func(req *http.Request, _ []*http.Request) { req.URL = nil }, "/moved/one"},
+		{"the original URL on the second hop", nil, func(_ *http.Request, via []*http.Request) {
+			if len(via) == 2 {
+				via[0].URL = nil
+			}
+		}, "/moved/two"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFake(t, nil)
+			hc := &http.Client{Transport: tc.transport, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				tc.clear(req, via)
+				return nil
+			}}
+			c := newClient(t, f.srv.URL, transport.Config{HTTPClient: hc})
+			d := detect(t, c, f, v4)
+			f.set(routes(map[string]http.HandlerFunc{
+				"/api/v3/series": redirectTo(302, "/moved/one?apikey="+testKeyText, v4),
+				"/moved/one":     redirectTo(302, "/moved/two?apikey="+testKeyText, v4),
+			}))
+			var out any
+			res := c.GetJSON(t.Context(), d, "/api/v3/series", transport.MaxListBytes, &out)
+			refused := assertRefused(t, res.Err, arrapi.RedirectOtherOrigin)
+			if tc.refused == "/moved/one" && refused.Origin != "" {
+				t.Errorf("Origin = %q, want empty for a hop with no URL", refused.Origin)
+			}
+			assertChainClean(t, res.Err, testKeyText)
+			if _, ok := errors.AsType[*url.Error](res.Err); ok {
+				t.Error("a *url.Error, which renders the server's Location, is reachable from the error")
+			}
+			got := f.requests()
+			sent := func(path string) bool {
+				return slices.ContainsFunc(got, func(r string) bool { return strings.Contains(r, path) })
+			}
+			if sent(tc.refused) {
+				t.Errorf("the refused hop to %s was sent: %v", tc.refused, got)
+			}
+			if tc.refused == "/moved/two" && !sent("/moved/one") {
+				t.Errorf("the first hop was not followed: %v", got)
+			}
+		})
+	}
+}
+
 func TestCallerHTTPClientRefusalComesBackAsIs(t *testing.T) {
 	f := newFake(t, nil)
 	own := httpclient.RedirectPolicy(httpclient.WithSameOrigin(true), httpclient.WithSchemes("https"))
