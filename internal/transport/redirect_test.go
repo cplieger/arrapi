@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -350,6 +351,127 @@ func TestCallerPolicyRewritingTheURLIsRefused(t *testing.T) {
 		if k != "" {
 			t.Errorf("the other origin received X-Api-Key %q", k)
 		}
+	}
+}
+
+func TestCallerHTTPClientRefusalComesBackAsIs(t *testing.T) {
+	f := newFake(t, nil)
+	own := httpclient.RedirectPolicy(httpclient.WithSameOrigin(true), httpclient.WithSchemes("https"))
+	var returned atomic.Pointer[httpclient.RedirectRefusedError]
+	hc := &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		err := own(req, via)
+		if r, ok := errors.AsType[*httpclient.RedirectRefusedError](err); ok {
+			returned.Store(r)
+		}
+		return err
+	}}
+	c := newClient(t, f.srv.URL, transport.Config{HTTPClient: hc})
+	d := detect(t, c, f, v4)
+	f.set(routes(map[string]http.HandlerFunc{
+		"/api/v3/series": redirectTo(302, "/moved/series", v4),
+		"/moved/series":  reply(200, v4, `[]`),
+	}))
+	var out any
+	res := c.GetJSON(t.Context(), d, "/api/v3/series", transport.MaxListBytes, &out)
+	refused, ok := errors.AsType[*httpclient.RedirectRefusedError](res.Err)
+	if !ok || refused != returned.Load() || refused.Reason != httpclient.RedirectScheme {
+		t.Fatalf("Err = %v, want the very *httpclient.RedirectRefusedError the caller returned (%v)", res.Err, httpclient.RedirectScheme)
+	}
+	if _, ok := errors.AsType[*arrapi.RedirectRefusedError](res.Err); ok {
+		t.Errorf("Err = %v, want no arrapi refusal for a hop the caller refused", res.Err)
+	}
+	if got := f.requests(); slices.Contains(got, "GET /moved/series") {
+		t.Errorf("the hop the caller refused was requested: %v", got)
+	}
+}
+
+func TestCallerUseLastResponseIsTheAnswer(t *testing.T) {
+	f := newFake(t, nil)
+	hc := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	c := newClient(t, f.srv.URL, transport.Config{HTTPClient: hc})
+	d := detect(t, c, f, v4)
+	f.set(routes(map[string]http.HandlerFunc{
+		"/api/v3/series": redirectTo(302, "/moved/series", v4),
+		"/moved/series":  reply(200, v4, `[]`),
+	}))
+	var out any
+	res := c.GetJSON(t.Context(), d, "/api/v3/series", transport.MaxListBytes, &out)
+	se, ok := errors.AsType[*arrapi.StatusError](res.Err)
+	if res.Verdict != transport.VerdictStatus || !ok || se.Code != http.StatusFound {
+		t.Errorf("result = (%v, %v), want the 302 itself as a *StatusError", res.Verdict, res.Err)
+	}
+	if got := f.requests(); slices.Contains(got, "GET /moved/series") {
+		t.Errorf("the hop after the 302 was requested: %v", got)
+	}
+}
+
+func TestCallerWrappedUseLastResponseIsAnError(t *testing.T) {
+	errStop := fmt.Errorf("caller stops: %w", http.ErrUseLastResponse)
+	f := newFake(t, nil)
+	hc := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return errStop }}
+	c := newClient(t, f.srv.URL, transport.Config{HTTPClient: hc})
+	d := detect(t, c, f, v4)
+	f.set(routes(map[string]http.HandlerFunc{
+		"/api/v3/series": redirectTo(302, "/moved/series", v4),
+		"/moved/series":  reply(200, v4, `[]`),
+	}))
+	var out any
+	res := c.GetJSON(t.Context(), d, "/api/v3/series", transport.MaxListBytes, &out)
+	if !errors.Is(res.Err, errStop) {
+		t.Errorf("Err = %v, want the caller's own error", res.Err)
+	}
+	if got := f.requests(); slices.Contains(got, "GET /moved/series") {
+		t.Errorf("the hop the caller stopped was requested: %v", got)
+	}
+}
+
+func TestFollowedHopCarriesNoReferer(t *testing.T) {
+	var hookRan, hookSawReferer atomic.Bool
+	for name, hook := range map[string]func(*http.Request, []*http.Request) error{
+		"no hook": nil,
+		"a hook setting one": func(req *http.Request, _ []*http.Request) error {
+			hookRan.Store(true)
+			_, seen := req.Header["Referer"]
+			hookSawReferer.Store(seen)
+			req.Header.Set("Referer", "http://hook.example/")
+			return nil
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			hookRan.Store(false)
+			f := newFake(t, nil)
+			c := newClient(t, f.srv.URL, transport.Config{HTTPClient: &http.Client{CheckRedirect: hook}})
+			d := detect(t, c, f, v4)
+			var hopSeen, hopReferer atomic.Bool
+			f.set(routes(map[string]http.HandlerFunc{
+				"/api/v3/series": redirectTo(302, "/moved/series", v4),
+				"/moved/series": func(w http.ResponseWriter, r *http.Request) {
+					_, present := r.Header["Referer"]
+					hopSeen.Store(true)
+					hopReferer.Store(present)
+					reply(200, v4, `[]`)(w, r)
+				},
+			}))
+			var out any
+			if res := c.GetJSON(t.Context(), d, "/api/v3/series", transport.MaxListBytes, &out); res.Err != nil {
+				t.Fatalf("GetJSON = %v, want the same-origin hop followed", res.Err)
+			}
+			if !hopSeen.Load() {
+				t.Fatal("the same-origin hop was not requested")
+			}
+			if hopReferer.Load() {
+				t.Error("the followed hop carried a Referer header, want none")
+			}
+			if hook == nil {
+				return
+			}
+			if !hookRan.Load() {
+				t.Fatal("the caller's hook never ran")
+			}
+			if hookSawReferer.Load() {
+				t.Error("the caller's hook saw a Referer header, want the hop as it is sent")
+			}
+		})
 	}
 }
 
