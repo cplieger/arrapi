@@ -36,7 +36,9 @@ func (e *callerRefusalError) Error() string { return e.err.Error() }
 // (RFC 6454) under httpclient's own hop cap, then the caller's own policy, if any,
 // which can only refuse more. net/http forwards X-Api-Key on every followed redirect,
 // and a caller hook can rewrite req.URL in place, so a hop the hook allows is judged
-// again. The hook sees the hop without the Referer net/http set, as it is sent.
+// again. The hook is handed the hop with net/http's Referer already deleted. A hook
+// that clears the hop's or the original request's URL gets the other-origin refusal,
+// with no origin to name.
 func readRedirectPolicy(caller func(*http.Request, []*http.Request) error) func(*http.Request, []*http.Request) error {
 	opts := []httpclient.RedirectOption{httpclient.WithSameOrigin(true)}
 	if caller != nil {
@@ -50,7 +52,13 @@ func readRedirectPolicy(caller func(*http.Request, []*http.Request) error) func(
 	}
 	policy := redirectPolicy(opts...)
 	return func(req *http.Request, via []*http.Request) error {
+		hop := req.URL
 		err := policy(req, via)
+		target := req.URL
+		if target == nil {
+			// net/http renders req.URL when it wraps the refusal and no response names a request.
+			req.URL = hop
+		}
 		if err == nil || errors.Is(err, http.ErrUseLastResponse) {
 			return err
 		}
@@ -61,11 +69,12 @@ func readRedirectPolicy(caller func(*http.Request, []*http.Request) error) func(
 		from := via[0].URL
 		return &redirectRefusedError{
 			cause:    err,
-			target:   req.URL,
+			target:   target,
 			followed: len(via) - 1,
 			tooMany:  typed && refused.Reason == httpclient.RedirectTooMany,
-			upgrade: strings.EqualFold(from.Scheme, "http") && strings.EqualFold(req.URL.Scheme, "https") &&
-				asciiLower(from.Hostname()) == asciiLower(req.URL.Hostname()),
+			upgrade: from != nil && target != nil &&
+				strings.EqualFold(from.Scheme, "http") && strings.EqualFold(target.Scheme, "https") &&
+				asciiLower(from.Hostname()) == asciiLower(target.Hostname()),
 		}
 	}
 }
