@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/masked"
 )
 
@@ -15,11 +16,16 @@ import (
 // the refusal arrapi builds is judged apart from httpclient's reasons.
 func refuseEveryHop(t *testing.T) {
 	t.Helper()
-	saved := defaultRedirectPolicy
-	defaultRedirectPolicy = func(*http.Request, []*http.Request) error {
+	stubRedirectPolicy(t, func(*http.Request, []*http.Request) error {
 		return errors.New("refused by the stub policy")
-	}
-	t.Cleanup(func() { defaultRedirectPolicy = saved })
+	})
+}
+
+func stubRedirectPolicy(t *testing.T, check httpclient.CheckRedirect) {
+	t.Helper()
+	saved := redirectPolicy
+	redirectPolicy = func(...httpclient.RedirectOption) httpclient.CheckRedirect { return check }
+	t.Cleanup(func() { redirectPolicy = saved })
 }
 
 func TestRefusedUpgradeNamesTheHTTPSURL(t *testing.T) {
@@ -108,9 +114,7 @@ func TestRefusalThatIsNotAnUpgradeNamesTheTarget(t *testing.T) {
 }
 
 func TestPolicyUseLastResponseIsTheAnswer(t *testing.T) {
-	saved := defaultRedirectPolicy
-	defaultRedirectPolicy = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	t.Cleanup(func() { defaultRedirectPolicy = saved })
+	stubRedirectPolicy(t, func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse })
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Application-Version", iv4)
 		if r.URL.Path == "/api" {
