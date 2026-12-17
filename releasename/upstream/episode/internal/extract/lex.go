@@ -64,21 +64,10 @@ func (l *lexer) advance(n int) {
 
 func (l *lexer) next() error {
 	rest := l.s[l.i:]
+	if skipped, err := l.skip(rest); skipped || err != nil {
+		return err
+	}
 	switch c := rest[0]; {
-	case c == ' ' || c == '\t' || c == '\r' || c == '\n':
-		l.advance(1)
-	case strings.HasPrefix(rest, "//"):
-		end := strings.IndexByte(rest, '\n')
-		if end < 0 {
-			end = len(rest)
-		}
-		l.advance(end)
-	case strings.HasPrefix(rest, "/*"):
-		end := strings.Index(rest[2:], "*/")
-		if end < 0 {
-			return errors.New("unterminated comment")
-		}
-		l.advance(end + 4)
 	case strings.HasPrefix(rest, `$"`), strings.HasPrefix(rest, `$@"`), strings.HasPrefix(rest, `@$"`):
 		n, err := interpolated(rest)
 		if err != nil {
@@ -105,6 +94,29 @@ func (l *lexer) next() error {
 		l.advance(n)
 	}
 	return nil
+}
+
+// skip moves past white space or a comment at the start of rest.
+func (l *lexer) skip(rest string) (bool, error) {
+	switch {
+	case strings.ContainsRune(" \t\r\n", rune(rest[0])):
+		l.advance(1)
+	case strings.HasPrefix(rest, "//"):
+		end := strings.IndexByte(rest, '\n')
+		if end < 0 {
+			end = len(rest)
+		}
+		l.advance(end)
+	case strings.HasPrefix(rest, "/*"):
+		end := strings.Index(rest[2:], "*/")
+		if end < 0 {
+			return false, errors.New("unterminated comment")
+		}
+		l.advance(end + 4)
+	default:
+		return false, nil
+	}
+	return true, nil
 }
 
 // literal reads a string literal whose body starts after the prefix.
@@ -170,7 +182,8 @@ func hole(s string) (int, error) {
 		case '{':
 			depth++
 		case '}':
-			if depth--; depth == 0 {
+			depth--
+			if depth == 0 {
 				return i + 1, nil
 			}
 		case '"':

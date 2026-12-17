@@ -116,7 +116,7 @@ func TestRuleTables(t *testing.T) {
 					t.Fatalf("%s: %v", f.File, err)
 				}
 			}
-			got, err := extract.Render(extract.Table{
+			got, err := extract.Render(&extract.Table{
 				Var: spec.goVar, Commit: m.Commit, Header: spec.header, Fields: spec.fields, Decls: decls,
 			})
 			if err != nil {

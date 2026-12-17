@@ -138,9 +138,9 @@ func (v *v4Rules) simplify(c *clock, releaseTitle text) (text, error) {
 	}
 	var qerr error
 	simple, _, err = c.replaceFunc(v.cleanQualityBrackets, simple, func(b *builder, m match) {
-		known, err := v.quality.known(c, m.m.String())
-		if err != nil {
-			qerr = err
+		known, kerr := v.quality.known(c, m.m.String())
+		if kerr != nil {
+			qerr = kerr
 			return
 		}
 		if !known {
@@ -217,52 +217,64 @@ func (v *v4Rules) readRules(c *clock, simple, releaseTitle, title text) (SetRead
 	out := SetReading{Outcome: OutcomeNoReading}
 	choosing := true
 	for i, re := range v.reportTitle {
-		ms, err := c.matches(re, simple)
+		r, d, ms, err := v.reading(c, i, re, simple, releaseTitle)
 		if err != nil {
 			return SetReading{}, err
 		}
 		if len(ms) == 0 {
 			continue
 		}
-		r, d, err := v.reading(c, i, re, simple, ms, releaseTitle)
-		if err != nil {
-			return SetReading{}, err
-		}
 		if len(out.Readings) == 0 {
 			out.Prefix = textOf(groupText(simple, ms[0], "subgroup"))
 			out.CRC = releaseHash(simple, ms[0])
 		}
-		if choosing && (d.err != nil || d.accepted) {
-			// Sonarr returns the first accepted decode, and any throw ends its
-			// parse: either way no later rule is chosen.
-			choosing = false
-			if d.err == nil {
-				if r.Chosen, err = v.postSteps(c, &r.Info, d.releaseTokens, title, simple, ms[0], r.Title.Value); err != nil {
-					return SetReading{}, err
-				}
+		if choosing {
+			if choosing, err = v.choose(c, &r, &d, title, simple, ms[0]); err != nil {
+				return SetReading{}, err
 			}
-			if r.Chosen {
-				out.Outcome = OutcomeRead
-			}
+		}
+		if r.Chosen {
+			out.Outcome = OutcomeRead
 		}
 		out.Readings = append(out.Readings, r)
 	}
 	return out, nil
 }
 
-// reading decodes one rule's matches into its Reading.
-func (v *v4Rules) reading(c *clock, i int, re *regex, simple text, ms []match, releaseTitle text) (Reading, decoded, error) {
+// choose takes rule r's decode into the choice and reports whether the
+// choice is still open. Sonarr returns the first accepted decode, and any
+// throw ends its parse, so either ends the choice; an accepted decode is
+// chosen when its post-steps do not throw.
+func (v *v4Rules) choose(c *clock, r *Reading, d *decoded, title, simple text, m0 match) (bool, error) {
+	switch {
+	case d.err != nil:
+		return false, nil
+	case !d.accepted:
+		return true, nil
+	}
+	chosen, err := v.postSteps(c, &r.Info, d.releaseTokens, title, simple, m0, r.Title.Value)
+	r.Chosen = chosen
+	return false, err
+}
+
+// reading runs rule i and decodes its matches into its Reading; no matches
+// is no Reading.
+func (v *v4Rules) reading(c *clock, i int, re *regex, simple, releaseTitle text) (Reading, decoded, []match, error) {
+	ms, err := c.matches(re, simple)
+	if err != nil || len(ms) == 0 {
+		return Reading{}, decoded{}, nil, err
+	}
 	seriesName, err := v.seriesName(c, simple, ms[0])
 	if err != nil {
-		return Reading{}, decoded{}, err
+		return Reading{}, decoded{}, nil, err
 	}
 	d, err := v.parseMatchCollection(c, ms, releaseTitle, seriesName)
 	if err != nil {
-		return Reading{}, decoded{}, err
+		return Reading{}, decoded{}, nil, err
 	}
 	key, err := v.cleanSeriesTitle(c, seriesName.String())
 	if err != nil {
-		return Reading{}, decoded{}, err
+		return Reading{}, decoded{}, nil, err
 	}
 	r := Reading{
 		Rule: i, Line: re.line, Accepted: d.accepted, Captures: v.tokens(simple, ms),
@@ -271,7 +283,7 @@ func (v *v4Rules) reading(c *clock, i int, re *regex, simple text, ms []match, r
 	if d.accepted {
 		r.Info = d.info
 	}
-	return r, d, nil
+	return r, d, ms, nil
 }
 
 // postSteps runs what ParseTitle does after an accepted decode: the Special
@@ -336,15 +348,15 @@ func (v *v4Rules) parseMatchCollection(c *clock, ms []match, releaseTitle, serie
 	} else {
 		err = v.decodeDaily(&d, m0, airYear)
 	}
-	if out, done, err := ended(st, err); done {
-		return out, err
+	if out, done, ferr := ended(st, err); done {
+		return out, ferr
 	}
 	tokens := releaseTitle
 	if d.last < releaseTitle.len() {
 		tokens = releaseTitle.slice(d.last, releaseTitle.len())
 	}
-	if out, done, err := ended(stepOn, v.seriesTitleInfo(c, seriesName)); done {
-		return out, err
+	if out, done, ferr := ended(stepOn, v.seriesTitleInfo(c, seriesName)); done {
+		return out, ferr
 	}
 	d.info.AbsoluteNumbers = d.info.Absolute.OK
 	d.info.PossibleSpecial = possibleSpecialFor(&d.info, seriesName.String())
@@ -369,23 +381,37 @@ func ended(st step, err error) (decoded, bool, error) {
 func (v *v4Rules) decodeNumbers(d *decode, ms []match) (step, error) {
 	m0 := ms[0]
 	for _, m := range ms {
-		ep, abs := captures(m, "episode"), captures(m, "absoluteepisode")
-		if st, err := v.decodeEpisodes(d, m, ep); st != stepOn || err != nil {
+		if st, err := v.decodeMatch(d, m, m0); st != stepOn || err != nil {
 			return st, err
-		}
-		if st, err := decodeAbsolute(d, m, abs); st != stepOn || err != nil {
-			return st, err
-		}
-		if len(ep) == 0 && len(abs) == 0 {
-			if err := decodeSeason(d, m0); err != nil {
-				return stepOn, err
-			}
-		}
-		if len(ep) == 2 && success(m0, "episodecount") && ep[1].String() == groupString(m0, "episodecount") {
-			d.info.Episodes, d.episodes = Range{}, 0
-			d.info.FullSeason = true
 		}
 	}
+	decodeSeasons(d, m0)
+	return stepOn, nil
+}
+
+// decodeMatch is one pass of the loop over the matches.
+func (v *v4Rules) decodeMatch(d *decode, m, m0 match) (step, error) {
+	ep, abs := captures(m, "episode"), captures(m, "absoluteepisode")
+	if st, err := v.decodeEpisodes(d, m, ep); st != stepOn || err != nil {
+		return st, err
+	}
+	if st, err := decodeAbsolute(d, m, abs); st != stepOn || err != nil {
+		return st, err
+	}
+	if len(ep) == 0 && len(abs) == 0 {
+		if err := decodeSeason(d, m0); err != nil {
+			return stepOn, err
+		}
+	}
+	if len(ep) == 2 && success(m0, "episodecount") && ep[1].String() == groupString(m0, "episodecount") {
+		d.info.Episodes, d.episodes = Range{}, 0
+		d.info.FullSeason = true
+	}
+	return stepOn, nil
+}
+
+// decodeSeasons reads the first match's seasons, or a mini-series' season 1.
+func decodeSeasons(d *decode, m0 match) {
 	var seasons []int
 	for _, s := range captures(m0, "season") {
 		if n, ok := tryParseInt32(s.String()); ok {
@@ -402,7 +428,6 @@ func (v *v4Rules) decodeNumbers(d *decode, ms []match) (step, error) {
 	case d.absolute == 0 && d.episodes > 0:
 		d.info.Season, d.info.MiniSeries = 1, true
 	}
-	return stepOn, nil
 }
 
 func (v *v4Rules) decodeEpisodes(d *decode, m match, ep []regexp2.Capture) (step, error) {

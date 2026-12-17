@@ -139,8 +139,8 @@ func (p *parser) initializer() (Decl, error) {
 		return Decl{}, err
 	}
 	if typ == "" && p.at(kindPunct, "{") { // a target-typed dictionary
-		keys, err := p.dictionaryBody()
-		return Decl{Strings: keys}, err
+		keys, derr := p.dictionaryBody()
+		return Decl{Strings: keys}, derr
 	}
 	r, err := regexFromArgs(args)
 	if err == nil && typ != "" && (r.Replacement != nil) != (typ == typeRegexReplace) {

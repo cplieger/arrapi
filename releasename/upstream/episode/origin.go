@@ -157,8 +157,8 @@ func (c *clock) matches(re *regex, t text) ([]match, error) {
 		if err != nil {
 			return nil, engineErr(err)
 		}
-		if err = c.check(); err != nil {
-			return nil, err
+		if cerr := c.check(); cerr != nil {
+			return nil, cerr
 		}
 		if m == nil {
 			return out, nil
@@ -177,8 +177,8 @@ func (c *clock) first(re *regex, t text) (match, bool, error) {
 	if err != nil {
 		return match{}, false, engineErr(err)
 	}
-	if err = c.check(); err != nil {
-		return match{}, false, err
+	if cerr := c.check(); cerr != nil {
+		return match{}, false, cerr
 	}
 	return match{m: m}, m != nil, nil
 }
