@@ -32,11 +32,12 @@ A detection fails with an `*arrapi.UnsupportedAPIError` when the server answers 
 | `ReasonV5Unreachable` | a Sonarr 5 answers, but `/api/v5` does not | let `/api/v5` through the reverse proxy |
 | `ReasonNoVersionHeader` | an answer lacks `X-Application-Version` | let the header through the reverse proxy |
 | `ReasonNotAPI` | a status path answers with a web page | fix the base path in the URL |
+| `ReasonDamagedAnswer` | a status path answers 200 with JSON that is cut or malformed | look at the server and any proxy in front of it |
 | `ReasonWrongApp` | the URL answers as another application | point the URL at the right application |
 | `ReasonUnsupportedVersion` | a Sonarr below 4, or one announcing API v3 at another major | run Sonarr 4 or 5 |
 | `ReasonUnknownGeneration` | the server announces an API arrapi does not read | update arrapi |
 
-With `ReasonNotAPI`, `Err` holds the status answer's `*arrapi.DecodeError`, or its `*arrapi.ResponseTooLargeError` when the body was over the cap, and `errors.As` reaches it. It is nil when the body decoded but named no application or version.
+With `ReasonNotAPI`, `Err` holds the status answer's `*arrapi.DecodeError`, or its `*arrapi.ResponseTooLargeError` when the body was over the cap, and `errors.As` reaches it. It is nil when the body decoded but named no application or version. With `ReasonDamagedAnswer`, `Err` holds the `*arrapi.DecodeError` of an answer whose media type is JSON (`application/json` or a `+json` type, any ASCII case) and whose JSON does not parse.
 
 The text names the fix in arrapi's own words. It renders a value the server sent only where that value is identical to one arrapi declares, an API generation (`v3`, `v5`) or an application name (`Sonarr`, `Radarr`): a server version, a generation token arrapi does not read and an application name that is neither Sonarr nor Radarr render nowhere and stay readable as `Version`, `Current`, `Deprecated` and `App`. So `ReasonUnsupportedVersion` and `ReasonUnknownGeneration` name no version and no generation, and `ReasonWrongApp` says the URL does not answer as the application you asked for when the name it reported is not one arrapi reads. The status path of an announced generation arrapi does not read appears as `/api/{current}/system/status` in every error, log record and observer report the detection makes, its `Path` fields included, while the request goes to the real path.
 
@@ -54,7 +55,7 @@ A failure is an `*arrapi.CheckError`. Its `Reason` says what to fix, and `errors
 | --- | --- |
 | `New` refuses the key | `CheckKey` |
 | the status answer names another application | `CheckWrongApp` |
-| a status path answers 200 with JSON that is cut or malformed | `CheckServer` |
+| a status path answers 200 with JSON that is cut or malformed (`ReasonDamagedAnswer`) | `CheckServer` |
 | a status path answers 200 with anything else that is not a status (a web page, another API's JSON, an over-cap body) | `CheckNotArrAPI` |
 | any other `*arrapi.UnsupportedAPIError` | `CheckUnsupported` |
 | an answer from another server version during the check, even one that is a 401, 403 or 404 | `CheckServer` |
@@ -64,7 +65,7 @@ A failure is an `*arrapi.CheckError`. Its `Reason` says what to fix, and `errors
 | any other status | `CheckServer`, with its `*arrapi.StatusError` |
 | `New` refuses the URL, or a dial, DNS, TLS or redirect failure, or the 5-second bound | `CheckURL` |
 
-A 401 from a sign-in proxy also reads as `CheckKey`, since no header tells it from Sonarr's own. A forward-auth proxy that redirects to a sign-in page on another origin is refused before the key leaves the origin, so it reads as `CheckURL`, and the error names that origin. `CheckError.Error` renders the cause's text, except under `CheckServer` over a cut JSON answer, where it renders the `*arrapi.DecodeError`'s text instead of the base-path advice. When your context ends before the check finishes, `Check` returns `ctx.Err()`, not a `CheckError`. A non-nil `WithProxy` beside `WithHTTPClient` is a fault in your code, not the connection, so `Check` returns the same error `New` does, not a `CheckError`.
+A 401 from a sign-in proxy also reads as `CheckKey`, since no header tells it from Sonarr's own. A forward-auth proxy that redirects to a sign-in page on another origin is refused before the key leaves the origin, so it reads as `CheckURL`, and the error names that origin. `CheckError.Error` renders the cause's text. When your context ends before the check finishes, `Check` returns `ctx.Err()`, not a `CheckError`. A non-nil `WithProxy` beside `WithHTTPClient` is a fault in your code, not the connection, so `Check` returns the same error `New` does, not a `CheckError`.
 
 ## Why every answer needs `X-Application-Version`
 

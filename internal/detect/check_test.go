@@ -26,12 +26,54 @@ func newRefusal(t *testing.T, baseURL string, key masked.Secret) error {
 	return err
 }
 
+// TestDamaged pins which status answer reads as damaged: a *DecodeError of an answer
+// that claims to be JSON, by its media type folded in ASCII, and whose JSON does not parse.
+func TestDamaged(t *testing.T) {
+	decode := func(ct string, cause error) error {
+		return &arrapi.DecodeError{ContentType: ct, Err: cause, Status: 200}
+	}
+	syntax := &json.SyntaxError{Offset: 15}
+	shape := &json.UnmarshalTypeError{Value: "array", Type: reflect.TypeFor[StatusDoc]()}
+	tests := []struct {
+		err  error
+		name string
+		want bool
+	}{
+		{decode("application/json", syntax), "cut JSON", true},
+		{decode("Application/JSON", syntax), "cut JSON, upper case", true},
+		{decode("application/problem+json", syntax), "cut problem JSON", true},
+		{decode("application/PROBLEM+JSON", syntax), "cut problem JSON, upper case", true},
+		{fmt.Errorf("wrapped: %w", decode("application/json", syntax)), "cut JSON, wrapped", true},
+		{decode("text/html", syntax), "cut HTML", false},
+		{decode("", syntax), "cut, no content type", false},
+		{decode("application/jsonp", syntax), "cut, a JSON-like type", false},
+		{decode("application/json+xml", syntax), "cut, json not the suffix", false},
+		{decode("+json", syntax), "cut, a bare suffix", false},
+		{decode("application/+json", syntax), "cut, a suffix without a subtype name", false},
+		{decode("/problem+json", syntax), "cut, a subtype without a type", false},
+		{decode("application/json", shape), "JSON of another shape", false},
+		{decode("application/json", nil), "a decode error without a cause", false},
+		{&arrapi.ResponseTooLargeError{Limit: 1 << 20}, "over the cap", false},
+		{nil, "no error", false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := damaged(tc.err); got != tc.want {
+				t.Errorf("damaged(%v) = %v, want %v", tc.err, got, tc.want)
+			}
+		})
+	}
+}
+
 // TestClassify pins the reason of every error detection or New can return, first
 // matching row first: a *ServerChangedError before the *StatusError it wraps, a 400
 // before any other status.
 func TestClassify(t *testing.T) {
 	notAPI := func(ct string, cause error) error {
 		return &arrapi.UnsupportedAPIError{Reason: arrapi.ReasonNotAPI, Err: &arrapi.DecodeError{ContentType: ct, Err: cause, Status: 200}}
+	}
+	damagedAnswer := func(ct string) error {
+		return &arrapi.UnsupportedAPIError{Reason: arrapi.ReasonDamagedAnswer, Err: &arrapi.DecodeError{ContentType: ct, Err: &json.SyntaxError{}, Status: 200}}
 	}
 	syntax := &json.SyntaxError{Offset: 15}
 	shape := &json.UnmarshalTypeError{Value: "array", Type: reflect.TypeFor[StatusDoc]()}
@@ -48,20 +90,11 @@ func TestClassify(t *testing.T) {
 		{newRefusal(t, "http://x/?q", testKey), "a query", arrapi.CheckURL},
 		{newRefusal(t, "http:///p", testKey), "no host", arrapi.CheckURL},
 		{unsupported(arrapi.ReasonWrongApp), "another application", arrapi.CheckWrongApp},
-		{notAPI("application/json", syntax), "cut JSON", arrapi.CheckServer},
-		{notAPI("Application/JSON", syntax), "cut JSON, upper case", arrapi.CheckServer},
-		{notAPI("application/problem+json", syntax), "cut problem JSON", arrapi.CheckServer},
-		{notAPI("application/PROBLEM+JSON", syntax), "cut problem JSON, upper case", arrapi.CheckServer},
-		{fmt.Errorf("wrapped: %w", notAPI("application/json", syntax)), "cut JSON, wrapped", arrapi.CheckServer},
-		{notAPI("text/html", syntax), "cut HTML", arrapi.CheckNotArrAPI},
-		{notAPI("", syntax), "cut, no content type", arrapi.CheckNotArrAPI},
-		{notAPI("application/jsonp", syntax), "cut, a JSON-like type", arrapi.CheckNotArrAPI},
-		{notAPI("application/json+xml", syntax), "cut, json not the suffix", arrapi.CheckNotArrAPI},
-		{notAPI("+json", syntax), "cut, a bare suffix", arrapi.CheckNotArrAPI},
-		{notAPI("application/+json", syntax), "cut, a suffix without a subtype name", arrapi.CheckNotArrAPI},
-		{notAPI("/problem+json", syntax), "cut, a subtype without a type", arrapi.CheckNotArrAPI},
+		{damagedAnswer("application/json"), "a damaged answer", arrapi.CheckServer},
+		{fmt.Errorf("wrapped: %w", damagedAnswer("application/json")), "a damaged answer, wrapped", arrapi.CheckServer},
+		{unsupported(arrapi.ReasonDamagedAnswer), "a damaged answer without a cause", arrapi.CheckServer},
+		{notAPI("application/json", syntax), "not the API over cut JSON", arrapi.CheckNotArrAPI},
 		{notAPI("application/json", shape), "JSON of another shape", arrapi.CheckNotArrAPI},
-		{notAPI("application/json", nil), "a decode error without a cause", arrapi.CheckNotArrAPI},
 		{&arrapi.UnsupportedAPIError{Reason: arrapi.ReasonNotAPI}, "a status without appName", arrapi.CheckNotArrAPI},
 		{&arrapi.UnsupportedAPIError{Reason: arrapi.ReasonNotAPI, Err: &arrapi.ResponseTooLargeError{Limit: 1 << 20}}, "over the cap", arrapi.CheckNotArrAPI},
 		{unsupported(arrapi.ReasonV5Unreachable), "v5 unreachable", arrapi.CheckUnsupported},

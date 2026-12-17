@@ -78,25 +78,11 @@ func TestStatusErrorErrorIsOneLine(t *testing.T) {
 	}
 }
 
-// transientByStatusRule is the status rule as the defining RFCs (9110, 6585, 2295, 5842,
-// 2774) define the codes: 408 asks for a later retry, and a 5xx may succeed on one
-// except those that repeat (501 Not Implemented, 505 HTTP Version Not Supported, 506
-// Variant Also Negotiates, 508 Loop Detected, 510 Not Extended, 511 Network
-// Authentication Required). 429 asks for one too, but only httpclient's rate-limit
-// option retries it, so it is not transient.
-func transientByStatusRule(code int) bool {
-	switch code {
-	case 408:
-		return true
-	case 429, 501, 505, 506, 508, 510, 511:
-		return false
-	}
-	return code >= 500 && code <= 599
-}
-
+// TestStatusErrorIsTransient: for every code Go accepts, arrapi's verdict is
+// httpclient's own, bare and through httpclient.IsTransient.
 func TestStatusErrorIsTransient(t *testing.T) {
-	for code := 100; code <= 699; code++ {
-		want := transientByStatusRule(code)
+	for code := 100; code <= 999; code++ {
+		want := httpclient.NewStatusError(code, 0).IsTransient()
 		t.Run(fmt.Sprintf("HTTP %d", code), func(t *testing.T) {
 			e := &arrapi.StatusError{Code: code}
 			if got := e.IsTransient(); got != want {
@@ -113,7 +99,7 @@ func TestStatusErrorIsTransient(t *testing.T) {
 // verdict is httpclient's own, bare and through each wrapper that reaches it.
 func TestStatusErrorIsMatchesHTTPClient(t *testing.T) {
 	sentinels := []error{httpclient.ErrUnauthorized, httpclient.ErrForbidden, httpclient.ErrRateLimited, httpclient.ErrServerError}
-	for code := 100; code <= 699; code++ {
+	for code := 100; code <= 999; code++ {
 		se := &arrapi.StatusError{Code: code, Path: "/api/v3/release"}
 		wrapped := map[string]error{
 			"bare":          se,
@@ -215,6 +201,12 @@ func TestUnsupportedAPIErrorNamesTheFix(t *testing.T) {
 			nil,
 		},
 		{
+			"a damaged answer",
+			&arrapi.UnsupportedAPIError{Reason: arrapi.ReasonDamagedAnswer, Want: "Sonarr", Path: "/api/v3/system/status", Err: &arrapi.DecodeError{Path: "/api/v3/system/status", ContentType: "application/json"}},
+			[]string{"/api/v3/system/status answered with JSON that is cut or malformed, not a whole Sonarr status", "the server or a proxy in front of it failed"},
+			[]string{"base path", "decode"},
+		},
+		{
 			"no version header",
 			&arrapi.UnsupportedAPIError{Reason: arrapi.ReasonNoVersionHeader, App: "Radarr", Version: "6.4.4.10685", Want: "Radarr", Path: "/api/v3/system/status"},
 			[]string{"Radarr's answer to /api/v3/system/status carries no X-Application-Version", "let the header through the reverse proxy"},
@@ -250,6 +242,7 @@ func TestUnsupportedAPIErrorRendersOneBoundedLine(t *testing.T) {
 		arrapi.ReasonWrongApp,
 		arrapi.ReasonNotAPI,
 		arrapi.ReasonNoVersionHeader,
+		arrapi.ReasonDamagedAnswer,
 	}
 	for _, reason := range reasons {
 		t.Run(fmt.Sprintf("server fields, reason %d", reason), func(t *testing.T) {
@@ -447,11 +440,11 @@ func TestDecodeErrorCallerBuilt(t *testing.T) {
 	}
 }
 
-// TestCheckErrorError pins Error for caller-built values: the *DecodeError's text only
-// under CheckServer, the cause's text otherwise, a fixed sentence without a cause, and
-// one line whatever the cause renders.
+// TestCheckErrorError pins Error for caller-built values: the cause's text whatever the
+// Reason, a fixed sentence without a cause, and one line whatever the cause renders.
 func TestCheckErrorError(t *testing.T) {
 	decode := &arrapi.DecodeError{Path: "/api/v3/system/status", ContentType: "application/json"}
+	damaged := &arrapi.UnsupportedAPIError{Reason: arrapi.ReasonDamagedAnswer, Want: "Sonarr", Path: "/api/v3/system/status", Err: decode}
 	notAPI := &arrapi.UnsupportedAPIError{Reason: arrapi.ReasonNotAPI, Want: "Sonarr", Path: "/api/v3/system/status", Err: decode}
 	const notAPIText = "arrapi: /api/v3/system/status answered with a web page or other content, not the Sonarr API: check the URL's base path"
 	tests := []struct {
@@ -459,7 +452,7 @@ func TestCheckErrorError(t *testing.T) {
 		e    *arrapi.CheckError
 		want string
 	}{
-		{"server over a decode error", &arrapi.CheckError{Reason: arrapi.CheckServer, Err: notAPI}, decode.Error()},
+		{"server over a damaged answer", &arrapi.CheckError{Reason: arrapi.CheckServer, Err: damaged}, damaged.Error()},
 		{"not the API over a decode error", &arrapi.CheckError{Reason: arrapi.CheckNotArrAPI, Err: notAPI}, notAPIText},
 		{
 			"server without a decode error",

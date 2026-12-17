@@ -2,6 +2,36 @@
 
 This page lists, newest first, what each major version and each dev release asks of a caller. It is not a history of the lane: a dev release that asks nothing of a caller has no section here. Pin one exact dev tag of `github.com/cplieger/arrapi/v4`, and read every section above your current pin before you move it.
 
+## Upgrading from v4.0.0-dev.33
+
+### A cut JSON status answer has its own reason
+
+A status path that answers 200 with JSON that does not parse, a server or a proxy cutting its answer, is an `*arrapi.UnsupportedAPIError` with `ReasonDamagedAnswer`, where it had `ReasonNotAPI`. Its text names the server or the proxy instead of the base path, and `Err` still holds the `*arrapi.DecodeError`. `ReasonNotAPI` now means only that something other than the API answered: a web page, another API's JSON, or a body over the cap. This reaches a caller that switches on `Reason` or that told a cut answer apart from the `*arrapi.DecodeError` under `ReasonNotAPI`.
+
+```go
+// Before.
+if ue, ok := errors.AsType[*arrapi.UnsupportedAPIError](err); ok && ue.Reason == arrapi.ReasonNotAPI {
+	if _, cut := errors.AsType[*json.SyntaxError](ue.Err); cut {
+		return errServerFault
+	}
+	return errWrongBasePath
+}
+
+// Now.
+if ue, ok := errors.AsType[*arrapi.UnsupportedAPIError](err); ok {
+	switch ue.Reason {
+	case arrapi.ReasonDamagedAnswer:
+		return errServerFault
+	case arrapi.ReasonNotAPI:
+		return errWrongBasePath
+	}
+}
+```
+
+`sonarr.Check` and `radarr.Check` still report such an answer as `CheckServer`; `CheckError.Error` now renders the `ReasonDamagedAnswer` text where it rendered the `*arrapi.DecodeError`'s.
+
+Check: point a detection at a server whose status path answers `application/json` with `{"appName":"Son` and expect `ReasonDamagedAnswer`.
+
 ## Upgrading from v4.0.0-dev.12
 
 ### A proxy reason is a typed constant

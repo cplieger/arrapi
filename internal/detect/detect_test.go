@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -415,6 +416,26 @@ func TestDetectWrongBasePathSPAFallback(t *testing.T) {
 		t.Errorf("error fields = %+v", e)
 	}
 	wantRequests(t, f, "GET /api", "GET /api/v5/system/status")
+}
+
+func TestDetectDamagedAnswer(t *testing.T) {
+	for name, ct := range map[string]string{"JSON": "application/json; charset=utf-8", "problem JSON": "application/problem+json"} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake()
+			serveSonarr4(f, v4)
+			f.on("GET /api/v3/system/status", func(w http.ResponseWriter, _ *http.Request) error {
+				w.Header().Set("X-Application-Version", v4)
+				w.Header().Set("Content-Type", ct)
+				_, _ = io.WriteString(w, `{"appName":"Son`)
+				return nil
+			})
+			_, err := run(t, newClient(t, f, transport.Config{}), arrapi.AppSonarr)
+			e := wantUnsupported(t, err, arrapi.ReasonDamagedAnswer)
+			if _, ok := errors.AsType[*arrapi.DecodeError](e); !ok {
+				t.Errorf("errors.As(*DecodeError) = false: %v", err)
+			}
+		})
+	}
 }
 
 func TestDetectNotAnArr(t *testing.T) {

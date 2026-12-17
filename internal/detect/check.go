@@ -2,10 +2,8 @@ package detect
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
-	"strings"
 
 	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/arrapi/v4/internal/transport"
@@ -44,10 +42,9 @@ func classify(err error) arrapi.CheckReason {
 		switch ue.Reason {
 		case arrapi.ReasonWrongApp:
 			return arrapi.CheckWrongApp
+		case arrapi.ReasonDamagedAnswer:
+			return arrapi.CheckServer
 		case arrapi.ReasonNotAPI:
-			if cutJSON(ue.Err) {
-				return arrapi.CheckServer
-			}
 			return arrapi.CheckNotArrAPI
 		default:
 			return arrapi.CheckUnsupported
@@ -69,26 +66,4 @@ func classify(err error) arrapi.CheckReason {
 		}
 	}
 	return arrapi.CheckURL
-}
-
-// cutJSON reports whether err holds a *DecodeError of an answer that claims to be JSON
-// and does not parse: a server that cut its answer, not another API's well-formed JSON.
-func cutJSON(err error) bool {
-	de, ok := errors.AsType[*arrapi.DecodeError](err)
-	if !ok || !isJSONMediaType(de.ContentType) {
-		return false
-	}
-	_, syntax := errors.AsType[*json.SyntaxError](de.Err)
-	return syntax
-}
-
-// isJSONMediaType matches application/json and any type/subtype+json (RFC 6839),
-// folding ASCII case only.
-func isJSONMediaType(mt string) bool {
-	if asciiEqualFold(mt, "application/json") {
-		return true
-	}
-	const suffix = "+json"
-	typ, sub, ok := strings.Cut(mt, "/")
-	return ok && typ != "" && len(sub) > len(suffix) && asciiEqualFold(sub[len(sub)-len(suffix):], suffix)
 }
