@@ -19,14 +19,19 @@ type origin struct{ start, end int }
 
 var inserted = origin{start: -1, end: -1}
 
-// text is the working text: its runes and each rune's origin.
+// text is the working text: its runes and each rune's origin. An empty text
+// keeps the span it was cut at in edge (zero when a rewrite emptied it).
 type text struct {
 	runes []rune
 	from  []origin
+	edge  Span
 }
 
+// absent is the text of a group that did not match.
+var absent = text{edge: Span{Origin: OriginNone}}
+
 func newText(name string) text {
-	t := text{runes: make([]rune, 0, len(name)), from: make([]origin, 0, len(name))}
+	t := text{runes: make([]rune, 0, len(name)), from: make([]origin, 0, len(name)), edge: Span{Origin: OriginGiven}}
 	for i, r := range name {
 		t.runes = append(t.runes, r)
 		t.from = append(t.from, origin{start: i, end: i + utf8.RuneLen(r)})
@@ -38,7 +43,13 @@ func (t text) String() string { return string(t.runes) }
 
 func (t text) len() int { return len(t.runes) }
 
-func (t text) slice(i, j int) text { return text{runes: t.runes[i:j], from: t.from[i:j]} }
+func (t text) slice(i, j int) text {
+	s := text{runes: t.runes[i:j], from: t.from[i:j]}
+	if i == j {
+		s.edge = t.boundary(i)
+	}
+	return s
+}
 
 // span is the byte range of runes [i, j) when their origins form one forward,
 // adjacent interval of the name with none inserted (the splice contract).
@@ -61,8 +72,15 @@ func (t text) span(i, j int) Span {
 
 // boundary gives an empty capture at rune i a span only when the source
 // boundary there is unique: the runes on both sides abut in the name, or one
-// side is the text's edge and the other side is given.
+// side is the text's edge and the other side is given. An empty text has the
+// span it was cut at.
 func (t text) boundary(i int) Span {
+	if t.len() == 0 {
+		if t.edge.Origin == 0 {
+			return Span{Origin: OriginRewritten}
+		}
+		return t.edge
+	}
 	left, right := -1, -1
 	if i > 0 {
 		left = t.from[i-1].end
@@ -105,18 +123,19 @@ var (
 // maxWorkingRunes caps the working text; a rewrite past it refuses the name.
 const maxWorkingRunes = 1024
 
-// clock bounds one set's reading: the caller's ctx and the set's own budget.
+// clock bounds one set's reading: the caller's ctx and the set's own budget,
+// if any.
 type clock struct {
 	ctx      context.Context
 	deadline time.Time
 }
 
-// setBudget bounds one set's engine time on one name; a var so a test can
-// shorten it.
-var setBudget = 250 * time.Millisecond
-
-func newClock(ctx context.Context) *clock {
-	return &clock{ctx: ctx, deadline: time.Now().Add(setBudget)}
+func newClock(ctx context.Context, budget time.Duration) *clock {
+	c := &clock{ctx: ctx}
+	if budget > 0 {
+		c.deadline = time.Now().Add(budget)
+	}
+	return c
 }
 
 // check is called before and after every engine call.
@@ -124,7 +143,7 @@ func (c *clock) check() error {
 	if c.ctx.Err() != nil {
 		return errCanceled
 	}
-	if time.Now().After(c.deadline) {
+	if !c.deadline.IsZero() && time.Now().After(c.deadline) {
 		return errBudget
 	}
 	return nil

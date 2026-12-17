@@ -6,6 +6,7 @@ package episode
 import (
 	"context"
 	"errors"
+	"time"
 	"unicode/utf8"
 )
 
@@ -177,7 +178,7 @@ type Token struct {
 	Raw     string // the capture's working text
 	Number  Number // numeric captures only
 	Span    Span   // the capture itself
-	Marker  Span   // numbers only: the prefix plus the number (S02, E05, 1x05, Episode 3)
+	Marker  Span   // numbers only: the prefix plus the number (S02, E05, 1x05, Part 2); the number alone for the dash, bare and other forms
 	Capture Capture
 	Form    Form // numbers only
 }
@@ -196,14 +197,14 @@ type Form uint8
 const (
 	FormSPrefix Form = iota + 1 // S02
 	FormEPrefix                 // E05, EP05
-	FormWord                    // Season 2, Episode 5
+	FormWord                    // a word: Season 2, Episode 5, Part One, Vol.2
 	FormX                       // 1x05
 	FormDash                    // " - 05"
 	FormBracket                 // [05]
 	FormHash                    // #05
 	FormTilde                   // 01~12
 	FormBare                    // 05 after a separator
-	FormOther
+	FormOther                   // any other prefix, such as the p of S01P02
 )
 
 // Range is a first..last range as written, never expanded.
@@ -262,19 +263,29 @@ type Info struct {
 
 // Read reads name with set. ctx bounds the call and should carry a deadline;
 // a match in flight can overrun it by about 200 ms (one engine call's timeout
-// plus the engine's clock tick). A set this package does not carry reads as
-// the zero SetReading.
+// plus the engine's clock tick). A daily reading's cutoff uses the host's
+// local clock, as the set's Sonarr line does on its own host. A set this
+// package does not carry reads as the zero SetReading.
 func Read(ctx context.Context, set Set, name string) SetReading {
 	port, ok := ports[set]
 	if !ok {
 		return SetReading{}
 	}
+	return readSet(ctx, set, port, name, setBudget)
+}
+
+// setBudget bounds one set's engine time on one name.
+const setBudget = 250 * time.Millisecond
+
+// readSet is Read with the port and the set budget given; a zero budget sets
+// none.
+func readSet(ctx context.Context, set Set, port porter, name string, budget time.Duration) SetReading {
 	out := SetReading{Set: set, Commit: port.commit()}
 	if reason, refused := guard(name); refused {
 		out.Outcome, out.Refusal = OutcomeRefused, reason
 		return out
 	}
-	c := newClock(ctx)
+	c := newClock(ctx, budget)
 	r, err := port.read(c, name)
 	if err == nil {
 		err = c.check()
@@ -294,7 +305,7 @@ type porter interface {
 }
 
 var ports = map[Set]porter{
-	SetSonarrV4: sonarrV4{},
+	SetSonarrV4: sonarrV4{rules: v4},
 }
 
 func guard(name string) (ReadReason, bool) {

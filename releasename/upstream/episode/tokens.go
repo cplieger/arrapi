@@ -33,11 +33,12 @@ func groupString(m match, name string) string {
 	return cs[len(cs)-1].String()
 }
 
-// groupText is Groups[name].Value as working text, origins kept.
+// groupText is Groups[name].Value as working text, origins kept; absent for
+// a group that did not match.
 func groupText(t text, m match, name string) text {
 	cs := captures(m, name)
 	if len(cs) == 0 {
-		return text{}
+		return absent
 	}
 	c := cs[len(cs)-1]
 	return t.slice(c.RuneIndex, c.RuneIndex+c.RuneLength)
@@ -109,8 +110,12 @@ func (v *v4Rules) number(c Capture, raw string) Number {
 	return Number{Int: n, OK: ok}
 }
 
-// wordMarkers are the words a number can follow in a marker (Season 2).
-var wordMarkers = []string{"season", "saison", "series", "stagione", "sezon", "temporada", "episode", "episodio", "ep"}
+// wordMarkers are the words the sets' rules read a number after, as in
+// Season 2, Part One, Se.01 afl.05, Cap.102 or 1 of 6.
+var wordMarkers = []string{
+	"season", "saison", "series", "stagione", "sezon", "temporada",
+	"episode", "episodio", "ep", "part", "vol", "se", "afl", "cap", "of",
+}
 
 // form reads how the number at runes [i, j) is written, and the marker span
 // from its prefix to its end.
@@ -175,28 +180,39 @@ func prefixForm(rs []rune, c Capture, i int) (Form, int, bool) {
 // of a letter and does not end a match inside a letter a combining mark
 // follows. The answer is the plain case-insensitive one only when it agrees
 // with a compare that drops those characters and folds those forms, and no
-// match is followed by a mark; otherwise the reading refuses the name.
+// match in either text is followed by a mark; otherwise it refuses the name.
 func containsIgnoreCase(t text, needle string) (bool, error) {
 	plain := strings.ToLower(t.String())
-	lenient := strings.ToLower(strings.Map(func(r rune) rune {
-		if unicode.In(r, unicode.Cc, unicode.Cf, unicode.Mn, unicode.Me, unicode.Mc) {
+	folded := strings.ToLower(strings.Map(func(r rune) rune {
+		if unicode.In(r, unicode.Cc, unicode.Cf) {
 			return -1
 		}
 		return r
 	}, norm.NFKC.String(t.String())))
+	lenient := strings.Map(func(r rune) rune {
+		if unicode.In(r, unicode.Mn, unicode.Me, unicode.Mc) {
+			return -1
+		}
+		return r
+	}, folded)
 	found := strings.Contains(plain, needle)
-	if found != strings.Contains(lenient, needle) {
+	if found != strings.Contains(lenient, needle) || endsBeforeMark(plain, needle) || endsBeforeMark(folded, needle) {
 		return false, errRune
 	}
-	for at := 0; found; {
-		i := strings.Index(plain[at:], needle)
+	return found, nil
+}
+
+// endsBeforeMark reports whether a match of needle in s is followed by a
+// combining mark.
+func endsBeforeMark(s, needle string) bool {
+	for at := 0; ; {
+		i := strings.Index(s[at:], needle)
 		if i < 0 {
-			break
+			return false
 		}
 		at += i + len(needle)
-		if r, _ := utf8.DecodeRuneInString(plain[at:]); unicode.In(r, unicode.Mn, unicode.Me, unicode.Mc) {
-			return false, errRune
+		if r, _ := utf8.DecodeRuneInString(s[at:]); unicode.In(r, unicode.Mn, unicode.Me, unicode.Mc) {
+			return true
 		}
 	}
-	return found, nil
 }

@@ -9,8 +9,8 @@ import (
 )
 
 // FuzzRead_spans: Read never panics, every given span lies inside the name
-// on rune boundaries and holds as many runes as its working text, and at most
-// one reading is chosen.
+// on rune boundaries and holds as many runes as its working text, an absent
+// span holds no text, and at most one reading is chosen.
 func FuzzRead_spans(f *testing.F) {
 	for _, s := range []string{
 		"Series.Title.S06E01b.Fade.Out.Fade.in.Part.2.1080p.DSNP.WEB-DL.AAC2.0.H.264-FLUX",
@@ -27,15 +27,22 @@ func FuzzRead_spans(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, name string) {
 		got := Read(t.Context(), SetSonarrV4, name)
-		check := func(what string, sp Span, raw string) {
-			if sp.Origin != OriginGiven {
-				return
-			}
+		inName := func(what string, sp Span) {
 			if sp.Start < 0 || sp.Start > sp.End || sp.End > len(name) || !utf8.ValidString(name[sp.Start:sp.End]) {
 				t.Fatalf("%s span %+v outside %q", what, sp, name)
 			}
-			if raw != "" && utf8.RuneCountInString(name[sp.Start:sp.End]) != utf8.RuneCountInString(raw) {
-				t.Fatalf("%s span %+v holds %q, working text %q", what, sp, name[sp.Start:sp.End], raw)
+		}
+		check := func(what string, sp Span, raw string) {
+			switch sp.Origin {
+			case OriginNone:
+				if raw != "" {
+					t.Fatalf("%s %q has no span", what, raw)
+				}
+			case OriginGiven:
+				inName(what, sp)
+				if utf8.RuneCountInString(name[sp.Start:sp.End]) != utf8.RuneCountInString(raw) {
+					t.Fatalf("%s span %+v holds %q, working text %q", what, sp, name[sp.Start:sp.End], raw)
+				}
 			}
 		}
 		check("prefix", got.Prefix.Span, got.Prefix.Value)
@@ -46,9 +53,13 @@ func FuzzRead_spans(f *testing.F) {
 				chosenCount++
 			}
 			check("title", rd.Title.Span, rd.Title.Value)
+			check("subgroup", rd.Info.Subgroup.Span, rd.Info.Subgroup.Value)
+			check("hash", rd.Info.ReleaseHash.Span, rd.Info.ReleaseHash.Value)
 			for _, tok := range rd.Captures {
 				check("capture", tok.Span, tok.Raw)
-				check("marker", tok.Marker, "")
+				if tok.Marker.Origin == OriginGiven {
+					inName("marker", tok.Marker)
+				}
 			}
 		}
 		if chosenCount > 1 || (chosenCount == 1) != (got.Outcome == OutcomeRead) {

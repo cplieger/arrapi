@@ -201,7 +201,7 @@ func allPatterns() []pattern { return tablePatterns(&sonarrV4Table) }
 // template naming a group its pattern lacks fails here and not at a read.
 func TestTablesCompile(t *testing.T) {
 	for _, p := range allPatterns() {
-		if _, err := compile(p); err != nil {
+		if _, err := compile(p, matchTimeout); err != nil {
 			t.Errorf("%v", err)
 		}
 	}
@@ -215,7 +215,7 @@ func TestReportedGroups(t *testing.T) {
 		known[gc.name] = true
 	}
 	for _, p := range sonarrV4Table.reportTitle {
-		r := mustCompile(p)
+		r := mustCompile(p, matchTimeout)
 		for _, name := range r.re.GetGroupNames() {
 			if name == "" || (name[0] >= '0' && name[0] <= '9') {
 				continue

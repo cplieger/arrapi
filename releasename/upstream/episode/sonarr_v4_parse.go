@@ -2,16 +2,8 @@
 // SPDX-FileCopyrightText: 2026 cplieger
 // SPDX-FileCopyrightText: Sonarr contributors
 //
-// Ported to Go and modified by cplieger on 17 Dec 2026 from Sonarr's
-// src/NzbDrone.Core/Parser/Parser.cs (ParseTitle, ValidateBeforeParsing,
-// RemoveFileExtension, ParseMatchCollection, GetSeriesTitleInfo,
-// CleanSeriesTitle, GetSubGroup, GetReleaseHash, ParseNumber, ParseDecimal),
-// QualityParser.cs (ParseQualityName, as far as its Unknown decision, and
-// ParseQualityModifiers' conversions), StringExtensions.cs (RemoveAccent) and
-// Model/ParsedEpisodeInfo.cs (IsPossibleSpecialEpisode), at commit
-// cab419ade8ac7fcab5bf80394ee492abd35d5f5a (v4.0.20.3014). The port keeps
-// every byte offset's origin, decodes every rule that matches, and leaves out
-// the language, release group and quality results.
+// Modified by cplieger on 17 Dec 2026: ported to Go from Sonarr v4.0.20.3014
+// (commit cab419ad): Parser.cs and helpers, listed in THIRD_PARTY_NOTICES.md.
 
 package episode
 
@@ -27,7 +19,8 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-type sonarrV4 struct{}
+// sonarrV4 is the v4 port over one compiled rule set.
+type sonarrV4 struct{ rules func() *v4Rules }
 
 func (sonarrV4) commit() string { return sonarrV4Table.commit }
 
@@ -47,26 +40,28 @@ type v4Rules struct {
 	numbers []string
 }
 
-var v4 = sync.OnceValue(func() *v4Rules {
+var v4 = sync.OnceValue(func() *v4Rules { return newV4Rules(matchTimeout) })
+
+func newV4Rules(timeout time.Duration) *v4Rules {
 	t := &sonarrV4Table
 	r := &v4Rules{
-		preSubstitution:      mustCompileAll(t.preSubstitution),
-		reportTitle:          mustCompileAll(t.reportTitle),
-		rejectHashed:         mustCompileAll(t.rejectHashed),
-		seasonFolder:         mustCompileAll(t.seasonFolder),
-		reversedTitle:        mustCompile(t.reversedTitle),
-		normalize:            mustCompile(t.normalize),
-		percent:              mustCompile(t.percent),
-		fileExtension:        mustCompile(t.fileExtension),
-		simpleTitle:          mustCompile(t.simpleTitle),
-		websitePrefix:        mustCompile(t.websitePrefix),
-		websitePostfix:       mustCompile(t.websitePostfix),
-		sixDigitAirDate:      mustCompile(t.sixDigitAirDate),
-		cleanTorrentSuffix:   mustCompile(t.cleanTorrentSuffix),
-		cleanQualityBrackets: mustCompile(t.cleanQualityBrackets),
-		yearInTitle:          mustCompile(t.yearInTitle),
-		requestInfo:          mustCompile(t.requestInfo),
-		quality:              compileQuality(t),
+		preSubstitution:      mustCompileAll(t.preSubstitution, timeout),
+		reportTitle:          mustCompileAll(t.reportTitle, timeout),
+		rejectHashed:         mustCompileAll(t.rejectHashed, timeout),
+		seasonFolder:         mustCompileAll(t.seasonFolder, timeout),
+		reversedTitle:        mustCompile(t.reversedTitle, timeout),
+		normalize:            mustCompile(t.normalize, timeout),
+		percent:              mustCompile(t.percent, timeout),
+		fileExtension:        mustCompile(t.fileExtension, timeout),
+		simpleTitle:          mustCompile(t.simpleTitle, timeout),
+		websitePrefix:        mustCompile(t.websitePrefix, timeout),
+		websitePostfix:       mustCompile(t.websitePostfix, timeout),
+		sixDigitAirDate:      mustCompile(t.sixDigitAirDate, timeout),
+		cleanTorrentSuffix:   mustCompile(t.cleanTorrentSuffix, timeout),
+		cleanQualityBrackets: mustCompile(t.cleanQualityBrackets, timeout),
+		yearInTitle:          mustCompile(t.yearInTitle, timeout),
+		requestInfo:          mustCompile(t.requestInfo, timeout),
+		quality:              compileQuality(t, timeout),
 		numbers:              t.numbers,
 		extensions:           map[string]bool{".par2": true, ".nzb": true},
 	}
@@ -74,11 +69,11 @@ var v4 = sync.OnceValue(func() *v4Rules {
 		r.extensions[strings.ToLower(e)] = true
 	}
 	return r
-})
+}
 
 // read is ParseTitle: the rewrite steps, then every rule's decode.
-func (sonarrV4) read(c *clock, name string) (SetReading, error) {
-	v := v4()
+func (p sonarrV4) read(c *clock, name string) (SetReading, error) {
+	v := p.rules()
 	title := newText(name)
 	if ok, err := v.validateBeforeParsing(c, title); err != nil || !ok {
 		return SetReading{Outcome: OutcomeNoReading}, err
@@ -613,12 +608,13 @@ func parseDecimal(value string) (decimalValue, error) {
 	return d, nil
 }
 
-// cleanSeriesTitle is CleanSeriesTitle with v4's RemoveAccent.
+// cleanSeriesTitle is CleanSeriesTitle with v4's RemoveAccent. PercentRegex
+// is a plain Regex, so its replacement is the call site's "percent".
 func (v *v4Rules) cleanSeriesTitle(c *clock, title string) (string, error) {
 	if isNullOrWhiteSpace(title) || tryParseInt64(title) {
 		return title, nil
 	}
-	t, _, err := c.replace(v.percent, newText(title))
+	t, _, err := c.replaceFunc(v.percent, newText(title), func(b *builder, _ match) { b.insert([]rune("percent")) })
 	if err != nil {
 		return "", err
 	}
@@ -656,7 +652,7 @@ func possibleSpecialFor(info *Info, seriesTitle string) bool {
 // releaseHash is GetReleaseHash, with the span of what it keeps.
 func releaseHash(simple text, m0 match) Text {
 	h := groupText(simple, m0, "hash")
-	if h.len() == 0 && !success(m0, "hash") {
+	if !success(m0, "hash") {
 		return Text{Span: Span{Origin: OriginNone}}
 	}
 	i, j := 0, h.len()

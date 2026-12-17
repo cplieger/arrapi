@@ -2,16 +2,14 @@
 // SPDX-FileCopyrightText: 2026 cplieger
 // SPDX-FileCopyrightText: Sonarr contributors
 //
-// Ported to Go and modified by cplieger on 17 Dec 2026 from Sonarr's
-// src/NzbDrone.Core/Parser/QualityParser.cs at commit
-// cab419ade8ac7fcab5bf80394ee492abd35d5f5a (v4.0.20.3014): ParseQuality and
-// ParseQualityName only as far as what a reading depends on, which is
-// whether the quality is Unknown and whether ParseQualityModifiers throws.
+// Modified by cplieger on 17 Dec 2026: ported to Go from Sonarr v4.0.20.3014
+// (commit cab419ad): QualityParser.cs, listed in THIRD_PARTY_NOTICES.md.
 
 package episode
 
 import (
 	"strings"
+	"time"
 )
 
 type qualityRules struct {
@@ -19,17 +17,17 @@ type qualityRules struct {
 	codec, otherSource, animeBluray, animeWebDL       *regex
 }
 
-func compileQuality(t *table) qualityRules {
+func compileQuality(t *table, timeout time.Duration) qualityRules {
 	return qualityRules{
-		version:       mustCompile(t.qualityVersion),
-		rawHD:         mustCompile(t.qualityRawHD),
-		source:        mustCompile(t.qualitySource),
-		resolution:    mustCompile(t.qualityResolution),
-		altResolution: mustCompile(t.qualityAltResolution),
-		codec:         mustCompile(t.qualityCodec),
-		otherSource:   mustCompile(t.qualityOtherSource),
-		animeBluray:   mustCompile(t.qualityAnimeBluray),
-		animeWebDL:    mustCompile(t.qualityAnimeWebDL),
+		version:       mustCompile(t.qualityVersion, timeout),
+		rawHD:         mustCompile(t.qualityRawHD, timeout),
+		source:        mustCompile(t.qualitySource, timeout),
+		resolution:    mustCompile(t.qualityResolution, timeout),
+		altResolution: mustCompile(t.qualityAltResolution, timeout),
+		codec:         mustCompile(t.qualityCodec, timeout),
+		otherSource:   mustCompile(t.qualityOtherSource, timeout),
+		animeBluray:   mustCompile(t.qualityAnimeBluray, timeout),
+		animeWebDL:    mustCompile(t.qualityAnimeWebDL, timeout),
 	}
 }
 

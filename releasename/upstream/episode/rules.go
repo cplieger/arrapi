@@ -64,12 +64,12 @@ type piece struct {
 	group int // the group number; -1 for a literal
 }
 
-func compile(p pattern) (*regex, error) {
+func compile(p pattern, timeout time.Duration) (*regex, error) {
 	re, err := regexp2.Compile(p.expr, p.opts)
 	if err != nil {
 		return nil, fmt.Errorf("line %d: %w", p.line, err)
 	}
-	re.MatchTimeout = matchTimeout
+	re.MatchTimeout = timeout
 	r := &regex{re: re, line: p.line}
 	if p.replace {
 		if r.tmpl, err = parseTemplate(re, p.repl); err != nil {
@@ -79,18 +79,18 @@ func compile(p pattern) (*regex, error) {
 	return r, nil
 }
 
-func mustCompile(p pattern) *regex {
-	r, err := compile(p)
+func mustCompile(p pattern, timeout time.Duration) *regex {
+	r, err := compile(p, timeout)
 	if err != nil {
 		panic("episode: " + err.Error())
 	}
 	return r
 }
 
-func mustCompileAll(ps []pattern) []*regex {
+func mustCompileAll(ps []pattern, timeout time.Duration) []*regex {
 	out := make([]*regex, len(ps))
 	for i, p := range ps {
-		out[i] = mustCompile(p)
+		out[i] = mustCompile(p, timeout)
 	}
 	return out
 }

@@ -9,10 +9,13 @@ import (
 	"go/format"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"unicode"
 
 	"github.com/dlclark/regexp2/v2"
+	"golang.org/x/text/unicode/rangetable"
+	"golang.org/x/text/unicode/runenames"
 )
 
 // foldOrbit is r's simple case-fold orbit, r included.
@@ -55,21 +58,28 @@ func caseRelatives(r rune) []rune {
 	return rel
 }
 
-// computeRefusals derives the refused runes from the letters the patterns
-// match. An input rune that one engine matches against such a letter under
-// IgnoreCase and another may not is refused: it is in the letter's fold
-// orbit when the orbit has more than two members (.NET 6 compares lower-cased
-// runes, later .NET versions case-equivalence classes), it is a rune
-// regexp2/v2 matches where lower-case equality says otherwise, or the other
-// way round. U+0130 and U+0131 are refused too: their fold depends on the
-// culture the patterns run in. So are U+200C and U+200D: regexp2/v2 counts
-// them in \w, .NET only at \b, so \W differs. The letter and its plain upper
-// and lower case stay readable, since every engine pairs them alike.
+// unicodeNET6 is the Unicode version of .NET 6's character tables, which
+// Sonarr v4 runs on (.NET 7 moved to 14.0.0: dotnet/runtime#44423).
+const unicodeNET6 = "13.0.0"
+
+// computeRefusals lists the BMP runes the engines can read differently: a
+// rune unassigned in unicodeNET6 or with a case relative that is (Go's tables
+// are newer); for each letter a pattern can match, a rune regexp2/v2's
+// IgnoreCase pairs with it beyond its plain case pair, one in its fold orbit
+// beyond that pair, or one lower-case equal that regexp2/v2 does not pair;
+// U+0130 and U+0131 (culture folds); U+200C and U+200D (in regexp2/v2's \w
+// only). It probes each letter alone, not .NET's classes or ranges.
 func computeRefusals(t *testing.T) []rune {
+	assigned := rangetable.Assigned(unicodeNET6)
+	unassigned := func(r rune) bool { return !unicode.Is(assigned, r) }
 	set := map[rune]bool{0x130: true, 0x131: true, 0x200C: true, 0x200D: true}
 	var cased []rune
-	for r := rune(0x80); r <= 0xFFFF; r++ {
-		if (r < 0xD800 || r > 0xDFFF) && len(caseRelatives(r)) > 0 {
+	for r := rune(0); r <= 0xFFFF; r++ {
+		rel := caseRelatives(r)
+		if unassigned(r) || slices.ContainsFunc(rel, unassigned) {
+			set[r] = true
+		}
+		if r >= 0x80 && len(rel) > 0 {
 			cased = append(cased, r)
 		}
 	}
@@ -144,10 +154,11 @@ func TestRefusalTable(t *testing.T) {
 	}
 }
 
-// TestRefusedRune pins the refusals the oracle's unicode rows confirm and the
-// runes a name commonly holds that must stay readable.
+// TestRefusedRune pins the refusals the oracle's unicode rows confirm, runes
+// unassigned in unicodeNET6 or cased with one, and the runes a name commonly
+// holds that must stay readable.
 func TestRefusedRune(t *testing.T) {
-	for _, r := range []rune{'\u017f', '\u212a', '\u0130', '\u0131', '\u200c', '\u200d', '\U0001F600'} {
+	for _, r := range []rune{'\u017f', '\u212a', '\u0130', '\u0131', '\u200c', '\u200d', '\U0001F600', '\u1c89', '\u0264', '\u019b', '\ua7cb', '\u0378', '\ufffe'} {
 		if !refusedRune(r) {
 			t.Errorf("U+%04X %q is read; want refused", r, r)
 		}
@@ -159,22 +170,28 @@ func TestRefusedRune(t *testing.T) {
 	}
 }
 
-// TestDigitRanges pins what digitValue relies on: every range of Go's Nd
-// table holds whole sets of ten with stride 1.
+// TestDigitRanges pins what digitValue relies on, against the Unicode name
+// list: every range of Go's Nd table has stride 1, and each rune in it is
+// named "... DIGIT <value>".
 func TestDigitRanges(t *testing.T) {
-	for _, rg := range unicode.Nd.R16 {
-		if rg.Stride != 1 || (rg.Hi-rg.Lo+1)%10 != 0 {
-			t.Errorf("Nd range %04X-%04X stride %d", rg.Lo, rg.Hi, rg.Stride)
+	words := []string{"ZERO", "ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX", "SEVEN", "EIGHT", "NINE"}
+	check := func(lo, hi rune, stride uint32) {
+		if stride != 1 {
+			t.Errorf("Nd range %04X-%04X stride %d", lo, hi, stride)
+			return
 		}
+		for r := lo; r <= hi; r++ {
+			name := runenames.Name(r)
+			want := slices.Index(words, name[strings.LastIndexByte(name, ' ')+1:])
+			if !strings.Contains(" "+name, " DIGIT ") || want < 0 || digitValue(r) != want {
+				t.Errorf("U+%04X %s: digitValue %d", r, name, digitValue(r))
+			}
+		}
+	}
+	for _, rg := range unicode.Nd.R16 {
+		check(rune(rg.Lo), rune(rg.Hi), uint32(rg.Stride))
 	}
 	for _, rg := range unicode.Nd.R32 {
-		if rg.Stride != 1 || (rg.Hi-rg.Lo+1)%10 != 0 {
-			t.Errorf("Nd range %X-%X stride %d", rg.Lo, rg.Hi, rg.Stride)
-		}
-	}
-	for r, want := range map[rune]int{'0': 0, '7': 7, '０': 0, '９': 9, '٣': 3, '९': 9} {
-		if got := digitValue(r); got != want {
-			t.Errorf("digitValue(%q) = %d, want %d", r, got, want)
-		}
+		check(rune(rg.Lo), rune(rg.Hi), rg.Stride)
 	}
 }

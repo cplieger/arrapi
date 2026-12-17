@@ -9,10 +9,14 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/dlclark/regexp2/v2"
 )
 
 // oracleRow is one title as Sonarr's parse endpoint read it.
@@ -150,9 +154,10 @@ func oracleFields(rd Reading) map[string]string {
 	}
 }
 
-// TestOracleSonarrV4 reads every oracle title with the set and requires
-// Sonarr's own answer, field by field. A row listed in differences.tsv must be
-// refused for its reason instead.
+// TestOracleSonarrV4 reads every oracle title with the set, with no deadline,
+// and requires Sonarr's own answer, field by field. A row listed in
+// differences.tsv must be refused for its reason instead. With -v it logs
+// the p99 and the maximum time per name.
 func TestOracleSonarrV4(t *testing.T) {
 	// The oracle ran on 17 Dec 2026 at about 12:36 local time (UTC).
 	recorded := time.Date(2026, 12, 17, 12, 36, 0, 0, time.Local)
@@ -164,10 +169,13 @@ func TestOracleSonarrV4(t *testing.T) {
 		rows = append(rows, readOracle(t, "sonarr-v4", f)...)
 	}
 	mismatched := 0
+	took := make([]time.Duration, 0, len(rows))
 	for _, row := range rows {
 		key := fmt.Sprintf("%s:%d", row.file, row.line)
 		title := row.cells["title"]
-		got := Read(t.Context(), SetSonarrV4, title)
+		start := time.Now()
+		got := readSet(t.Context(), SetSonarrV4, unboundedV4, title, 0)
+		took = append(took, time.Since(start))
 		if d, ok := diffs[key]; ok {
 			if got.Outcome != OutcomeRefused || got.Refusal != d.reason {
 				t.Errorf("%s %q: outcome %v %v, want refused %v", key, title, got.Outcome, got.Refusal, d.reason)
@@ -206,4 +214,10 @@ func TestOracleSonarrV4(t *testing.T) {
 	if mismatched > 0 {
 		t.Logf("%d of %d rows differ", mismatched, len(rows))
 	}
+	slices.Sort(took)
+	t.Logf("%d names: p99 %v, max %v", len(took), took[len(took)*99/100], took[len(took)-1])
 }
+
+// unboundedV4 is the v4 port with no match timeout: run with no set budget,
+// a read's verdict does not depend on the host's speed.
+var unboundedV4 = sonarrV4{rules: sync.OnceValue(func() *v4Rules { return newV4Rules(regexp2.DefaultMatchTimeout) })}

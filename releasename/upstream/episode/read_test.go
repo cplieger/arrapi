@@ -6,6 +6,7 @@ package episode
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -220,6 +221,7 @@ func TestReadRefusals(t *testing.T) {
 		{"length", t.Context(), strings.Repeat("a", MaxNameLen+1), ReasonLength},
 		{"utf8", t.Context(), "Show.S01E01\xff", ReasonUTF8},
 		{"rune", t.Context(), "Show K S01E02 720p", ReasonRune},
+		{"rune after .NET 6", t.Context(), "Show\u1C89S01E05-06 1080p", ReasonRune},
 		{"canceled", canceled, "Show.S01E01.720p", ReasonCanceled},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -234,14 +236,100 @@ func TestReadRefusals(t *testing.T) {
 	}
 }
 
-// TestReadBudget shortens the shipped budget so every call runs out.
-func TestReadBudget(t *testing.T) {
-	saved := setBudget
-	setBudget = 0
-	t.Cleanup(func() { setBudget = saved })
-	got := Read(t.Context(), SetSonarrV4, "Show.S01E01.720p")
+// TestReadSetBudget gives the set a budget that runs out at once and no match
+// timeout, so only the set deadline can refuse.
+func TestReadSetBudget(t *testing.T) {
+	got := readSet(t.Context(), SetSonarrV4, unboundedV4, "Show.S01E01.720p", time.Nanosecond)
 	if got.Outcome != OutcomeRefused || got.Refusal != ReasonBudget {
 		t.Errorf("outcome %v %v, want refused budget", got.Outcome, got.Refusal)
+	}
+}
+
+// TestMatchTimeout runs one engine call past its match timeout with no set
+// budget: the clock reports it as the budget.
+func TestMatchTimeout(t *testing.T) {
+	re, err := compile(pattern{expr: `^(a+)+$`}, time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newClock(t.Context(), 0).matches(re, newText(strings.Repeat("a", 40)+"!")); !errors.Is(err, errBudget) {
+		t.Errorf("err %v, want errBudget", err)
+	}
+}
+
+// TestReadAbsentSpans: a name with no subgroup or hash has none, apart from
+// an empty capture.
+func TestReadAbsentSpans(t *testing.T) {
+	got, rd := mustChoose(t, "Show.Name.S01E01.720p.HDTV.x264-Grp")
+	none := Span{Origin: OriginNone}
+	for what, sp := range map[string]Span{
+		"prefix": got.Prefix.Span, "crc": got.CRC.Span,
+		"subgroup": rd.Info.Subgroup.Span, "hash": rd.Info.ReleaseHash.Span,
+	} {
+		if sp != none {
+			t.Errorf("%s span %+v, want none", what, sp)
+		}
+	}
+}
+
+// TestReadEmptyTitle: a title group that did not match has no span; one that
+// matched nothing, or that the decode trims to nothing, has an empty span at
+// its place in the name.
+func TestReadEmptyTitle(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		line int
+		want Span
+	}{
+		{"S03E01.S03E02.720p.HDTV.X264-DIMENSION", 75, Span{Origin: OriginNone}},
+		{"S01E05", 291, Span{Origin: OriginGiven}},
+		{" - S01E05 - 720p", 223, Span{Origin: OriginGiven, Start: 1, End: 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, rd := range Read(t.Context(), SetSonarrV4, tc.name).Readings {
+				if rd.Line == tc.line {
+					if rd.Title.Value != "" || rd.Title.Span != tc.want {
+						t.Errorf("title %+v, want empty with span %+v", rd.Title, tc.want)
+					}
+					return
+				}
+			}
+			t.Errorf("no reading from rule line %d", tc.line)
+		})
+	}
+}
+
+// TestReadWordMarkers pins the marker of a number the rules read after a
+// word, from Sonarr's MiniSeriesEpisodeParserFixture and oracle rows.
+func TestReadWordMarkers(t *testing.T) {
+	for _, tc := range []struct {
+		name, marker string
+		capture      Capture
+	}{
+		{"The.Big.Series.Leader.Part.2.DSR.XviD-SYS", "Part.2", CaptureEpisode},
+		{"Series and Show 2012 Part 1 REPACK 720p HDTV x264 2HD", "Part 1", CaptureEpisode},
+		{"Series.Name.Part.One.720p.HDTV.x264-Grp", "Part.One", CaptureEpisode},
+		{"The.Series.S07.Vol.1.1080p.NF.WEBRip.DD5.1.x264-NTb", "Vol.1", CaptureSeasonPart},
+		{"13 Series Se.1 afl.2-3-4 [VTM]", "Se.1", CaptureSeason},
+		{"13 Series Se.1 afl.2-3-4 [VTM]", "afl.2", CaptureEpisode},
+		{"Series Title - Temporada 1 [HDTV 720p][Cap.101][AC3 5.1 Castellano][www.pctnew.ORG]", "Cap.1", CaptureSeason},
+		{"Series / S1E1-10 of 10 [2023, HEVC, HDR10, Dolby Vision, WEB-DL 2160p] [Hybrid] 3 XX + Original", "of 10", CaptureEpisodeCount},
+	} {
+		t.Run(tc.marker, func(t *testing.T) {
+			at := strings.Index(tc.name, tc.marker)
+			want := Span{Origin: OriginGiven, Start: at, End: at + len(tc.marker)}
+			for _, rd := range Read(t.Context(), SetSonarrV4, tc.name).Readings {
+				for _, tok := range rd.Captures {
+					if tok.Capture == tc.capture && tok.Marker == want {
+						if tok.Form != FormWord {
+							t.Errorf("form %v, want word", tok.Form)
+						}
+						return
+					}
+				}
+			}
+			t.Errorf("no capture with marker %q at %+v", tc.marker, want)
+		})
 	}
 }
 

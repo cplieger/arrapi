@@ -43,9 +43,10 @@ func trimSpace(s string) string { return strings.TrimFunc(s, isWhiteSpace) }
 
 // parseInt is int.Parse and int.TryParse with NumberStyles.Integer: optional
 // leading and trailing white space (U+0009 to U+000D and U+0020), an optional
-// sign, then ASCII digits, within int32.
+// sign, then ASCII digits, within int32. Like every .NET number parse, it
+// accepts trailing U+0000 after the rest.
 func parseInt(s string, bits int) (int, bool) {
-	s = strings.Trim(s, "\t\n\v\f\r ")
+	s = strings.Trim(strings.TrimRight(s, "\x00"), "\t\n\v\f\r ")
 	neg := false
 	if s != "" && (s[0] == '+' || s[0] == '-') {
 		neg = s[0] == '-'
@@ -103,13 +104,17 @@ func convertToNumerals(s string) (string, error) {
 	return b.String(), nil
 }
 
-// digitValue is the value of a decimal digit rune in the BMP (the guard
-// refuses the rest): each range of Go's Nd table starts at a zero and holds
-// whole sets of ten (a test pins both).
+// digitValue is a decimal digit rune's value: each range of Go's Nd table
+// holds whole runs of zero to nine (TestDigitRanges).
 func digitValue(r rune) int {
 	for _, rg := range unicode.Nd.R16 {
 		if lo := rune(rg.Lo); lo <= r && r <= rune(rg.Hi) {
 			return int(r-lo) % 10
+		}
+	}
+	for _, rg := range unicode.Nd.R32 {
+		if lo, hi := int64(rg.Lo), int64(rg.Hi); lo <= int64(r) && int64(r) <= hi {
+			return int(int64(r)-lo) % 10
 		}
 	}
 	return 0
@@ -121,11 +126,12 @@ func normalizeKC(s string) string { return norm.NFKC.String(s) }
 // decimalValue is a parsed .NET decimal.
 type decimalValue struct{ r *big.Rat }
 
-// parseDecimal is decimal.TryParse with NumberStyles.Float and the invariant
-// culture: optional white space around, an optional sign, digits with an
-// optional '.' fraction (digits on at least one side), an optional exponent.
+// parseDecimalValue is decimal.TryParse with NumberStyles.Float and the
+// invariant culture: optional white space around, an optional sign, digits
+// with an optional '.' fraction (digits on at least one side), an optional
+// exponent, then any trailing U+0000.
 func parseDecimalValue(s string) (decimalValue, bool) {
-	s = strings.Trim(s, "\t\n\v\f\r ")
+	s = strings.Trim(strings.TrimRight(s, "\x00"), "\t\n\v\f\r ")
 	body := s
 	if body != "" && (body[0] == '+' || body[0] == '-') {
 		body = body[1:]
