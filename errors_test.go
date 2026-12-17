@@ -78,8 +78,6 @@ func TestStatusErrorErrorIsOneLine(t *testing.T) {
 	}
 }
 
-// TestStatusErrorIsTransient: for every code Go accepts, arrapi's verdict is
-// httpclient's own, bare and through httpclient.IsTransient.
 func TestStatusErrorIsTransient(t *testing.T) {
 	for code := 100; code <= 999; code++ {
 		want := httpclient.NewStatusError(code, 0).IsTransient()
@@ -100,21 +98,23 @@ func TestStatusErrorIsTransient(t *testing.T) {
 func TestStatusErrorIsMatchesHTTPClient(t *testing.T) {
 	sentinels := []error{httpclient.ErrUnauthorized, httpclient.ErrForbidden, httpclient.ErrRateLimited, httpclient.ErrServerError}
 	for code := 100; code <= 999; code++ {
-		se := &arrapi.StatusError{Code: code, Path: "/api/v3/release"}
-		wrapped := map[string]error{
-			"bare":          se,
-			"fmt wrap":      fmt.Errorf("wrapped: %w", se),
-			"GrabError":     &arrapi.GrabError{Err: se, Reason: arrapi.GrabUnavailable},
-			"ServerChanged": &arrapi.ServerChangedError{Status: se},
-		}
-		for _, target := range sentinels {
-			want := errors.Is(httpclient.NewStatusError(code, 0), target)
-			for name, err := range wrapped {
-				if got := errors.Is(err, target); got != want {
-					t.Errorf("HTTP %d %s: errors.Is(%v) = %v, want %v", code, name, target, got, want)
+		t.Run(fmt.Sprintf("HTTP %d", code), func(t *testing.T) {
+			se := &arrapi.StatusError{Code: code, Path: "/api/v3/release"}
+			wrapped := map[string]error{
+				"bare":          se,
+				"fmt wrap":      fmt.Errorf("wrapped: %w", se),
+				"GrabError":     &arrapi.GrabError{Err: se, Reason: arrapi.GrabUnavailable},
+				"ServerChanged": &arrapi.ServerChangedError{Status: se},
+			}
+			for _, target := range sentinels {
+				want := errors.Is(httpclient.NewStatusError(code, 0), target)
+				for name, err := range wrapped {
+					if got := errors.Is(err, target); got != want {
+						t.Errorf("%s: errors.Is(%v) = %v, want %v", name, target, got, want)
+					}
 				}
 			}
-		}
+		})
 	}
 	if errors.Is(&arrapi.StatusError{Code: 401}, errors.New("unauthorized")) {
 		t.Error("errors.Is matched a sentinel that is not httpclient's")
@@ -440,8 +440,6 @@ func TestDecodeErrorCallerBuilt(t *testing.T) {
 	}
 }
 
-// TestCheckErrorError pins Error for caller-built values: the cause's text whatever the
-// Reason, a fixed sentence without a cause, and one line whatever the cause renders.
 func TestCheckErrorError(t *testing.T) {
 	decode := &arrapi.DecodeError{Path: "/api/v3/system/status", ContentType: "application/json"}
 	damaged := &arrapi.UnsupportedAPIError{Reason: arrapi.ReasonDamagedAnswer, Want: "Sonarr", Path: "/api/v3/system/status", Err: decode}

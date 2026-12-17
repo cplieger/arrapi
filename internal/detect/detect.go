@@ -202,9 +202,7 @@ func (p *prober) status(o *probeOutcome, st StatusDoc, path string, ev evidence)
 	}, nil
 }
 
-// damaged reports whether err holds a *DecodeError of an answer that claims to be JSON
-// and does not parse: a server or proxy that cut its answer, not another API's
-// well-formed JSON.
+// damaged tells a cut answer from another API's well-formed JSON.
 func damaged(err error) bool {
 	de, ok := errors.AsType[*arrapi.DecodeError](err)
 	if !ok || !isJSONMediaType(de.ContentType) {

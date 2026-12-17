@@ -222,7 +222,7 @@ const (
 // App, Version, Current and Deprecated are server text with the client's API key redacted,
 // single-line and at most 64 bytes each.
 type UnsupportedAPIError struct {
-	Err        error    // ReasonNotAPI: the status answer's *DecodeError, or its *ResponseTooLargeError when the body was over the cap; ReasonDamagedAnswer: the status answer's *DecodeError; nil otherwise
+	Err        error    // ReasonNotAPI: the status answer's *DecodeError, its *ResponseTooLargeError when the body was over the cap, or nil when the body decoded but named no application or version; ReasonDamagedAnswer: the status answer's *DecodeError; nil for every other reason
 	App        string   // appName the server reported; "" when unknown
 	Version    string   // its version; "" when unknown
 	Current    string   // /api "current"; "" when /api was not readable

@@ -419,20 +419,40 @@ func TestDetectWrongBasePathSPAFallback(t *testing.T) {
 }
 
 func TestDetectDamagedAnswer(t *testing.T) {
-	for name, ct := range map[string]string{"JSON": "application/json; charset=utf-8", "problem JSON": "application/problem+json"} {
-		t.Run(name, func(t *testing.T) {
+	typed := func(ct, body string) step {
+		return func(w http.ResponseWriter, _ *http.Request) error {
+			w.Header().Set("X-Application-Version", v4)
+			w.Header().Set("Content-Type", ct)
+			_, _ = io.WriteString(w, body)
+			return nil
+		}
+	}
+	for _, tc := range []struct {
+		name, ct, body string
+		hidden         bool
+		want           arrapi.UnsupportedReason
+	}{
+		{"cut JSON", "application/json; charset=utf-8", `{"appName":"Son`, false, arrapi.ReasonDamagedAnswer},
+		{"cut problem JSON", "application/problem+json", `{"a`, false, arrapi.ReasonDamagedAnswer},
+		{"cut JSON behind a hidden /api", "application/json", `{"appName":"Son`, true, arrapi.ReasonDamagedAnswer},
+		{"cut HTML", "text/html", `<html><bo`, false, arrapi.ReasonNotAPI},
+		{"JSON of another shape", "application/json", `[1]`, false, arrapi.ReasonNotAPI},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			f := newFake()
 			serveSonarr4(f, v4)
-			f.on("GET /api/v3/system/status", func(w http.ResponseWriter, _ *http.Request) error {
-				w.Header().Set("X-Application-Version", v4)
-				w.Header().Set("Content-Type", ct)
-				_, _ = io.WriteString(w, `{"appName":"Son`)
-				return nil
-			})
+			if tc.hidden {
+				f.on("GET /api", ans(404, "", ""))
+				f.on("GET /api/v5/system/status", ans(404, "", ""))
+			}
+			f.on("GET /api/v3/system/status", typed(tc.ct, tc.body))
 			_, err := run(t, newClient(t, f, transport.Config{}), arrapi.AppSonarr)
-			e := wantUnsupported(t, err, arrapi.ReasonDamagedAnswer)
-			if _, ok := errors.AsType[*arrapi.DecodeError](e); !ok {
-				t.Errorf("errors.As(*DecodeError) = false: %v", err)
+			e := wantUnsupported(t, err, tc.want)
+			if _, ok := e.Err.(*arrapi.DecodeError); !ok {
+				t.Errorf("Err = %T, want the *arrapi.DecodeError itself", e.Err)
+			}
+			if tc.hidden {
+				wantRequests(t, f, "GET /api", "GET /api/v5/system/status", "GET /api/v3/system/status")
 			}
 		})
 	}

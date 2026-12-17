@@ -26,8 +26,6 @@ func newRefusal(t *testing.T, baseURL string, key masked.Secret) error {
 	return err
 }
 
-// TestDamaged pins which status answer reads as damaged: a *DecodeError of an answer
-// that claims to be JSON, by its media type folded in ASCII, and whose JSON does not parse.
 func TestDamaged(t *testing.T) {
 	decode := func(ct string, cause error) error {
 		return &arrapi.DecodeError{ContentType: ct, Err: cause, Status: 200}
