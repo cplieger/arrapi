@@ -3,7 +3,6 @@ package arrapi
 import (
 	"errors"
 	"fmt"
-	"net/http"
 	"time"
 
 	"github.com/cplieger/arrapi/v4/internal/decodehook"
@@ -21,8 +20,12 @@ func init() {
 	decodehook.New = func(f decodehook.Fields) error {
 		return &DecodeError{
 			Err: f.Err, Method: f.Method, Path: f.Path, ContentType: f.ContentType,
-			field: f.Field, reason: f.Reason, Status: f.Status,
+			field: f.Field, reason: f.Reason, Status: f.Status, cutJSON: f.CutJSON,
 		}
+	}
+	decodehook.CutJSON = func(err error) bool {
+		de, ok := errors.AsType[*DecodeError](err)
+		return ok && de.cutJSON
 	}
 }
 
@@ -60,10 +63,10 @@ func (e *StatusError) Is(target error) bool {
 	return se.Is(target)
 }
 
-// IsTransient reports whether httpclient.Do retries e by default:
-// httpclient.IsRetryableStatus less 429, which only a rate-limit option retries.
+// IsTransient reports [httpclient.StatusError.IsTransient] for Code.
 func (e *StatusError) IsTransient() bool {
-	return e.Code != http.StatusTooManyRequests && httpclient.IsRetryableStatus(e.Code)
+	se := httpclient.StatusError{Code: e.Code}
+	return se.IsTransient()
 }
 
 // RetryAfterHint is the answer's capped Retry-After; 0 when it carried none.
@@ -178,10 +181,11 @@ type DecodeError struct {
 	Err         error  // the decoder's error with server values removed (see Unwrap); nil when arrapi's own null check refused a decoded value, or when no scrubbed form exists
 	Method      string // the request method; "GET" on every DecodeError arrapi returns; a logged one from a command's answer says "POST"
 	Path        string // the request path relative to the base URL, without its query, as StatusError.Path carries it
-	ContentType string // the answer's Content-Type media type as sent: parameters dropped, key redacted, single-line, at most 64 bytes; "" when absent
+	ContentType string // the answer's Content-Type media type for display: parameters dropped, key redacted, single-line, at most 64 bytes; "" when absent; a status answer's kind is its UnsupportedReason, not this
 	field       string
 	reason      string
-	Status      int // the answer's HTTP status; 200 for every DecodeError arrapi returns, since a read or probe accepts only 200
+	Status      int  // the answer's HTTP status; 200 for every DecodeError arrapi returns, since a read or probe accepts only 200
+	cutJSON     bool // the answer as sent has a JSON media type and JSON that does not parse; ContentType and Err are presented, so either can hide it
 }
 
 // Error renders "arrapi: decode <path>: [field <field>: ]<reason>" on one line, with
@@ -214,15 +218,16 @@ const (
 	ReasonUnsupportedVersion                              // a Sonarr below 4, or one announcing API v3 at a major other than 4
 	ReasonUnknownGeneration                               // the server announces no API generation arrapi implements
 	ReasonWrongApp                                        // system/status names another application
-	ReasonNotAPI                                          // a status path answers 200 with something that is not a status, such as a web page (wrong base path)
+	ReasonNotAPI                                          // a status path answers 200 with no usable status that is not a ReasonDamagedAnswer: a web page (wrong base path), another API's JSON, JSON naming no application or version, a body over the cap
 	ReasonNoVersionHeader                                 // a status answer, or a successful data or command answer, carries no well-formed X-Application-Version
+	ReasonDamagedAnswer                                   // a status path answers 200 with a JSON media type and a body, read whole within the cap, that does not parse: the server or a proxy in front of it cut or broke the answer
 )
 
 // UnsupportedAPIError says the server answered but cannot be read; Error names the fix.
 // App, Version, Current and Deprecated are server text with the client's API key redacted,
 // single-line and at most 64 bytes each.
 type UnsupportedAPIError struct {
-	Err        error    // ReasonNotAPI: the status answer's *DecodeError, or its *ResponseTooLargeError when the body was over the cap; nil otherwise
+	Err        error    // ReasonNotAPI: the status answer's *DecodeError, its *ResponseTooLargeError when the body was over the cap, or nil when the body decoded but named no application or version; ReasonDamagedAnswer: the status answer's *DecodeError; nil for every other reason
 	App        string   // appName the server reported; "" when unknown
 	Version    string   // its version; "" when unknown
 	Current    string   // /api "current"; "" when /api was not readable
@@ -258,6 +263,8 @@ func (e *UnsupportedAPIError) Error() string {
 		return fmt.Sprintf("arrapi: the URL does not answer as %s", want)
 	case ReasonNotAPI:
 		return fmt.Sprintf("arrapi: %s answered with a web page or other content, not the %s API: check the URL's base path", path, want)
+	case ReasonDamagedAnswer:
+		return fmt.Sprintf("arrapi: %s answered with JSON that is cut or malformed, not a whole %s status: the server or a proxy in front of it failed", path, want)
 	case ReasonNoVersionHeader:
 		return fmt.Sprintf("arrapi: %s's answer to %s carries no X-Application-Version, which arrapi needs to tell server versions apart: let the header through the reverse proxy", want, path)
 	default:
@@ -348,8 +355,8 @@ const (
 	CheckURL                                // the URL is wrong or unreachable: New refuses it; a dial, DNS, TLS or redirect failure, a sign-in portal on another origin included, or the 5 s bound, in the client's own words; or a 400, which a TLS port sends to a plain http:// request
 	CheckWrongApp                           // the URL answers as another application
 	CheckUnsupported                        // the application answers, but arrapi cannot read it: its version, its API generation, or a reverse proxy hiding /api/v5 or X-Application-Version
-	CheckNotArrAPI                          // something answered 200 that is not the Sonarr or Radarr API: a web page (fix the base path, or what answers at the URL), a sign-in portal on the same origin, another JSON API; no *StatusError, so no status to show
-	CheckServer                             // the server or a proxy in front of it failed: any other status but 400 (its *StatusError), a JSON status answer cut or malformed (its *DecodeError), a server version change during the check
+	CheckNotArrAPI                          // a status path answers 200 with no usable status that is not a ReasonDamagedAnswer (ReasonNotAPI): a web page (fix the base path, or what answers at the URL), a sign-in portal on the same origin, another JSON API, a body over the cap; no *StatusError, so no status to show
+	CheckServer                             // the server or a proxy in front of it failed: a status other than 400, 401, 403 or 404 (its *StatusError), a ReasonDamagedAnswer (its *DecodeError), or a server version change during the check, whatever its status
 )
 
 // CheckError is a failed connection check: Reason says what to fix, Err is the
@@ -359,19 +366,13 @@ type CheckError struct {
 	Reason CheckReason
 }
 
-// Error renders one line: the *DecodeError's text when Reason is CheckServer and Err's
-// chain holds a *DecodeError (a status answer whose JSON is cut or malformed), Err's
-// text otherwise, and "arrapi: connection check failed" when Err is nil.
+// Error renders Err's text on one line, and "arrapi: connection check failed" when Err
+// is nil.
 func (e *CheckError) Error() string {
 	if e.Err == nil {
 		return "arrapi: connection check failed"
 	}
-	text := e.Err.Error()
-	// The ReasonNotAPI text wrapping a cut answer names the base path, the wrong fix.
-	if de, ok := errors.AsType[*DecodeError](e.Err); ok && e.Reason == CheckServer {
-		text = de.Error()
-	}
-	return textsafe.SanitizeSingleLine(text)
+	return textsafe.SanitizeSingleLine(e.Err.Error())
 }
 
 // Unwrap returns Err.

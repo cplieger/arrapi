@@ -51,31 +51,6 @@ func TestSelectEngine(t *testing.T) {
 	}
 }
 
-func TestASCIIEqualFold(t *testing.T) {
-	tests := []struct {
-		a, b string
-		want bool
-	}{
-		{"Sonarr", "Sonarr", true},
-		{"SONARR", "Sonarr", true},
-		{"sonarr", "Sonarr", true},
-		{"\u017fonarr", "Sonarr", false},
-		{"Radarr", "Sonarr", false},
-		{"Sonar", "Sonarr", false},
-		{"Sonarr ", "Sonarr", false},
-		{"AZ", "az", true},
-		{"az", "AZ", true},
-		{"@[", "`{", false},
-	}
-	for _, tc := range tests {
-		t.Run(fmt.Sprintf("%q", tc.a), func(t *testing.T) {
-			if got := asciiEqualFold(tc.a, tc.b); got != tc.want {
-				t.Errorf("asciiEqualFold(%q, %q) = %v, want %v", tc.a, tc.b, got, tc.want)
-			}
-		})
-	}
-}
-
 func TestGeneration(t *testing.T) {
 	tests := []struct {
 		tok string

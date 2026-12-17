@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -415,6 +416,50 @@ func TestDetectWrongBasePathSPAFallback(t *testing.T) {
 		t.Errorf("error fields = %+v", e)
 	}
 	wantRequests(t, f, "GET /api", "GET /api/v5/system/status")
+}
+
+func TestDetectDamagedAnswer(t *testing.T) {
+	typed := func(ct, body string) step {
+		return func(w http.ResponseWriter, _ *http.Request) error {
+			w.Header().Set("X-Application-Version", v4)
+			w.Header().Set("Content-Type", ct)
+			_, _ = io.WriteString(w, body)
+			return nil
+		}
+	}
+	long := "application/vnd." + strings.Repeat("x", transport.ServerTextBytes) + "+json"
+	for _, tc := range []struct {
+		name, key, ct, body string
+		hidden              bool
+		want                arrapi.UnsupportedReason
+	}{
+		{"cut JSON", testKeyText, "application/json; charset=utf-8", `{"appName":"Son`, false, arrapi.ReasonDamagedAnswer},
+		{"cut problem JSON", testKeyText, "application/problem+json", `{"a`, false, arrapi.ReasonDamagedAnswer},
+		{"cut JSON behind a hidden /api", testKeyText, "application/json", `{"appName":"Son`, true, arrapi.ReasonDamagedAnswer},
+		{"cut JSON, a key the media type holds", "json", "application/json", `{"appName":"Son`, false, arrapi.ReasonDamagedAnswer},
+		{"cut JSON, a key the syntax error holds", "end", "application/json", `{"appName":"Son`, false, arrapi.ReasonDamagedAnswer},
+		{"cut JSON, a media type over the shown cap", testKeyText, long, `{"a`, false, arrapi.ReasonDamagedAnswer},
+		{"cut HTML", testKeyText, "text/html", `<html><bo`, false, arrapi.ReasonNotAPI},
+		{"JSON of another shape", testKeyText, "application/json", `[1]`, false, arrapi.ReasonNotAPI},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFake()
+			serveSonarr4(f, v4)
+			if tc.hidden {
+				f.on("GET /api", ans(404, "", ""))
+				f.on("GET /api/v5/system/status", ans(404, "", ""))
+			}
+			f.on("GET /api/v3/system/status", typed(tc.ct, tc.body))
+			_, err := run(t, newClientKey(t, f, masked.NewSecret(tc.key), transport.Config{}), arrapi.AppSonarr)
+			e := wantUnsupported(t, err, tc.want)
+			if _, ok := e.Err.(*arrapi.DecodeError); !ok {
+				t.Errorf("Err = %T, want the *arrapi.DecodeError itself", e.Err)
+			}
+			if tc.hidden {
+				wantRequests(t, f, "GET /api", "GET /api/v5/system/status", "GET /api/v3/system/status")
+			}
+		})
+	}
 }
 
 func TestDetectNotAnArr(t *testing.T) {

@@ -319,17 +319,14 @@ func TestCheckServer(t *testing.T) {
 			f.on("GET /api/v3/system/status", typed(v4, tc.ct, tc.body))
 			_, err := checkVia(t, f, fakeBase, testKey)
 			wantCheck(t, err, arrapi.CheckServer)
-			de, ok := errors.AsType[*arrapi.DecodeError](err)
-			if !ok {
+			wantUnsupported(t, err, arrapi.ReasonDamagedAnswer)
+			if _, ok := errors.AsType[*arrapi.DecodeError](err); !ok {
 				t.Fatalf("errors.As(*DecodeError) = false: %v", err)
 			}
-			if err.Error() != de.Error() || err.Error() != "arrapi: decode /api/v3/system/status: invalid JSON" {
-				t.Errorf("Error() = %q, want the *DecodeError's text %q", err.Error(), de.Error())
+			const want = "arrapi: /api/v3/system/status answered with JSON that is cut or malformed, not a whole Sonarr status: the server or a proxy in front of it failed"
+			if err.Error() != want {
+				t.Errorf("Error() = %q, want %q", err.Error(), want)
 			}
-			if strings.Contains(err.Error(), "base path") {
-				t.Errorf("Error() = %q names the base path", err.Error())
-			}
-			wantUnsupported(t, err, arrapi.ReasonNotAPI)
 		})
 	}
 	for _, code := range []int{500, 502, 429} {

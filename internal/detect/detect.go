@@ -12,6 +12,7 @@ import (
 	"net/http"
 
 	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/arrapi/v4/internal/decodehook"
 	"github.com/cplieger/arrapi/v4/internal/transport"
 )
 
@@ -157,9 +158,9 @@ func (p *prober) hidden(ctx context.Context) (*transport.Detection, error) {
 	return p.status(o, st, pathV3Status, evidence{current: "v3"})
 }
 
-// status applies the status checks in their fixed order (not the API, wrong
-// application, no version header), then the selection rule; path is the status
-// path as an error shows it.
+// status applies the status checks in their fixed order (not the API or a damaged
+// answer, wrong application, no version header), then the selection rule; path is
+// the status path as an error shows it.
 func (p *prober) status(o *probeOutcome, st StatusDoc, path string, ev evidence) (*transport.Detection, error) {
 	if !o.verdictAccept() {
 		return nil, o.err
@@ -176,8 +177,12 @@ func (p *prober) status(o *probeOutcome, st StatusDoc, path string, ev evidence)
 	}
 	switch {
 	case o.err != nil || st.AppName == "" || st.Version == "":
-		return nil, &arrapi.UnsupportedAPIError{Reason: arrapi.ReasonNotAPI, Want: p.app, Path: path, Err: o.err}
-	case !asciiEqualFold(st.AppName, p.app):
+		reason := arrapi.ReasonNotAPI
+		if decodehook.CutJSON(o.err) {
+			reason = arrapi.ReasonDamagedAnswer
+		}
+		return nil, &arrapi.UnsupportedAPIError{Reason: reason, Want: p.app, Path: path, Err: o.err}
+	case !transport.ASCIIEqualFold(st.AppName, p.app):
 		return nil, refuse(arrapi.ReasonWrongApp)
 	case o.meta.AppVersion == "":
 		return nil, refuse(arrapi.ReasonNoVersionHeader)

@@ -2,6 +2,38 @@
 
 This page lists, newest first, what each major version and each dev release asks of a caller. It is not a history of the lane: a dev release that asks nothing of a caller has no section here. Pin one exact dev tag of `github.com/cplieger/arrapi/v4`, and read every section above your current pin before you move it.
 
+## Upgrading from v4.0.0-dev.33
+
+### A cut JSON status answer has its own reason
+
+A status path can answer HTTP 200 with a JSON media type and a body that arrapi reads whole, within its cap, and that is not valid JSON, because the server or a proxy cut or broke it. That answer is now an `*arrapi.UnsupportedAPIError` with `ReasonDamagedAnswer`, where it had `ReasonNotAPI`. Its text names the server or the proxy instead of the base path. `Err` still holds the `*arrapi.DecodeError`. `ReasonNotAPI` now covers every other status answer arrapi cannot use: a web page, another API's JSON, JSON naming no application or version, or a body over the cap. This reaches a caller that switches on `Reason`, and a caller that told a cut answer apart under `ReasonNotAPI`. Replace that check with the new reason, and keep every `ReasonNotAPI` answer, over-cap ones included, on your not-API path.
+
+```go
+// Before.
+if ue, ok := errors.AsType[*arrapi.UnsupportedAPIError](err); ok && ue.Reason == arrapi.ReasonNotAPI {
+	de, decoded := errors.AsType[*arrapi.DecodeError](ue.Err)
+	_, cut := errors.AsType[*json.SyntaxError](ue.Err)
+	if decoded && cut && isJSONMediaType(de.ContentType) {
+		return errServerFault
+	}
+	return errWrongBasePath
+}
+
+// Now.
+if ue, ok := errors.AsType[*arrapi.UnsupportedAPIError](err); ok {
+	switch ue.Reason {
+	case arrapi.ReasonDamagedAnswer:
+		return errServerFault
+	case arrapi.ReasonNotAPI:
+		return errWrongBasePath
+	}
+}
+```
+
+`sonarr.Check` and `radarr.Check` report every such answer as `CheckServer`. Three of them read as `CheckNotArrAPI` before: an answer whose shown media type your key redacted, one whose media type was over 64 bytes, and one whose syntax error rendered your key. `CheckError.Error` now renders the `ReasonDamagedAnswer` text where it rendered the `*arrapi.DecodeError`'s.
+
+Check: point a detection at a server whose status path answers HTTP 200 with `Content-Type: application/json` and the body `{"appName":"Son`, and expect `ReasonDamagedAnswer`.
+
 ## Upgrading from v4.0.0-dev.12
 
 ### A proxy reason is a typed constant
