@@ -4,7 +4,9 @@
 package episode
 
 import (
+	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
@@ -37,6 +39,8 @@ type table struct {
 	reportTitle     []pattern
 	rejectHashed    []pattern
 	seasonFolder    []pattern
+	numbers         []string
+	mediaExtensions []string
 
 	reversedTitle, normalize, percent, fileExtension, simpleTitle      pattern
 	websitePrefix, websitePostfix, sixDigitAirDate, cleanTorrentSuffix pattern
@@ -45,9 +49,6 @@ type table struct {
 	qualityVersion, qualityRawHD, qualitySource, qualityResolution pattern
 	qualityAltResolution, qualityCodec, qualityOtherSource         pattern
 	qualityAnimeBluray, qualityAnimeWebDL                          pattern
-
-	numbers         []string
-	mediaExtensions []string
 }
 
 // regex is a compiled pattern with its parsed replacement template.
@@ -101,57 +102,61 @@ func mustCompileAll(ps []pattern) []*regex {
 func parseTemplate(re *regexp2.Regexp, t string) ([]piece, error) {
 	var out []piece
 	var lit []rune
-	flush := func() {
-		if lit != nil {
-			out = append(out, piece{lit: lit, group: -1})
-			lit = nil
-		}
-	}
 	rs := []rune(t)
 	for i := 0; i < len(rs); i++ {
 		if rs[i] != '$' || i+1 == len(rs) {
 			lit = append(lit, rs[i])
 			continue
 		}
-		switch next := rs[i+1]; {
-		case next == '$':
-			lit = append(lit, '$')
-			i++
-		case next == '{':
-			end := i + 2
-			for end < len(rs) && rs[end] != '}' {
-				end++
-			}
-			if end == len(rs) {
-				return nil, fmt.Errorf("template %q: unclosed ${", t)
-			}
-			name := string(rs[i+2 : end])
-			n := re.GroupNumberFromName(name)
-			if n < 0 {
-				return nil, fmt.Errorf("template %q: no group %q", t, name)
-			}
-			flush()
-			out = append(out, piece{group: n})
-			i = end
-		case next >= '0' && next <= '9':
-			// .NET takes the longest digit run that names a group.
-			end, best := i+1, -1
-			for j := i + 1; j < len(rs) && rs[j] >= '0' && rs[j] <= '9'; j++ {
-				n, _ := strconv.Atoi(string(rs[i+1 : j+1]))
-				if re.GroupNameFromNumber(n) != "" {
-					end, best = j+1, n
-				}
-			}
-			if best < 0 {
-				return nil, fmt.Errorf("template %q: no group %c", t, next)
-			}
-			flush()
-			out = append(out, piece{group: best})
-			i = end - 1
-		default:
-			return nil, fmt.Errorf("template %q: unsupported $%c", t, next)
+		group, n, err := templateGroup(re, rs[i+1:])
+		if err != nil {
+			return nil, fmt.Errorf("template %q: %w", t, err)
 		}
+		if group < 0 {
+			lit = append(lit, '$')
+		} else {
+			if lit != nil {
+				out = append(out, piece{lit: lit, group: -1})
+				lit = nil
+			}
+			out = append(out, piece{group: group})
+		}
+		i += n
 	}
-	flush()
+	if lit != nil {
+		out = append(out, piece{lit: lit, group: -1})
+	}
 	return out, nil
+}
+
+// templateGroup reads the reference after a $: the group it names and the
+// runes it took, or group -1 for $$. A run of digits names the longest
+// prefix that is a group number, as in .NET.
+func templateGroup(re *regexp2.Regexp, rest []rune) (group, n int, err error) {
+	switch {
+	case rest[0] == '$':
+		return -1, 1, nil
+	case rest[0] == '{':
+		end := slices.Index(rest, '}')
+		if end < 0 {
+			return 0, 0, errors.New("unclosed ${")
+		}
+		g := re.GroupNumberFromName(string(rest[1:end]))
+		if g < 0 {
+			return 0, 0, fmt.Errorf("no group %q", string(rest[1:end]))
+		}
+		return g, end + 1, nil
+	case rest[0] >= '0' && rest[0] <= '9':
+		group = -1
+		for j := 0; j < len(rest) && rest[j] >= '0' && rest[j] <= '9'; j++ {
+			if g, _ := strconv.Atoi(string(rest[:j+1])); re.GroupNameFromNumber(g) != "" {
+				group, n = g, j+1
+			}
+		}
+		if group < 0 {
+			return 0, 0, fmt.Errorf("no group %c", rest[0])
+		}
+		return group, n, nil
+	}
+	return 0, 0, fmt.Errorf("unsupported $%c", rest[0])
 }

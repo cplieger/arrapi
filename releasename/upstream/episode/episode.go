@@ -19,6 +19,9 @@ const (
 	SetSonarrV5                // Sonarr's v5 line
 )
 
+// none is the String of every type's zero value.
+const none = "none"
+
 // String returns the set id: "sonarr-v4", "sonarr-v5", or "none".
 func (s Set) String() string {
 	switch s {
@@ -27,7 +30,7 @@ func (s Set) String() string {
 	case SetSonarrV5:
 		return "sonarr-v5"
 	}
-	return "none"
+	return none
 }
 
 // Outcome is what a set made of a name.
@@ -50,7 +53,7 @@ func (o Outcome) String() string {
 	case OutcomeRefused:
 		return "refused"
 	}
-	return "none"
+	return none
 }
 
 // ReadReason is why a name was refused.
@@ -79,7 +82,7 @@ func (r ReadReason) String() string {
 	case ReasonCanceled:
 		return "canceled"
 	}
-	return "none"
+	return none
 }
 
 // MaxNameLen is the longest name, in bytes, that Read reads.
@@ -88,9 +91,9 @@ const MaxNameLen = 512
 // SetReading is what one set reads in one name.
 type SetReading struct {
 	Commit   string    // the Sonarr commit the set's table was generated from
+	Readings []Reading // every rule that matched the simple title, in rule order
 	Prefix   Text      // the bracketed subgroup prefix, from the first matching rule's captures
 	CRC      Text      // the trailing CRC hash, the same way
-	Readings []Reading // every rule that matched the simple title, in rule order
 	Set      Set
 	Outcome  Outcome
 	Refusal  ReadReason // OutcomeRefused only

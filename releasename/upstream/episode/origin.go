@@ -15,7 +15,7 @@ import (
 
 // origin is where one working rune came from: the byte range [start, end) in
 // the name as given, or start -1 when a rewrite inserted it.
-type origin struct{ start, end int32 }
+type origin struct{ start, end int }
 
 var inserted = origin{start: -1, end: -1}
 
@@ -29,7 +29,7 @@ func newText(name string) text {
 	t := text{runes: make([]rune, 0, len(name)), from: make([]origin, 0, len(name))}
 	for i, r := range name {
 		t.runes = append(t.runes, r)
-		t.from = append(t.from, origin{start: int32(i), end: int32(i + utf8.RuneLen(r))})
+		t.from = append(t.from, origin{start: i, end: i + utf8.RuneLen(r)})
 	}
 	return t
 }
@@ -56,14 +56,14 @@ func (t text) span(i, j int) Span {
 		}
 		end = t.from[k].end
 	}
-	return Span{Origin: OriginGiven, Start: int(start), End: int(end)}
+	return Span{Origin: OriginGiven, Start: start, End: end}
 }
 
 // boundary gives an empty capture at rune i a span only when the source
 // boundary there is unique: the runes on both sides abut in the name, or one
 // side is the text's edge and the other side is given.
 func (t text) boundary(i int) Span {
-	var left, right int32 = -1, -1
+	left, right := -1, -1
 	if i > 0 {
 		left = t.from[i-1].end
 	}
@@ -75,7 +75,7 @@ func (t text) boundary(i int) Span {
 		i == 0 && right >= 0,
 		i == len(t.from) && left >= 0:
 		at := max(left, right)
-		return Span{Origin: OriginGiven, Start: int(at), End: int(at)}
+		return Span{Origin: OriginGiven, Start: at, End: at}
 	}
 	return Span{Origin: OriginRewritten}
 }
@@ -111,8 +111,9 @@ type clock struct {
 	deadline time.Time
 }
 
-// setBudget bounds one set's engine time on one name.
-const setBudget = 250 * time.Millisecond
+// setBudget bounds one set's engine time on one name; a var so a test can
+// shorten it.
+var setBudget = 250 * time.Millisecond
 
 func newClock(ctx context.Context) *clock {
 	return &clock{ctx: ctx, deadline: time.Now().Add(setBudget)}
@@ -156,7 +157,7 @@ func (c *clock) matches(re *regex, t text) ([]match, error) {
 		if err != nil {
 			return nil, engineErr(err)
 		}
-		if err := c.check(); err != nil {
+		if err = c.check(); err != nil {
 			return nil, err
 		}
 		if m == nil {
@@ -176,7 +177,7 @@ func (c *clock) first(re *regex, t text) (match, bool, error) {
 	if err != nil {
 		return match{}, false, engineErr(err)
 	}
-	if err := c.check(); err != nil {
+	if err = c.check(); err != nil {
 		return match{}, false, err
 	}
 	return match{m: m}, m != nil, nil
@@ -235,14 +236,14 @@ func keep(t text) func(*builder, match) {
 }
 
 // replaceRunes is string.Replace for one rune with another, rune for rune.
-func replaceRunes(t text, old, new rune) text {
-	if !slices.Contains(t.runes, old) {
+func replaceRunes(t text, from, to rune) text {
+	if !slices.Contains(t.runes, from) {
 		return t
 	}
 	out := text{runes: slices.Clone(t.runes), from: t.from}
 	for i, r := range out.runes {
-		if r == old {
-			out.runes[i] = new
+		if r == from {
+			out.runes[i] = to
 		}
 	}
 	return out

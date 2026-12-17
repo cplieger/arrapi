@@ -75,8 +75,8 @@ var v4Spec = tableSpec{
 
 // manifest records each donor file of a set at its commit.
 type manifest struct {
-	Commit string                  `json:"commit"`
 	Files  map[string]manifestFile `json:"files"`
+	Commit string                  `json:"commit"`
 }
 
 type manifestFile struct {

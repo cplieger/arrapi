@@ -95,7 +95,7 @@ func convertToNumerals(s string) (string, error) {
 		case !unicode.IsNumber(r):
 			b.WriteRune(r)
 		case unicode.IsDigit(r):
-			b.WriteByte(byte('0' + digitValue(r)))
+			b.WriteByte("0123456789"[digitValue(r)])
 		default:
 			return "", errRune
 		}
@@ -103,17 +103,13 @@ func convertToNumerals(s string) (string, error) {
 	return b.String(), nil
 }
 
-// digitValue is the value of a decimal digit rune: each range of Go's Nd
-// table starts at a zero and holds whole sets of ten (a test pins both).
+// digitValue is the value of a decimal digit rune in the BMP (the guard
+// refuses the rest): each range of Go's Nd table starts at a zero and holds
+// whole sets of ten (a test pins both).
 func digitValue(r rune) int {
 	for _, rg := range unicode.Nd.R16 {
-		if rune(rg.Lo) <= r && r <= rune(rg.Hi) {
-			return int(r-rune(rg.Lo)) % 10
-		}
-	}
-	for _, rg := range unicode.Nd.R32 {
-		if rune(rg.Lo) <= r && r <= rune(rg.Hi) {
-			return int(r-rune(rg.Lo)) % 10
+		if lo := rune(rg.Lo); lo <= r && r <= rune(rg.Hi) {
+			return int(r-lo) % 10
 		}
 	}
 	return 0

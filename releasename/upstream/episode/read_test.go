@@ -1,0 +1,252 @@
+// SPDX-License-Identifier: GPL-3.0-or-later AND GPL-3.0-only
+// SPDX-FileCopyrightText: 2026 cplieger
+// SPDX-FileCopyrightText: Sonarr contributors
+
+package episode
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+)
+
+func mustChoose(t *testing.T, name string) (SetReading, Reading) {
+	t.Helper()
+	got := Read(t.Context(), SetSonarrV4, name)
+	rd, ok := chosen(got)
+	if !ok {
+		t.Fatalf("%q: outcome %v %v, no chosen reading", name, got.Outcome, got.Refusal)
+	}
+	if got.Outcome != OutcomeRead {
+		t.Fatalf("%q: outcome %v with a chosen reading", name, got.Outcome)
+	}
+	return got, rd
+}
+
+func token(rd Reading, c Capture) (Token, bool) {
+	for _, tok := range rd.Captures {
+		if tok.Capture == c {
+			return tok, true
+		}
+	}
+	return Token{}, false
+}
+
+// Sonarr's SingleEpisodeParserFixture.should_parse_split_episode at the pin.
+func TestReadSplitEpisode(t *testing.T) {
+	_, rd := mustChoose(t, "Series.Title.S06E01b.Fade.Out.Fade.in.Part.2.1080p.DSNP.WEB-DL.AAC2.0.H.264-FLUX")
+	in := rd.Info
+	if rd.Title.Value != "Series Title" || in.Season != 6 || in.Episodes != (Range{First: 1, Last: 1, OK: true}) {
+		t.Errorf("title %q season %d episodes %+v, want Series Title 6 1..1", rd.Title.Value, in.Season, in.Episodes)
+	}
+	if !in.SplitEpisode || in.FullSeason || in.Absolute.OK {
+		t.Errorf("split %v full season %v absolute %+v, want split only", in.SplitEpisode, in.FullSeason, in.Absolute)
+	}
+}
+
+// Sonarr's DailyEpisodeParserFixture.should_parse_daily_episode_with_multiple_parts.
+func TestReadDailyPart(t *testing.T) {
+	for name, part := range map[string]int{
+		"Series.Title.2015.09.07.Part1.720p.HULU.WEBRip.AAC2.0.H.264-Sonarr":  1,
+		"Series.Title.2015.09.07.Part2.720p.HULU.WEBRip.AAC2.0.H.264-Sonarr":  2,
+		"Series.Title.2015.09.07.Part.1.720p.HULU.WEBRip.AAC2.0.H.264-Sonarr": 1,
+		"Series.Title.2015.09.07.Part.2.720p.HULU.WEBRip.AAC2.0.H.264-Sonarr": 2,
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, rd := mustChoose(t, name)
+			if rd.Title.Value != "Series Title" || rd.Info.AirDate != "2015-09-07" || rd.Info.DailyPart != part || !rd.Info.Daily {
+				t.Errorf("title %q air date %q part %d daily %v, want Series Title 2015-09-07 %d", rd.Title.Value, rd.Info.AirDate, rd.Info.DailyPart, rd.Info.Daily, part)
+			}
+		})
+	}
+}
+
+// TestReadDailyCutoff pins Sonarr v4's cutoff: an air date up to local
+// tomorrow reads, the day after it does not (Parser.cs:1216).
+func TestReadDailyCutoff(t *testing.T) {
+	now = func() time.Time { return time.Date(2026, 12, 17, 23, 30, 0, 0, time.Local) }
+	t.Cleanup(func() { now = time.Now })
+	for date, want := range map[string]bool{"2026.12.17": true, "2026.12.18": true, "2026.12.19": false} {
+		t.Run(date, func(t *testing.T) {
+			got := Read(t.Context(), SetSonarrV4, "Series.Title."+date+".720p.HDTV.x264-Grp")
+			if _, ok := chosen(got); ok != want {
+				t.Errorf("chosen %v, want %v (outcome %v)", ok, want, got.Outcome)
+			}
+		})
+	}
+}
+
+// TestReadTitleKey pins CleanSeriesTitle: articles and punctuation dropped,
+// lower case, accents removed (Sonarr's NormalizeSeriesTitleFixture shape).
+func TestReadTitleKey(t *testing.T) {
+	_, rd := mustChoose(t, "The.Séries.and.Title.S01E01.720p.HDTV.x264-Grp")
+	if rd.Title.Value != "The Séries and Title" || rd.TitleKey != "theseriestitle" {
+		t.Errorf("title %q key %q, want The Séries and Title, theseriestitle", rd.Title.Value, rd.TitleKey)
+	}
+}
+
+func TestReadSpansGiven(t *testing.T) {
+	name := "Series.Title.S06E01b.Fade.Out.Fade.in.Part.2.1080p.DSNP.WEB-DL.AAC2.0.H.264-FLUX"
+	_, rd := mustChoose(t, name)
+	if rd.Title.Span != (Span{Origin: OriginGiven, Start: 0, End: 12}) {
+		t.Errorf("title span %+v, want given [0,12)", rd.Title.Span)
+	}
+	season, ok := token(rd, CaptureSeason)
+	if !ok || season.Raw != "06" || season.Span != (Span{Origin: OriginGiven, Start: 14, End: 16}) ||
+		season.Marker != (Span{Origin: OriginGiven, Start: 13, End: 16}) || season.Form != FormSPrefix {
+		t.Errorf("season token %+v, want 06 at [14,16), marker S06 [13,16), S prefix", season)
+	}
+	ep, ok := token(rd, CaptureEpisode)
+	if !ok || ep.Raw != "01" || ep.Number != (Number{Int: 1, OK: true}) || ep.Span != (Span{Origin: OriginGiven, Start: 17, End: 19}) ||
+		ep.Marker != (Span{Origin: OriginGiven, Start: 16, End: 19}) || ep.Form != FormEPrefix {
+		t.Errorf("episode token %+v, want 01 at [17,19), marker E01 [16,19), E prefix", ep)
+	}
+	if got := name[ep.Span.Start:ep.Span.End]; got != ep.Raw {
+		t.Errorf("name[%d:%d] = %q, want %q", ep.Span.Start, ep.Span.End, got, ep.Raw)
+	}
+}
+
+// TestReadSpansRewritten pins the splice contract on a PreSubstitution
+// rebuild: copied runes keep their spans, a capture holding an inserted rune
+// has none.
+func TestReadSpansRewritten(t *testing.T) {
+	name := "[Grp][中文][Show Name S02][05][1080p]"
+	got := Read(t.Context(), SetSonarrV4, name)
+	if len(got.Readings) == 0 {
+		t.Fatalf("no reading: outcome %v", got.Outcome)
+	}
+	if got.Prefix.Value != "Grp" || got.Prefix.Span != (Span{Origin: OriginGiven, Start: 1, End: 4}) {
+		t.Errorf("prefix %+v, want Grp at [1,4)", got.Prefix)
+	}
+	found := false
+	for _, rd := range got.Readings {
+		for _, tok := range rd.Captures {
+			if tok.Raw == "05" {
+				found = true
+				if tok.Span != (Span{Origin: OriginGiven, Start: 29, End: 31}) {
+					t.Errorf("rule %d: %v 05 span %+v, want given [29,31)", rd.Line, tok.Capture, tok.Span)
+				}
+			}
+			if strings.Contains(tok.Raw, "S2") && tok.Span.Origin != OriginRewritten {
+				t.Errorf("rule %d: %v %q holds the inserted S, span %+v", rd.Line, tok.Capture, tok.Raw, tok.Span)
+			}
+		}
+	}
+	if !found {
+		t.Error("no capture of 05")
+	}
+}
+
+// TestReadReversed: a reversed name reads as Sonarr reads it forward, and
+// its multi-rune captures, whose origins run backwards, have no span.
+func TestReadReversed(t *testing.T) {
+	_, rd := mustChoose(t, "puorG-462x.VTDH.p027.20E10S.wohS")
+	if rd.Title.Value != "Show" || rd.Info.Season != 1 || rd.Info.Episodes != (Range{First: 2, Last: 2, OK: true}) {
+		t.Errorf("title %q season %d episodes %+v, want Show S1E2", rd.Title.Value, rd.Info.Season, rd.Info.Episodes)
+	}
+	if rd.Title.Span.Origin != OriginRewritten {
+		t.Errorf("title span %+v, want rewritten", rd.Title.Span)
+	}
+}
+
+// TestReadCompetingRules: rules after the chosen one keep their own decode
+// and never change the choice (oracle row "One Piece - 1234": S12E34).
+func TestReadCompetingRules(t *testing.T) {
+	got, rd := mustChoose(t, "One Piece - 1234 [1080p]")
+	if rd.Info.Season != 12 || rd.Info.Episodes != (Range{First: 34, Last: 34, OK: true}) {
+		t.Fatalf("chose season %d episodes %+v, want S12E34", rd.Info.Season, rd.Info.Episodes)
+	}
+	later := false
+	for _, r := range got.Readings {
+		if r.Rule > rd.Rule && r.Accepted && r.Info.Absolute == (Range{First: 1234, Last: 1234, OK: true}) {
+			later = true
+		}
+		if r.Chosen && r.Rule != rd.Rule {
+			t.Errorf("rule %d also chosen", r.Rule)
+		}
+	}
+	if !later {
+		t.Error("no later accepted reading of absolute 1234")
+	}
+}
+
+// TestReadExceptionEndsTheChoice: a conversion Sonarr's catch turns into
+// "unable to parse" ends the choice (oracle rows "Show ２０２４ S01E01").
+func TestReadExceptionEndsTheChoice(t *testing.T) {
+	for _, name := range []string{"Show ２０２４ S01E01 1080p", "Show.S01.Part.０２.720p.HDTV-Grp"} {
+		t.Run(name, func(t *testing.T) {
+			got := Read(t.Context(), SetSonarrV4, name)
+			if got.Outcome != OutcomeNoReading {
+				t.Fatalf("outcome %v %v, want no reading", got.Outcome, got.Refusal)
+			}
+			if _, ok := chosen(got); ok {
+				t.Error("a reading is chosen")
+			}
+		})
+	}
+}
+
+// TestReadInvalidDateEndsTheChoice: an ambiguous date throws
+// InvalidDateException, which ends the choice (Parser.cs:1184).
+func TestReadInvalidDateEndsTheChoice(t *testing.T) {
+	got := Read(t.Context(), SetSonarrV4, "Series Title 04-05-2017 720p HDTV-Grp")
+	if _, ok := chosen(got); ok || got.Outcome != OutcomeNoReading {
+		t.Errorf("outcome %v, want no reading", got.Outcome)
+	}
+}
+
+// TestReadQualityPostStep: ParseQuality throws on a version digit .NET
+// cannot convert, so an accepted reading is not chosen.
+func TestReadQualityPostStep(t *testing.T) {
+	got := Read(t.Context(), SetSonarrV4, "Series.Title.S01E01.v٢.720p.HDTV-Grp")
+	if len(got.Readings) == 0 || !got.Readings[0].Accepted {
+		t.Fatalf("readings %+v, want the first accepted", got.Readings)
+	}
+	if _, ok := chosen(got); ok || got.Outcome != OutcomeNoReading {
+		t.Errorf("outcome %v, want no reading", got.Outcome)
+	}
+}
+
+func TestReadRefusals(t *testing.T) {
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, tc := range []struct {
+		name string
+		ctx  context.Context
+		in   string
+		want ReadReason
+	}{
+		{"length", t.Context(), strings.Repeat("a", MaxNameLen+1), ReasonLength},
+		{"utf8", t.Context(), "Show.S01E01\xff", ReasonUTF8},
+		{"rune", t.Context(), "Show K S01E02 720p", ReasonRune},
+		{"canceled", canceled, "Show.S01E01.720p", ReasonCanceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := Read(tc.ctx, SetSonarrV4, tc.in)
+			if got.Outcome != OutcomeRefused || got.Refusal != tc.want || got.Readings != nil {
+				t.Errorf("outcome %v %v readings %d, want refused %v with none", got.Outcome, got.Refusal, len(got.Readings), tc.want)
+			}
+		})
+	}
+	if got := Read(t.Context(), SetSonarrV4, strings.Repeat("a", MaxNameLen)); got.Outcome == OutcomeRefused {
+		t.Errorf("a name of MaxNameLen bytes is refused: %v", got.Refusal)
+	}
+}
+
+// TestReadBudget shortens the shipped budget so every call runs out.
+func TestReadBudget(t *testing.T) {
+	saved := setBudget
+	setBudget = 0
+	t.Cleanup(func() { setBudget = saved })
+	got := Read(t.Context(), SetSonarrV4, "Show.S01E01.720p")
+	if got.Outcome != OutcomeRefused || got.Refusal != ReasonBudget {
+		t.Errorf("outcome %v %v, want refused budget", got.Outcome, got.Refusal)
+	}
+}
+
+func TestReadUnknownSet(t *testing.T) {
+	if got := Read(t.Context(), Set(0), "Show.S01E01"); got.Outcome != 0 || got.Readings != nil {
+		t.Errorf("got %+v, want the zero SetReading", got)
+	}
+}

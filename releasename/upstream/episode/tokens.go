@@ -4,6 +4,7 @@
 package episode
 
 import (
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -114,33 +115,10 @@ var wordMarkers = []string{"season", "saison", "series", "stagione", "sezon", "t
 // form reads how the number at runes [i, j) is written, and the marker span
 // from its prefix to its end.
 func form(t text, c Capture, i, j int) (Form, Span) {
+	if f, start, ok := prefixForm(t.runes, c, i); ok {
+		return f, t.span(start, j)
+	}
 	rs := t.runes
-	at := func(k int) rune {
-		if k < 0 || k >= len(rs) {
-			return 0
-		}
-		return unicode.ToLower(rs[k])
-	}
-	switch p := at(i - 1); {
-	case p == 's' && c == CaptureSeason:
-		return FormSPrefix, t.span(i-1, j)
-	case p == 'p' && at(i-2) == 'e':
-		return FormEPrefix, t.span(i-2, j)
-	case p == 'e':
-		return FormEPrefix, t.span(i-1, j)
-	case p == 'x' && unicode.IsDigit(at(i-2)):
-		k := i - 2
-		for k > 0 && unicode.IsDigit(rs[k-1]) {
-			k--
-		}
-		return FormX, t.span(k, j)
-	case p == '[':
-		return FormBracket, t.span(i-1, j)
-	case p == '#':
-		return FormHash, t.span(i-1, j)
-	case p == '~':
-		return FormTilde, t.span(i-1, j)
-	}
 	k := i
 	for k > 0 && strings.ContainsRune("-._ ", rs[k-1]) {
 		k--
@@ -149,21 +127,46 @@ func form(t text, c Capture, i, j int) (Form, Span) {
 	for w > 0 && unicode.IsLetter(rs[w-1]) {
 		w--
 	}
-	if w < k {
-		word := strings.ToLower(string(rs[w:k]))
-		for _, m := range wordMarkers {
-			if word == m {
-				return FormWord, t.span(w, j)
-			}
-		}
-	}
-	if k < i && strings.ContainsRune(string(rs[k:i]), '-') {
+	switch {
+	case w < k && slices.Contains(wordMarkers, strings.ToLower(string(rs[w:k]))):
+		return FormWord, t.span(w, j)
+	case k < i && slices.Contains(rs[k:i], '-'):
 		return FormDash, t.span(i, j)
-	}
-	if i == 0 || k < i {
+	case i == 0 || k < i:
 		return FormBare, t.span(i, j)
 	}
 	return FormOther, t.span(i, j)
+}
+
+// prefixForm reads a one- or two-rune prefix right before the number at i.
+func prefixForm(rs []rune, c Capture, i int) (Form, int, bool) {
+	at := func(k int) rune {
+		if k < 0 || k >= len(rs) {
+			return 0
+		}
+		return unicode.ToLower(rs[k])
+	}
+	switch p := at(i - 1); {
+	case p == 's' && c == CaptureSeason:
+		return FormSPrefix, i - 1, true
+	case p == 'p' && at(i-2) == 'e':
+		return FormEPrefix, i - 2, true
+	case p == 'e':
+		return FormEPrefix, i - 1, true
+	case p == 'x' && unicode.IsDigit(at(i-2)):
+		k := i - 2
+		for k > 0 && unicode.IsDigit(rs[k-1]) {
+			k--
+		}
+		return FormX, k, true
+	case p == '[':
+		return FormBracket, i - 1, true
+	case p == '#':
+		return FormHash, i - 1, true
+	case p == '~':
+		return FormTilde, i - 1, true
+	}
+	return 0, 0, false
 }
 
 // containsIgnoreCase is Sonarr's ContainsIgnoreCase (IndexOf with

@@ -23,6 +23,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/dlclark/regexp2/v2"
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -206,9 +207,9 @@ func (v *v4Rules) removeFileExtension(c *clock, t text) (text, error) {
 
 // decoded is one rule's decode: ParseMatchCollection's result, or why none.
 type decoded struct {
-	info          Info
-	releaseTokens text
 	err           error // errThrow or errInvalidDate: the decode threw
+	releaseTokens text
+	info          Info
 	accepted      bool
 }
 
@@ -223,48 +224,54 @@ func (v *v4Rules) readRules(c *clock, simple, releaseTitle, title text) (SetRead
 		if len(ms) == 0 {
 			continue
 		}
-		seriesName, err := v.seriesName(c, simple, ms[0])
+		r, d, err := v.reading(c, i, re, simple, ms, releaseTitle)
 		if err != nil {
 			return SetReading{}, err
-		}
-		d, err := v.parseMatchCollection(c, simple, ms, releaseTitle, seriesName)
-		if err != nil {
-			return SetReading{}, err
-		}
-		key, err := v.cleanSeriesTitle(c, seriesName.String())
-		if err != nil {
-			return SetReading{}, err
-		}
-		r := Reading{
-			Rule: i, Line: re.line, Accepted: d.accepted, Captures: v.tokens(simple, ms),
-			Title: textOf(seriesName), TitleKey: key,
-		}
-		if d.accepted {
-			r.Info = d.info
 		}
 		if len(out.Readings) == 0 {
 			out.Prefix = textOf(groupText(simple, ms[0], "subgroup"))
 			out.CRC = releaseHash(simple, ms[0])
 		}
-		if choosing {
-			switch {
-			case d.err != nil:
-				choosing = false
-			case d.accepted:
-				choosing = false
-				ok, err := v.postSteps(c, &r.Info, d.releaseTokens, title, simple, ms[0], seriesName.String())
-				if err != nil {
+		if choosing && (d.err != nil || d.accepted) {
+			// Sonarr returns the first accepted decode, and any throw ends its
+			// parse: either way no later rule is chosen.
+			choosing = false
+			if d.err == nil {
+				if r.Chosen, err = v.postSteps(c, &r.Info, d.releaseTokens, title, simple, ms[0], r.Title.Value); err != nil {
 					return SetReading{}, err
 				}
-				if ok {
-					r.Chosen = true
-					out.Outcome = OutcomeRead
-				}
+			}
+			if r.Chosen {
+				out.Outcome = OutcomeRead
 			}
 		}
 		out.Readings = append(out.Readings, r)
 	}
 	return out, nil
+}
+
+// reading decodes one rule's matches into its Reading.
+func (v *v4Rules) reading(c *clock, i int, re *regex, simple text, ms []match, releaseTitle text) (Reading, decoded, error) {
+	seriesName, err := v.seriesName(c, simple, ms[0])
+	if err != nil {
+		return Reading{}, decoded{}, err
+	}
+	d, err := v.parseMatchCollection(c, ms, releaseTitle, seriesName)
+	if err != nil {
+		return Reading{}, decoded{}, err
+	}
+	key, err := v.cleanSeriesTitle(c, seriesName.String())
+	if err != nil {
+		return Reading{}, decoded{}, err
+	}
+	r := Reading{
+		Rule: i, Line: re.line, Accepted: d.accepted, Captures: v.tokens(simple, ms),
+		Title: textOf(seriesName), TitleKey: key,
+	}
+	if d.accepted {
+		r.Info = d.info
+	}
+	return r, d, nil
 }
 
 // postSteps runs what ParseTitle does after an accepted decode: the Special
@@ -278,7 +285,7 @@ func (v *v4Rules) postSteps(c *clock, info *Info, releaseTokens, title, simple t
 		}
 		if special {
 			info.FullSeason, info.Special = false, true
-			info.PossibleSpecial = possibleSpecialFor(*info, seriesTitle)
+			info.PossibleSpecial = possibleSpecialFor(info, seriesTitle)
 		}
 	}
 	if err := v.quality.parseQuality(c, title.String()); err != nil {
@@ -302,168 +309,203 @@ func (v *v4Rules) seriesName(c *clock, simple text, m0 match) (text, error) {
 	return trimRune(name, ' '), nil
 }
 
-func (v *v4Rules) parseMatchCollection(c *clock, simple text, ms []match, releaseTitle, seriesName text) (decoded, error) {
+// decode is ParseMatchCollection's state: the result being built and
+// lastSeasonEpisodeStringIndex.
+type decode struct {
+	info               Info
+	last               int
+	episodes, absolute int // the lengths of EpisodeNumbers and AbsoluteEpisodeNumbers
+}
+
+// step is how a decode step ends.
+type step uint8
+
+const (
+	stepOn   step = iota // carry on
+	stepNull             // ParseMatchCollection returns null
+)
+
+func (v *v4Rules) parseMatchCollection(c *clock, ms []match, releaseTitle, seriesName text) (decoded, error) {
 	m0 := ms[0]
 	airYear, _ := tryParseInt32(groupString(m0, "airyear"))
-	last := endIndex(m0, "title")
-	var info Info
+	d := decode{last: endIndex(m0, "title")}
+	var st step
+	var err error
 	if airYear < 1900 {
-		episodes, absolute := 0, 0
-		for _, m := range ms {
-			ep, abs := captures(m, "episode"), captures(m, "absoluteepisode")
-			if len(ep) > 0 {
-				first, err := v.parseNumber(ep[0].String())
-				if err != nil {
-					return throwOrRefuse(err)
-				}
-				lastEp, err := v.parseNumber(ep[len(ep)-1].String())
-				if err != nil {
-					return throwOrRefuse(err)
-				}
-				if first > lastEp {
-					return decoded{}, nil
-				}
-				info.Episodes = Range{First: first, Last: lastEp, OK: true}
-				episodes = lastEp - first + 1
-				last = max(last, ep[len(ep)-1].RuneIndex+ep[len(ep)-1].RuneLength)
-				if success(m, "special") {
-					info.Special = true
-				}
-				if success(m, "splitepisode") {
-					info.SplitEpisode = true
-				}
-			}
-			if len(abs) > 0 {
-				first, err := parseDecimal(abs[0].String())
-				if err != nil {
-					return throwOrRefuse(err)
-				}
-				lastAbs, err := parseDecimal(abs[len(abs)-1].String())
-				if err != nil {
-					return throwOrRefuse(err)
-				}
-				if first.cmp(lastAbs) > 0 {
-					return decoded{}, nil
-				}
-				if !first.integral() || !lastAbs.integral() {
-					if len(abs) != 1 {
-						return decoded{}, nil
-					}
-					info.SpecialAbsolute = []string{abs[0].String()}
-					info.Special = true
-					last = max(last, abs[0].RuneIndex+abs[0].RuneLength)
-				} else {
-					info.Absolute = Range{First: first.int(), Last: lastAbs.int(), OK: true}
-					absolute = lastAbs.int() - first.int() + 1
-					if success(m, "special") {
-						info.Special = true
-					}
-					last = max(last, abs[len(abs)-1].RuneIndex+abs[len(abs)-1].RuneLength)
-				}
-			}
-			if len(ep) == 0 && len(abs) == 0 {
-				if !isNullOrWhiteSpace(groupString(m0, "extras")) {
-					info.SeasonExtra = true
-				}
-				if part := groupString(m0, "seasonpart"); !isNullOrWhiteSpace(part) {
-					n, err := convertToInt32(part)
-					if err != nil {
-						return decoded{err: err}, nil
-					}
-					info.SeasonPart, info.PartialSeason = n, true
-				} else {
-					info.FullSeason = true
-				}
-			}
-			if len(ep) == 2 && success(m0, "episodecount") && ep[1].String() == groupString(m0, "episodecount") {
-				info.Episodes, episodes = Range{}, 0
-				info.FullSeason = true
-			}
-		}
-		var seasons []int
-		for _, s := range captures(m0, "season") {
-			if n, ok := tryParseInt32(s.String()); ok {
-				seasons = append(seasons, n)
-				last = max(last, s.RuneIndex+s.RuneLength)
-			}
-		}
-		if distinct(seasons) > 1 {
-			info.MultiSeason = true
-		}
-		switch {
-		case len(seasons) > 0:
-			info.Season = seasons[0]
-		case absolute == 0 && episodes > 0:
-			info.Season, info.MiniSeries = 1, true
-		}
+		st, err = v.decodeNumbers(&d, ms)
 	} else {
-		date, err := v.airDate(m0, airYear)
-		if err != nil {
-			return decoded{err: err}, nil
-		}
-		for _, g := range []string{"airyear", "airmonth", "airday"} {
-			last = max(last, endIndex(m0, g))
-		}
-		info.AirDate, info.Daily = date, true
-		if success(m0, "part") {
-			n, err := convertToInt32(groupString(m0, "part"))
-			if err != nil {
-				return decoded{err: err}, nil
-			}
-			info.DailyPart = n
-		}
+		err = v.decodeDaily(&d, m0, airYear)
+	}
+	if out, done, err := ended(st, err); done {
+		return out, err
 	}
 	tokens := releaseTitle
-	if last < releaseTitle.len() {
-		tokens = releaseTitle.slice(last, releaseTitle.len())
+	if d.last < releaseTitle.len() {
+		tokens = releaseTitle.slice(d.last, releaseTitle.len())
 	}
-	if err := v.seriesTitleInfo(c, seriesName); err != nil {
-		if errors.Is(err, errThrow) {
-			return decoded{err: err}, nil
-		}
-		return decoded{}, err
+	if out, done, err := ended(stepOn, v.seriesTitleInfo(c, seriesName)); done {
+		return out, err
 	}
-	info.AbsoluteNumbers = info.Absolute.OK
-	info.PossibleSpecial = possibleSpecialFor(info, seriesName.String())
-	return decoded{info: info, releaseTokens: tokens, accepted: true}, nil
+	d.info.AbsoluteNumbers = d.info.Absolute.OK
+	d.info.PossibleSpecial = possibleSpecialFor(&d.info, seriesName.String())
+	return decoded{info: d.info, releaseTokens: tokens, accepted: true}, nil
 }
 
-// throwOrRefuse turns a ParseNumber failure into the decode's throw, or keeps
-// a refusal.
-func throwOrRefuse(err error) (decoded, error) {
-	if errors.Is(err, errThrow) {
-		return decoded{err: err}, nil
+// ended maps a step's outcome to the decode's result: a .NET throw is the
+// decode's own outcome, any other error a refusal.
+func ended(st step, err error) (decoded, bool, error) {
+	switch {
+	case errors.Is(err, errThrow), errors.Is(err, errInvalidDate):
+		return decoded{err: err}, true, nil
+	case err != nil:
+		return decoded{}, true, err
+	case st == stepNull:
+		return decoded{}, true, nil
 	}
-	return decoded{}, err
+	return decoded{}, false, nil
 }
 
-// airDate is the daily branch of ParseMatchCollection up to the result.
-func (v *v4Rules) airDate(m0 match, year int) (string, error) {
-	var month, day int
-	if success(m0, "ambiguousairmonth") && success(m0, "ambiguousairday") {
-		am, err := convertToInt32(groupString(m0, "ambiguousairmonth"))
-		if err != nil {
-			return "", err
+// decodeNumbers is the season and episode branch (airYear < 1900).
+func (v *v4Rules) decodeNumbers(d *decode, ms []match) (step, error) {
+	m0 := ms[0]
+	for _, m := range ms {
+		ep, abs := captures(m, "episode"), captures(m, "absoluteepisode")
+		if st, err := v.decodeEpisodes(d, m, ep); st != stepOn || err != nil {
+			return st, err
 		}
-		ad, err := convertToInt32(groupString(m0, "ambiguousairday"))
-		if err != nil {
-			return "", err
+		if st, err := decodeAbsolute(d, m, abs); st != stepOn || err != nil {
+			return st, err
 		}
-		if ad <= 12 && am <= 12 {
-			return "", errInvalidDate
+		if len(ep) == 0 && len(abs) == 0 {
+			if err := decodeSeason(d, m0); err != nil {
+				return stepOn, err
+			}
 		}
-		month, day = am, ad
-	} else {
-		var err error
-		if month, err = convertToInt32(groupString(m0, "airmonth")); err != nil {
-			return "", err
+		if len(ep) == 2 && success(m0, "episodecount") && ep[1].String() == groupString(m0, "episodecount") {
+			d.info.Episodes, d.episodes = Range{}, 0
+			d.info.FullSeason = true
 		}
-		if day, err = convertToInt32(groupString(m0, "airday")); err != nil {
-			return "", err
+	}
+	var seasons []int
+	for _, s := range captures(m0, "season") {
+		if n, ok := tryParseInt32(s.String()); ok {
+			seasons = append(seasons, n)
+			d.last = max(d.last, s.RuneIndex+s.RuneLength)
 		}
-		if month > 12 {
-			month, day = day, month
+	}
+	if distinct(seasons) > 1 {
+		d.info.MultiSeason = true
+	}
+	switch {
+	case len(seasons) > 0:
+		d.info.Season = seasons[0]
+	case d.absolute == 0 && d.episodes > 0:
+		d.info.Season, d.info.MiniSeries = 1, true
+	}
+	return stepOn, nil
+}
+
+func (v *v4Rules) decodeEpisodes(d *decode, m match, ep []regexp2.Capture) (step, error) {
+	if len(ep) == 0 {
+		return stepOn, nil
+	}
+	first, err := v.parseNumber(ep[0].String())
+	if err != nil {
+		return stepOn, err
+	}
+	last, err := v.parseNumber(ep[len(ep)-1].String())
+	if err != nil {
+		return stepOn, err
+	}
+	if first > last {
+		return stepNull, nil
+	}
+	d.info.Episodes = Range{First: first, Last: last, OK: true}
+	d.episodes = last - first + 1
+	d.last = max(d.last, ep[len(ep)-1].RuneIndex+ep[len(ep)-1].RuneLength)
+	if success(m, "special") {
+		d.info.Special = true
+	}
+	if success(m, "splitepisode") {
+		d.info.SplitEpisode = true
+	}
+	return stepOn, nil
+}
+
+func decodeAbsolute(d *decode, m match, abs []regexp2.Capture) (step, error) {
+	if len(abs) == 0 {
+		return stepOn, nil
+	}
+	first, err := parseDecimal(abs[0].String())
+	if err != nil {
+		return stepOn, err
+	}
+	last, err := parseDecimal(abs[len(abs)-1].String())
+	if err != nil {
+		return stepOn, err
+	}
+	if first.cmp(last) > 0 {
+		return stepNull, nil
+	}
+	if !first.integral() || !last.integral() {
+		if len(abs) != 1 {
+			return stepNull, nil
 		}
+		d.info.SpecialAbsolute = []string{abs[0].String()}
+		d.info.Special = true
+		d.last = max(d.last, abs[0].RuneIndex+abs[0].RuneLength)
+		return stepOn, nil
+	}
+	d.info.Absolute = Range{First: first.int(), Last: last.int(), OK: true}
+	d.absolute = last.int() - first.int() + 1
+	if success(m, "special") {
+		d.info.Special = true
+	}
+	d.last = max(d.last, abs[len(abs)-1].RuneIndex+abs[len(abs)-1].RuneLength)
+	return stepOn, nil
+}
+
+// decodeSeason reads a match with no episode: an extras pack, a partial
+// season or a full season.
+func decodeSeason(d *decode, m0 match) error {
+	if !isNullOrWhiteSpace(groupString(m0, "extras")) {
+		d.info.SeasonExtra = true
+	}
+	part := groupString(m0, "seasonpart")
+	if isNullOrWhiteSpace(part) {
+		d.info.FullSeason = true
+		return nil
+	}
+	n, err := convertToInt32(part)
+	if err != nil {
+		return err
+	}
+	d.info.SeasonPart, d.info.PartialSeason = n, true
+	return nil
+}
+
+// decodeDaily is the daily branch (airYear >= 1900).
+func (v *v4Rules) decodeDaily(d *decode, m0 match, year int) error {
+	date, err := airDate(m0, year)
+	if err != nil {
+		return err
+	}
+	for _, g := range []string{"airyear", "airmonth", "airday"} {
+		d.last = max(d.last, endIndex(m0, g))
+	}
+	d.info.AirDate, d.info.Daily = date, true
+	if !success(m0, "part") {
+		return nil
+	}
+	d.info.DailyPart, err = convertToInt32(groupString(m0, "part"))
+	return err
+}
+
+// airDate is the daily branch's date up to the result.
+func airDate(m0 match, year int) (string, error) {
+	month, day, err := monthDay(m0)
+	if err != nil {
+		return "", err
 	}
 	date := time.Date(year, time.Month(month), day, 0, 0, 0, 0, time.Local)
 	if year > 9999 || month < 1 || month > 12 || day < 1 || date.Day() != day || int(date.Month()) != month {
@@ -478,6 +520,33 @@ func (v *v4Rules) airDate(m0 match, year int) (string, error) {
 		return "", errInvalidDate
 	}
 	return date.Format(time.DateOnly), nil
+}
+
+// monthDay reads the month and day: an ambiguous pair both 12 or less
+// throws, a month over 12 swaps with the day.
+func monthDay(m0 match) (month, day int, err error) {
+	if success(m0, "ambiguousairmonth") && success(m0, "ambiguousairday") {
+		if month, err = convertToInt32(groupString(m0, "ambiguousairmonth")); err != nil {
+			return 0, 0, err
+		}
+		if day, err = convertToInt32(groupString(m0, "ambiguousairday")); err != nil {
+			return 0, 0, err
+		}
+		if day <= 12 && month <= 12 {
+			return 0, 0, errInvalidDate
+		}
+		return month, day, nil
+	}
+	if month, err = convertToInt32(groupString(m0, "airmonth")); err != nil {
+		return 0, 0, err
+	}
+	if day, err = convertToInt32(groupString(m0, "airday")); err != nil {
+		return 0, 0, err
+	}
+	if month > 12 {
+		month, day = day, month
+	}
+	return month, day, nil
 }
 
 // seriesTitleInfo is GetSeriesTitleInfo as far as it can throw: the year
@@ -548,7 +617,7 @@ func removeAccent(s string) string {
 }
 
 // possibleSpecialFor is ParsedEpisodeInfo.IsPossibleSpecialEpisode.
-func possibleSpecialFor(info Info, seriesTitle string) bool {
+func possibleSpecialFor(info *Info, seriesTitle string) bool {
 	episodes := 0
 	if info.Episodes.OK {
 		episodes = info.Episodes.Last - info.Episodes.First + 1
