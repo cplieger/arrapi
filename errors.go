@@ -54,21 +54,10 @@ func (e *StatusError) Error() string {
 	return fmt.Sprintf("arrapi: %s: HTTP %d", textsafe.SanitizeSingleLine(e.Path), e.Code)
 }
 
-// Is matches httpclient's status-class sentinels by Code, as httpclient.StatusError
-// does: ErrUnauthorized for 401, ErrForbidden for 403, ErrRateLimited for 429 and
-// ErrServerError for 500 and above.
+// Is matches target for Code as [httpclient.StatusError.Is] does.
 func (e *StatusError) Is(target error) bool {
-	switch target {
-	case httpclient.ErrUnauthorized:
-		return e.Code == http.StatusUnauthorized
-	case httpclient.ErrForbidden:
-		return e.Code == http.StatusForbidden
-	case httpclient.ErrRateLimited:
-		return e.Code == http.StatusTooManyRequests
-	case httpclient.ErrServerError:
-		return e.Code >= http.StatusInternalServerError
-	}
-	return false
+	se := httpclient.StatusError{Code: e.Code}
+	return se.Is(target)
 }
 
 // IsTransient reports whether httpclient.Do retries e by default:
