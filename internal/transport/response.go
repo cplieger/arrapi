@@ -245,15 +245,18 @@ func (c *Client) decodeFailure(a *attempt, resp *http.Response, f decodeFault) e
 	})
 }
 
-// isJSONMediaType matches application/json and any type/subtype+json (RFC 6839),
-// folding ASCII case only.
+// isJSONMediaType matches a well-formed application/json or type/subtype+json (RFC
+// 6839), folding ASCII case only: mime.ParseMediaType also lowercases non-ASCII.
 func isJSONMediaType(mt string) bool {
+	if _, _, err := mime.ParseMediaType(mt); err != nil {
+		return false
+	}
 	if ASCIIEqualFold(mt, "application/json") {
 		return true
 	}
 	const suffix = "+json"
-	typ, sub, ok := strings.Cut(mt, "/")
-	return ok && typ != "" && len(sub) > len(suffix) && ASCIIEqualFold(sub[len(sub)-len(suffix):], suffix)
+	_, sub, _ := strings.Cut(mt, "/")
+	return len(sub) > len(suffix) && ASCIIEqualFold(sub[len(sub)-len(suffix):], suffix)
 }
 
 // ASCIIEqualFold compares ASCII-case-insensitively: strings.EqualFold also folds

@@ -31,7 +31,7 @@ A detection fails with an `*arrapi.UnsupportedAPIError` when the server answers 
 | --- | --- | --- |
 | `ReasonV5Unreachable` | a Sonarr 5 answers, but `/api/v5` does not | let `/api/v5` through the reverse proxy |
 | `ReasonNoVersionHeader` | an answer lacks `X-Application-Version` | let the header through the reverse proxy |
-| `ReasonNotAPI` | a status path answers with a web page, another API's JSON or a body over the cap | fix the base path in the URL |
+| `ReasonNotAPI` | a status path answers 200 with no usable status: a web page, another API's JSON, JSON naming no application or version, or a body over the cap | fix the base path in the URL |
 | `ReasonDamagedAnswer` | a status path answers 200 with a JSON media type and a body, read whole within the cap, that does not parse | look at the server and any proxy in front of it |
 | `ReasonWrongApp` | the URL answers as another application | point the URL at the right application |
 | `ReasonUnsupportedVersion` | a Sonarr below 4, or one announcing API v3 at another major | run Sonarr 4 or 5 |
@@ -257,7 +257,7 @@ A body that does not decode returns an `*arrapi.DecodeError` naming the path, th
 
 - `Method` is `GET`, and `Path` is the request path without its query.
 - `Status` is the answer's HTTP status. It is always exactly 200, because only a 200 answer to a GET is decoded.
-- `ContentType` is the answer's `Content-Type` media type as the server sent it: parameters dropped, case kept, the API key redacted, one line, at most 64 bytes, or `""` when the answer had none. Compare it with `strings.EqualFold` or `mime.ParseMediaType`.
+- `ContentType` is the answer's `Content-Type` media type for display: parameters dropped, case kept, the API key redacted, one line, at most 64 bytes, or `""` when the answer had none. Tell a status answer's kind by its `UnsupportedReason`, not by this field.
 - `Unwrap` returns the decoder's error: the `*json.SyntaxError` with its text and an `Offset` of 0, a `*json.UnmarshalTypeError` holding only the JSON kind, the declared field path and a Go type the call's result declares, with an `Offset` of 0, or nil for a date that is not RFC 3339, any other shape mismatch, and a `null` answer or item. It is also nil whenever its text would render the API key.
 
 An error answer, a body over its cap and a body the network cut are never a `*DecodeError`, and arrapi never returns one for a command's answer.

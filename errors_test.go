@@ -78,18 +78,19 @@ func TestStatusErrorErrorIsOneLine(t *testing.T) {
 	}
 }
 
-// TestStatusErrorIsTransient pins the policy as the defining RFCs (9110, 6585, 2295,
-// 5842, 2774) set it, apart from httpclient: 408 and a 5xx may succeed later, except
-// the 5xx codes that repeat; 429 is retried only by httpclient's rate-limit option.
+// TestStatusErrorIsTransient pins httpclient's default retry policy in a table of its
+// own, so a drift in the dependency fails here and not only in httpclient.
 func TestStatusErrorIsTransient(t *testing.T) {
 	for code, want := range map[int]bool{
 		400: false, 404: false, 408: true, 429: false, 499: false,
 		500: true, 501: false, 502: true, 503: true, 504: true, 505: false, 506: false,
 		507: true, 508: false, 510: false, 511: false, 599: true, 600: false,
 	} {
-		if got := (&arrapi.StatusError{Code: code}).IsTransient(); got != want {
-			t.Errorf("HTTP %d: IsTransient() = %v, want %v", code, got, want)
-		}
+		t.Run(fmt.Sprintf("HTTP %d", code), func(t *testing.T) {
+			if got := (&arrapi.StatusError{Code: code}).IsTransient(); got != want {
+				t.Errorf("IsTransient() = %v, want %v", got, want)
+			}
+		})
 	}
 }
 

@@ -271,17 +271,19 @@ func TestASCIIEqualFold(t *testing.T) {
 
 func TestIsJSONMediaType(t *testing.T) {
 	for mt, want := range map[string]bool{
-		"application/json":         true,
-		"Application/JSON":         true,
-		"application/problem+json": true,
-		"application/PROBLEM+JSON": true,
-		"text/html":                false,
-		"":                         false,
-		"application/jsonp":        false,
-		"application/json+xml":     false,
-		"+json":                    false,
-		"application/+json":        false,
-		"/problem+json":            false,
+		"application/json":             true,
+		"Application/JSON":             true,
+		"application/problem+json":     true,
+		"application/PROBLEM+JSON":     true,
+		"text/html":                    false,
+		"":                             false,
+		"application/jsonp":            false,
+		"application/json+xml":         false,
+		"+json":                        false,
+		"application/+json":            false,
+		"/problem+json":                false,
+		"application/vnd.a/extra+json": false,
+		"appl\u0130cation/json":        false,
 	} {
 		if got := isJSONMediaType(mt); got != want {
 			t.Errorf("isJSONMediaType(%q) = %v, want %v", mt, got, want)
@@ -289,22 +291,43 @@ func TestIsJSONMediaType(t *testing.T) {
 	}
 }
 
-// TestDecodeFailureCutJSON pins that the cut-JSON verdict reads the answer as sent:
-// each hiding row holds where the presented error no longer shows it.
+// TestDecodeFailureCutJSON pins that the cut-JSON verdict reads the answer as sent;
+// each row first asserts what the presented error shows, its premise.
 func TestDecodeFailureCutJSON(t *testing.T) {
 	const key = "unrelated-client-key"
 	long := "application/vnd." + strings.Repeat("x", ServerTextBytes) + "+json"
+	syntax := func(de *arrapi.DecodeError) bool { _, ok := de.Err.(*json.SyntaxError); return ok }
 	tests := []struct {
-		hides               func(*arrapi.DecodeError) bool
+		premise             func(*arrapi.DecodeError) bool
 		name, key, ct, body string
 		want                bool
 	}{
-		{nil, "cut JSON", key, "application/json; charset=utf-8", `{"appName":"Son`, true},
-		{func(de *arrapi.DecodeError) bool { return !strings.Contains(de.ContentType, "json") }, "a key the media type holds", "json", "application/json", `{"appName":"Son`, true},
-		{func(de *arrapi.DecodeError) bool { return de.Err == nil }, "a key the syntax error holds", "end", "application/json", `{"appName":"Son`, true},
-		{func(de *arrapi.DecodeError) bool { return !strings.HasSuffix(de.ContentType, "+json") }, "a media type over the shown cap", key, long, `{"a`, true},
-		{nil, "cut HTML", key, "text/html", `<html><bo`, false},
-		{nil, "JSON of another shape", key, "application/json", `[1]`, false},
+		{
+			func(de *arrapi.DecodeError) bool { return de.ContentType == "application/json" && syntax(de) },
+			"cut JSON", key, "application/json; charset=utf-8", `{"appName":"Son`, true,
+		},
+		{
+			func(de *arrapi.DecodeError) bool { return !strings.Contains(de.ContentType, "json") && syntax(de) },
+			"a key the media type holds", "json", "application/json", `{"appName":"Son`, true,
+		},
+		{
+			func(de *arrapi.DecodeError) bool { return de.ContentType == "application/json" && de.Err == nil },
+			"a key the syntax error holds", "end", "application/json", `{"appName":"Son`, true,
+		},
+		{
+			func(de *arrapi.DecodeError) bool {
+				return len(de.ContentType) <= ServerTextBytes && !strings.HasSuffix(de.ContentType, "+json") && syntax(de)
+			},
+			"a media type over the shown cap", key, long, `{"a`, true,
+		},
+		{
+			func(de *arrapi.DecodeError) bool { return de.ContentType == "text/html" && syntax(de) },
+			"cut HTML", key, "text/html", `<html><bo`, false,
+		},
+		{
+			func(de *arrapi.DecodeError) bool { _, ok := de.Err.(*json.UnmarshalTypeError); return ok },
+			"JSON of another shape", key, "application/json", `[1]`, false,
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -316,8 +339,8 @@ func TestDecodeFailureCutJSON(t *testing.T) {
 			if readErr != nil || !ok {
 				t.Fatalf("readInto = %v, %v; want a *arrapi.DecodeError", readErr, err)
 			}
-			if tc.hides != nil && !tc.hides(de) {
-				t.Fatalf("the presented error %#v still shows the verdict", de)
+			if !tc.premise(de) {
+				t.Fatalf("the presented error does not show the row's premise: ContentType %q, Err %#v", de.ContentType, de.Err)
 			}
 			for name, e := range map[string]error{"bare": err, "wrapped": fmt.Errorf("wrapped: %w", err)} {
 				if got := decodehook.CutJSON(e); got != tc.want {

@@ -218,7 +218,7 @@ const (
 	ReasonUnsupportedVersion                              // a Sonarr below 4, or one announcing API v3 at a major other than 4
 	ReasonUnknownGeneration                               // the server announces no API generation arrapi implements
 	ReasonWrongApp                                        // system/status names another application
-	ReasonNotAPI                                          // a status path answers 200 with something other than the API: a web page (wrong base path), another API's JSON, a body over the cap
+	ReasonNotAPI                                          // a status path answers 200 with no usable status that is not a ReasonDamagedAnswer: a web page (wrong base path), another API's JSON, JSON naming no application or version, a body over the cap
 	ReasonNoVersionHeader                                 // a status answer, or a successful data or command answer, carries no well-formed X-Application-Version
 	ReasonDamagedAnswer                                   // a status path answers 200 with a JSON media type and a body, read whole within the cap, that does not parse: the server or a proxy in front of it cut or broke the answer
 )
@@ -355,7 +355,7 @@ const (
 	CheckURL                                // the URL is wrong or unreachable: New refuses it; a dial, DNS, TLS or redirect failure, a sign-in portal on another origin included, or the 5 s bound, in the client's own words; or a 400, which a TLS port sends to a plain http:// request
 	CheckWrongApp                           // the URL answers as another application
 	CheckUnsupported                        // the application answers, but arrapi cannot read it: its version, its API generation, or a reverse proxy hiding /api/v5 or X-Application-Version
-	CheckNotArrAPI                          // a status path answers 200 with something other than the Sonarr or Radarr API (ReasonNotAPI): a web page (fix the base path, or what answers at the URL), a sign-in portal on the same origin, another JSON API, a body over the cap; no *StatusError, so no status to show
+	CheckNotArrAPI                          // a status path answers 200 with no usable status that is not a ReasonDamagedAnswer (ReasonNotAPI): a web page (fix the base path, or what answers at the URL), a sign-in portal on the same origin, another JSON API, a body over the cap; no *StatusError, so no status to show
 	CheckServer                             // the server or a proxy in front of it failed: a status other than 400, 401, 403 or 404 (its *StatusError), a ReasonDamagedAnswer (its *DecodeError), or a server version change during the check, whatever its status
 )
 
