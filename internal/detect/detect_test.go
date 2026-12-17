@@ -427,16 +427,20 @@ func TestDetectDamagedAnswer(t *testing.T) {
 			return nil
 		}
 	}
+	long := "application/vnd." + strings.Repeat("x", transport.ServerTextBytes) + "+json"
 	for _, tc := range []struct {
-		name, ct, body string
-		hidden         bool
-		want           arrapi.UnsupportedReason
+		name, key, ct, body string
+		hidden              bool
+		want                arrapi.UnsupportedReason
 	}{
-		{"cut JSON", "application/json; charset=utf-8", `{"appName":"Son`, false, arrapi.ReasonDamagedAnswer},
-		{"cut problem JSON", "application/problem+json", `{"a`, false, arrapi.ReasonDamagedAnswer},
-		{"cut JSON behind a hidden /api", "application/json", `{"appName":"Son`, true, arrapi.ReasonDamagedAnswer},
-		{"cut HTML", "text/html", `<html><bo`, false, arrapi.ReasonNotAPI},
-		{"JSON of another shape", "application/json", `[1]`, false, arrapi.ReasonNotAPI},
+		{"cut JSON", testKeyText, "application/json; charset=utf-8", `{"appName":"Son`, false, arrapi.ReasonDamagedAnswer},
+		{"cut problem JSON", testKeyText, "application/problem+json", `{"a`, false, arrapi.ReasonDamagedAnswer},
+		{"cut JSON behind a hidden /api", testKeyText, "application/json", `{"appName":"Son`, true, arrapi.ReasonDamagedAnswer},
+		{"cut JSON, a key the media type holds", "json", "application/json", `{"appName":"Son`, false, arrapi.ReasonDamagedAnswer},
+		{"cut JSON, a key the syntax error holds", "end", "application/json", `{"appName":"Son`, false, arrapi.ReasonDamagedAnswer},
+		{"cut JSON, a media type over the shown cap", testKeyText, long, `{"a`, false, arrapi.ReasonDamagedAnswer},
+		{"cut HTML", testKeyText, "text/html", `<html><bo`, false, arrapi.ReasonNotAPI},
+		{"JSON of another shape", testKeyText, "application/json", `[1]`, false, arrapi.ReasonNotAPI},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFake()
@@ -446,7 +450,7 @@ func TestDetectDamagedAnswer(t *testing.T) {
 				f.on("GET /api/v5/system/status", ans(404, "", ""))
 			}
 			f.on("GET /api/v3/system/status", typed(tc.ct, tc.body))
-			_, err := run(t, newClient(t, f, transport.Config{}), arrapi.AppSonarr)
+			_, err := run(t, newClientKey(t, f, masked.NewSecret(tc.key), transport.Config{}), arrapi.AppSonarr)
 			e := wantUnsupported(t, err, tc.want)
 			if _, ok := e.Err.(*arrapi.DecodeError); !ok {
 				t.Errorf("Err = %T, want the *arrapi.DecodeError itself", e.Err)

@@ -40,27 +40,6 @@ func (e evidence) lists(tok string) bool {
 	return e.current == tok || slices.Contains(e.deprecated, tok)
 }
 
-// asciiEqualFold compares ASCII-case-insensitively: strings.EqualFold also folds
-// non-ASCII runes ("ſonarr" would pass as "Sonarr").
-func asciiEqualFold(a, b string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range len(a) {
-		x, y := a[i], b[i]
-		if 'A' <= x && x <= 'Z' {
-			x += 'a' - 'A'
-		}
-		if 'A' <= y && y <= 'Z' {
-			y += 'a' - 'A'
-		}
-		if x != y {
-			return false
-		}
-	}
-	return true
-}
-
 // selectEngine applies the selection rule to a status answer from the application
 // want that passed the not-an-API and header checks. It returns the reason of the
 // refusal when no engine reads the server.

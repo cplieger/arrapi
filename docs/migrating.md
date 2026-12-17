@@ -6,7 +6,7 @@ This page lists, newest first, what each major version and each dev release asks
 
 ### A cut JSON status answer has its own reason
 
-A status path can answer 200 with a JSON media type and a body that does not parse, because the server or a proxy cut it. That answer is now an `*arrapi.UnsupportedAPIError` with `ReasonDamagedAnswer`, where it had `ReasonNotAPI`. Its text names the server or the proxy instead of the base path. `Err` still holds the `*arrapi.DecodeError`. `ReasonNotAPI` now means only that something other than the API answered: a web page, another API's JSON, or a body over the cap. This reaches a caller that switches on `Reason`, and a caller that told a cut answer apart under `ReasonNotAPI`: replace that check with the new reason, and keep every `ReasonNotAPI` answer, over-cap ones included, on your not-API path.
+A status path can answer HTTP 200 with a JSON media type and a body that arrapi reads whole, within its cap, and that is not valid JSON, because the server or a proxy cut or broke it. That answer is now an `*arrapi.UnsupportedAPIError` with `ReasonDamagedAnswer`, where it had `ReasonNotAPI`. Its text names the server or the proxy instead of the base path. `Err` still holds the `*arrapi.DecodeError`. `ReasonNotAPI` now means only that something other than the API answered: a web page, another API's JSON, or a body over the cap. This reaches a caller that switches on `Reason`, and a caller that told a cut answer apart under `ReasonNotAPI`. Replace that check with the new reason, and keep every `ReasonNotAPI` answer, over-cap ones included, on your not-API path.
 
 ```go
 // Before.

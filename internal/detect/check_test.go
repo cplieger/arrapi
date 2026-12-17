@@ -26,43 +26,6 @@ func newRefusal(t *testing.T, baseURL string, key masked.Secret) error {
 	return err
 }
 
-func TestDamaged(t *testing.T) {
-	decode := func(ct string, cause error) error {
-		return &arrapi.DecodeError{ContentType: ct, Err: cause, Status: 200}
-	}
-	syntax := &json.SyntaxError{Offset: 15}
-	shape := &json.UnmarshalTypeError{Value: "array", Type: reflect.TypeFor[StatusDoc]()}
-	tests := []struct {
-		err  error
-		name string
-		want bool
-	}{
-		{decode("application/json", syntax), "cut JSON", true},
-		{decode("Application/JSON", syntax), "cut JSON, upper case", true},
-		{decode("application/problem+json", syntax), "cut problem JSON", true},
-		{decode("application/PROBLEM+JSON", syntax), "cut problem JSON, upper case", true},
-		{fmt.Errorf("wrapped: %w", decode("application/json", syntax)), "cut JSON, wrapped", true},
-		{decode("text/html", syntax), "cut HTML", false},
-		{decode("", syntax), "cut, no content type", false},
-		{decode("application/jsonp", syntax), "cut, a JSON-like type", false},
-		{decode("application/json+xml", syntax), "cut, json not the suffix", false},
-		{decode("+json", syntax), "cut, a bare suffix", false},
-		{decode("application/+json", syntax), "cut, a suffix without a subtype name", false},
-		{decode("/problem+json", syntax), "cut, a subtype without a type", false},
-		{decode("application/json", shape), "JSON of another shape", false},
-		{decode("application/json", nil), "a decode error without a cause", false},
-		{&arrapi.ResponseTooLargeError{Limit: 1 << 20}, "over the cap", false},
-		{nil, "no error", false},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := damaged(tc.err); got != tc.want {
-				t.Errorf("damaged(%v) = %v, want %v", tc.err, got, tc.want)
-			}
-		})
-	}
-}
-
 // TestClassify pins the reason of every error detection or New can return, first
 // matching row first: a *ServerChangedError before the *StatusError it wraps, a 400
 // before any other status.

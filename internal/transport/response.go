@@ -223,22 +223,58 @@ type decodeFault struct {
 
 // decodeFailure builds the *arrapi.DecodeError of a's accepted answer resp. A cause
 // whose text still renders the key is dropped: a hand-set key can be short enough to
-// sit in a syntax error's fragment, or equal a declared name.
+// sit in a syntax error's fragment, or equal a declared name. So the cut-JSON verdict
+// reads the media type and the cause before presentation and that drop.
 func (c *Client) decodeFailure(a *attempt, resp *http.Response, f decodeFault) error {
+	mediaType, _, _ := strings.Cut(resp.Header.Get("Content-Type"), ";")
+	mediaType = strings.Trim(mediaType, " \t")
+	_, syntax := errors.AsType[*json.SyntaxError](f.cause)
 	cause := f.cause
 	if c.treeRendersKey(cause) {
 		cause = nil
 	}
-	mediaType, _, _ := strings.Cut(resp.Header.Get("Content-Type"), ";")
 	return decodehook.New(decodehook.Fields{
 		Err:         cause,
 		Method:      a.method,
 		Path:        a.shown,
-		ContentType: c.Present(strings.Trim(mediaType, " \t"), ServerTextBytes),
+		ContentType: c.Present(mediaType, ServerTextBytes),
 		Field:       f.field,
 		Reason:      f.reason,
 		Status:      resp.StatusCode,
+		CutJSON:     syntax && isJSONMediaType(mediaType),
 	})
+}
+
+// isJSONMediaType matches application/json and any type/subtype+json (RFC 6839),
+// folding ASCII case only.
+func isJSONMediaType(mt string) bool {
+	if ASCIIEqualFold(mt, "application/json") {
+		return true
+	}
+	const suffix = "+json"
+	typ, sub, ok := strings.Cut(mt, "/")
+	return ok && typ != "" && len(sub) > len(suffix) && ASCIIEqualFold(sub[len(sub)-len(suffix):], suffix)
+}
+
+// ASCIIEqualFold compares ASCII-case-insensitively: strings.EqualFold also folds
+// non-ASCII runes ("ſonarr" would pass as "Sonarr").
+func ASCIIEqualFold(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range len(a) {
+		x, y := a[i], b[i]
+		if 'A' <= x && x <= 'Z' {
+			x += 'a' - 'A'
+		}
+		if 'A' <= y && y <= 'Z' {
+			y += 'a' - 'A'
+		}
+		if x != y {
+			return false
+		}
+	}
+	return true
 }
 
 // newDecodeError names the decoder's err in arrapi's words and keeps of it only what

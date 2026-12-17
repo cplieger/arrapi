@@ -10,9 +10,9 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"strings"
 
 	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/arrapi/v4/internal/decodehook"
 	"github.com/cplieger/arrapi/v4/internal/transport"
 )
 
@@ -178,11 +178,11 @@ func (p *prober) status(o *probeOutcome, st StatusDoc, path string, ev evidence)
 	switch {
 	case o.err != nil || st.AppName == "" || st.Version == "":
 		reason := arrapi.ReasonNotAPI
-		if damaged(o.err) {
+		if decodehook.CutJSON(o.err) {
 			reason = arrapi.ReasonDamagedAnswer
 		}
 		return nil, &arrapi.UnsupportedAPIError{Reason: reason, Want: p.app, Path: path, Err: o.err}
-	case !asciiEqualFold(st.AppName, p.app):
+	case !transport.ASCIIEqualFold(st.AppName, p.app):
 		return nil, refuse(arrapi.ReasonWrongApp)
 	case o.meta.AppVersion == "":
 		return nil, refuse(arrapi.ReasonNoVersionHeader)
@@ -200,25 +200,4 @@ func (p *prober) status(o *probeOutcome, st StatusDoc, path string, ev evidence)
 		Version:      present(p.t, st.Version),
 		InstanceName: present(p.t, st.InstanceName),
 	}, nil
-}
-
-// damaged tells a cut answer from another API's well-formed JSON.
-func damaged(err error) bool {
-	de, ok := errors.AsType[*arrapi.DecodeError](err)
-	if !ok || !isJSONMediaType(de.ContentType) {
-		return false
-	}
-	_, syntax := errors.AsType[*json.SyntaxError](de.Err)
-	return syntax
-}
-
-// isJSONMediaType matches application/json and any type/subtype+json (RFC 6839),
-// folding ASCII case only.
-func isJSONMediaType(mt string) bool {
-	if asciiEqualFold(mt, "application/json") {
-		return true
-	}
-	const suffix = "+json"
-	typ, sub, ok := strings.Cut(mt, "/")
-	return ok && typ != "" && len(sub) > len(suffix) && asciiEqualFold(sub[len(sub)-len(suffix):], suffix)
 }
