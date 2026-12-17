@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 cplieger
+
+package episode
+
+import (
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/dlclark/regexp2/v2"
+	"golang.org/x/text/unicode/norm"
+)
+
+// captures is Groups[name].Captures; none for a group the pattern lacks.
+func captures(m match, name string) []regexp2.Capture {
+	if g := m.group(name); g != nil {
+		return g.Captures
+	}
+	return nil
+}
+
+// success is Groups[name].Success.
+func success(m match, name string) bool { return len(captures(m, name)) > 0 }
+
+// groupString is Groups[name].Value: the last capture, or "".
+func groupString(m match, name string) string {
+	cs := captures(m, name)
+	if len(cs) == 0 {
+		return ""
+	}
+	return cs[len(cs)-1].String()
+}
+
+// groupText is Groups[name].Value as working text, origins kept.
+func groupText(t text, m match, name string) text {
+	cs := captures(m, name)
+	if len(cs) == 0 {
+		return text{}
+	}
+	c := cs[len(cs)-1]
+	return t.slice(c.RuneIndex, c.RuneIndex+c.RuneLength)
+}
+
+// endIndex is Sonarr's Group.EndIndex(): Index plus Length of the last
+// capture, 0 for a group that did not match.
+func endIndex(m match, name string) int {
+	cs := captures(m, name)
+	if len(cs) == 0 {
+		return 0
+	}
+	return cs[len(cs)-1].RuneIndex + cs[len(cs)-1].RuneLength
+}
+
+func distinct(xs []int) int {
+	seen := map[int]bool{}
+	for _, x := range xs {
+		seen[x] = true
+	}
+	return len(seen)
+}
+
+func textOf(t text) Text {
+	return Text{Value: t.String(), Span: t.span(0, t.len())}
+}
+
+// tokens lists every reported capture of every match, match by match, in the
+// order groupCaptures names the groups.
+func (v *v4Rules) tokens(t text, ms []match) []Token {
+	var out []Token
+	for _, m := range ms {
+		for _, gc := range groupCaptures {
+			for _, c := range captures(m, gc.name) {
+				tok := Token{
+					Capture: gc.capture,
+					Raw:     c.String(),
+					Span:    t.span(c.RuneIndex, c.RuneIndex+c.RuneLength),
+				}
+				if gc.number {
+					tok.Number = v.number(gc.capture, tok.Raw)
+					tok.Form, tok.Marker = form(t, gc.capture, c.RuneIndex, c.RuneIndex+c.RuneLength)
+				}
+				out = append(out, tok)
+			}
+		}
+	}
+	return out
+}
+
+// number is how the decode reads one numeric capture: ParseNumber for an
+// episode, ParseDecimal for an absolute number, int.TryParse for the rest.
+func (v *v4Rules) number(c Capture, raw string) Number {
+	switch c {
+	case CaptureEpisode:
+		n, err := v.parseNumber(raw)
+		return Number{Int: n, OK: err == nil}
+	case CaptureAbsolute:
+		d, err := parseDecimal(raw)
+		switch {
+		case err != nil:
+			return Number{}
+		case d.integral():
+			return Number{Int: d.int(), OK: true}
+		}
+		return Number{Decimal: raw, OK: true}
+	}
+	n, ok := tryParseInt32(raw)
+	return Number{Int: n, OK: ok}
+}
+
+// wordMarkers are the words a number can follow in a marker (Season 2).
+var wordMarkers = []string{"season", "saison", "series", "stagione", "sezon", "temporada", "episode", "episodio", "ep"}
+
+// form reads how the number at runes [i, j) is written, and the marker span
+// from its prefix to its end.
+func form(t text, c Capture, i, j int) (Form, Span) {
+	rs := t.runes
+	at := func(k int) rune {
+		if k < 0 || k >= len(rs) {
+			return 0
+		}
+		return unicode.ToLower(rs[k])
+	}
+	switch p := at(i - 1); {
+	case p == 's' && c == CaptureSeason:
+		return FormSPrefix, t.span(i-1, j)
+	case p == 'p' && at(i-2) == 'e':
+		return FormEPrefix, t.span(i-2, j)
+	case p == 'e':
+		return FormEPrefix, t.span(i-1, j)
+	case p == 'x' && unicode.IsDigit(at(i-2)):
+		k := i - 2
+		for k > 0 && unicode.IsDigit(rs[k-1]) {
+			k--
+		}
+		return FormX, t.span(k, j)
+	case p == '[':
+		return FormBracket, t.span(i-1, j)
+	case p == '#':
+		return FormHash, t.span(i-1, j)
+	case p == '~':
+		return FormTilde, t.span(i-1, j)
+	}
+	k := i
+	for k > 0 && strings.ContainsRune("-._ ", rs[k-1]) {
+		k--
+	}
+	w := k
+	for w > 0 && unicode.IsLetter(rs[w-1]) {
+		w--
+	}
+	if w < k {
+		word := strings.ToLower(string(rs[w:k]))
+		for _, m := range wordMarkers {
+			if word == m {
+				return FormWord, t.span(w, j)
+			}
+		}
+	}
+	if k < i && strings.ContainsRune(string(rs[k:i]), '-') {
+		return FormDash, t.span(i, j)
+	}
+	if i == 0 || k < i {
+		return FormBare, t.span(i, j)
+	}
+	return FormOther, t.span(i, j)
+}
+
+// containsIgnoreCase is Sonarr's ContainsIgnoreCase (IndexOf with
+// InvariantCultureIgnoreCase) for a lower-case ASCII needle. Under ICU that
+// compare ignores control and format characters, matches compatibility forms
+// of a letter and does not end a match inside a letter a combining mark
+// follows. The answer is the plain case-insensitive one only when it agrees
+// with a compare that drops those characters and folds those forms, and no
+// match is followed by a mark; otherwise the reading refuses the name.
+func containsIgnoreCase(t text, needle string) (bool, error) {
+	plain := strings.ToLower(t.String())
+	lenient := strings.ToLower(strings.Map(func(r rune) rune {
+		if unicode.In(r, unicode.Cc, unicode.Cf, unicode.Mn, unicode.Me, unicode.Mc) {
+			return -1
+		}
+		return r
+	}, norm.NFKC.String(t.String())))
+	found := strings.Contains(plain, needle)
+	if found != strings.Contains(lenient, needle) {
+		return false, errRune
+	}
+	for at := 0; found; {
+		i := strings.Index(plain[at:], needle)
+		if i < 0 {
+			break
+		}
+		at += i + len(needle)
+		if r, _ := utf8.DecodeRuneInString(plain[at:]); unicode.In(r, unicode.Mn, unicode.Me, unicode.Mc) {
+			return false, errRune
+		}
+	}
+	return found, nil
+}

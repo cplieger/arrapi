@@ -1,0 +1,326 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 cplieger
+
+package episode
+
+import (
+	"context"
+	"errors"
+	"unicode/utf8"
+)
+
+// Set is a rule set: one Sonarr line's patterns and decode, ported as written.
+type Set uint8
+
+// The sets this package carries. Each follows its Sonarr line as it evolves,
+// best effort; SetReading.Commit names the Sonarr commit its table came from.
+const (
+	SetSonarrV4 Set = iota + 1 // Sonarr's v4 release line
+	SetSonarrV5                // Sonarr's v5 line
+)
+
+// String returns the set id: "sonarr-v4", "sonarr-v5", or "none".
+func (s Set) String() string {
+	switch s {
+	case SetSonarrV4:
+		return "sonarr-v4"
+	case SetSonarrV5:
+		return "sonarr-v5"
+	}
+	return "none"
+}
+
+// Outcome is what a set made of a name.
+type Outcome uint8
+
+// The outcomes of Read.
+const (
+	OutcomeRead      Outcome = iota + 1 // the set chose a reading
+	OutcomeNoReading                    // the set reads nothing, as its Sonarr line returns null
+	OutcomeRefused                      // the name was not read; Refusal says why
+)
+
+// String returns the outcome in snake_case for a log field.
+func (o Outcome) String() string {
+	switch o {
+	case OutcomeRead:
+		return "read"
+	case OutcomeNoReading:
+		return "no_reading"
+	case OutcomeRefused:
+		return "refused"
+	}
+	return "none"
+}
+
+// ReadReason is why a name was refused.
+type ReadReason uint8
+
+// The refusals. Each fails safe: a refused name has no facts at all.
+const (
+	ReasonLength   ReadReason = iota + 1 // over MaxNameLen bytes, or a rewrite grew it past the working cap
+	ReasonUTF8                           // not valid UTF-8
+	ReasonRune                           // a rune the set cannot read the way its Sonarr line does
+	ReasonBudget                         // the set's time budget ran out
+	ReasonCanceled                       // ctx was done
+)
+
+// String returns the reason in snake_case for a log field.
+func (r ReadReason) String() string {
+	switch r {
+	case ReasonLength:
+		return "length"
+	case ReasonUTF8:
+		return "utf8"
+	case ReasonRune:
+		return "rune"
+	case ReasonBudget:
+		return "budget"
+	case ReasonCanceled:
+		return "canceled"
+	}
+	return "none"
+}
+
+// MaxNameLen is the longest name, in bytes, that Read reads.
+const MaxNameLen = 512
+
+// SetReading is what one set reads in one name.
+type SetReading struct {
+	Commit   string    // the Sonarr commit the set's table was generated from
+	Prefix   Text      // the bracketed subgroup prefix, from the first matching rule's captures
+	CRC      Text      // the trailing CRC hash, the same way
+	Readings []Reading // every rule that matched the simple title, in rule order
+	Set      Set
+	Outcome  Outcome
+	Refusal  ReadReason // OutcomeRefused only
+}
+
+// Reading is one rule's matches and the set's decode of them.
+type Reading struct {
+	Captures []Token // every named capture of every match, match by match, in group order
+	Title    Text    // the series title as the decode makes it
+	TitleKey string  // the set's CleanSeriesTitle of Title.Value
+	Info     Info    // Accepted only: the set's own reading, never this package's verdict
+	Rule     int     // index in the set's ReportTitleRegex
+	Line     int     // the rule's donor line at Commit
+	Chosen   bool    // the reading the set's Sonarr line returns; true on at most one Reading
+	Accepted bool    // the set's decode returned a reading for this rule's matches
+}
+
+// Capture names a pattern group.
+type Capture uint8
+
+// The groups the sets' rules capture.
+const (
+	CaptureTitle Capture = iota + 1
+	CaptureSeason
+	CaptureEpisode
+	CaptureAbsolute
+	CaptureSubgroup
+	CaptureHash
+	CaptureSpecial
+	CaptureExtras
+	CaptureAirYear
+	CaptureAirMonth
+	CaptureAirDay
+	CaptureAirDate
+	CaptureAmbiguousAirMonth
+	CaptureAmbiguousAirDay
+	CaptureShortAirMonth
+	CaptureTitleYear
+	CaptureSplitEpisode
+	CaptureSeasonPart
+	CapturePart
+	CaptureEpisodeCount
+)
+
+// groupCaptures maps each reported group name to its Capture, in the order
+// Captures lists them; every other group a set's rules hold is in
+// unreportedGroups.
+var groupCaptures = []struct {
+	name    string
+	capture Capture
+	number  bool
+}{
+	{"title", CaptureTitle, false},
+	{"season", CaptureSeason, true},
+	{"episode", CaptureEpisode, true},
+	{"absoluteepisode", CaptureAbsolute, true},
+	{"subgroup", CaptureSubgroup, false},
+	{"hash", CaptureHash, false},
+	{"special", CaptureSpecial, false},
+	{"extras", CaptureExtras, false},
+	{"airyear", CaptureAirYear, true},
+	{"airmonth", CaptureAirMonth, true},
+	{"airday", CaptureAirDay, true},
+	{"airdate", CaptureAirDate, false},
+	{"ambiguousairmonth", CaptureAmbiguousAirMonth, true},
+	{"ambiguousairday", CaptureAmbiguousAirDay, true},
+	{"shortairmonth", CaptureShortAirMonth, false},
+	{"titleyear", CaptureTitleYear, true},
+	{"splitepisode", CaptureSplitEpisode, false},
+	{"seasonpart", CaptureSeasonPart, true},
+	{"part", CapturePart, true},
+	{"episodecount", CaptureEpisodeCount, true},
+}
+
+// unreportedGroups are groups a set's rules hold that are no fact: sep is the
+// date separator a backreference repeats.
+var unreportedGroups = map[string]string{"sep": "sep"}
+
+// Token is one capture of one match.
+type Token struct {
+	Raw     string // the capture's working text
+	Number  Number // numeric captures only
+	Span    Span   // the capture itself
+	Marker  Span   // numbers only: the prefix plus the number (S02, E05, 1x05, Episode 3)
+	Capture Capture
+	Form    Form // numbers only
+}
+
+// Number is a numeric capture's value as the set's decode reads it.
+type Number struct {
+	Decimal string // a decimal as written (07.5); empty for an integer
+	Int     int
+	OK      bool // false: the decode does not read it as a number
+}
+
+// Form is how a number is written, read from the runes before it.
+type Form uint8
+
+// The forms of a number.
+const (
+	FormSPrefix Form = iota + 1 // S02
+	FormEPrefix                 // E05, EP05
+	FormWord                    // Season 2, Episode 5
+	FormX                       // 1x05
+	FormDash                    // " - 05"
+	FormBracket                 // [05]
+	FormHash                    // #05
+	FormTilde                   // 01~12
+	FormBare                    // 05 after a separator
+	FormOther
+)
+
+// Range is a first..last range as written, never expanded.
+type Range struct {
+	First, Last int
+	OK          bool // false: the reading states none
+}
+
+// Origin says whether a Span holds valid offsets.
+type Origin uint8
+
+// The origins of a span.
+const (
+	OriginGiven     Origin = iota + 1 // Start and End are byte offsets in the name as given
+	OriginRewritten                   // the text was rewritten, so it has no offsets in the name
+	OriginNone                        // absent
+)
+
+// Span is a byte range [Start, End) in the name as given, when Origin is
+// OriginGiven.
+type Span struct {
+	Start, End int
+	Origin     Origin
+}
+
+// Text is a value with its span.
+type Text struct {
+	Value string
+	Span  Span
+}
+
+// Info is the set's own reading for one rule: the fields of its Sonarr line's
+// ParsedEpisodeInfo that the reading fills.
+type Info struct {
+	AirDate         string   // yyyy-MM-dd, for a daily reading
+	SpecialAbsolute []string // decimals as written (07.5)
+	ReleaseHash     Text
+	Subgroup        Text
+	Seasons         Range // v5's SeasonNumbers; OK false on v4
+	Episodes        Range
+	Absolute        Range
+	Season          int
+	DailyPart       int
+	SeasonPart      int
+	FullSeason      bool
+	PartialSeason   bool
+	MultiSeason     bool
+	SeasonExtra     bool
+	Special         bool
+	SplitEpisode    bool
+	MiniSeries      bool
+	Daily           bool
+	AbsoluteNumbers bool
+	PossibleSpecial bool
+}
+
+// Read reads name with set. ctx bounds the call and should carry a deadline;
+// a match in flight can overrun it by about 200 ms (one engine call's timeout
+// plus the engine's clock tick). A set this package does not carry reads as
+// the zero SetReading.
+func Read(ctx context.Context, set Set, name string) SetReading {
+	port, ok := ports[set]
+	if !ok {
+		return SetReading{}
+	}
+	out := SetReading{Set: set, Commit: port.commit()}
+	if reason, refused := guard(name); refused {
+		out.Outcome, out.Refusal = OutcomeRefused, reason
+		return out
+	}
+	c := newClock(ctx)
+	r, err := port.read(c, name)
+	if err == nil {
+		err = c.check()
+	}
+	if err != nil {
+		out.Outcome, out.Refusal = OutcomeRefused, refusalOf(err)
+		return out
+	}
+	r.Set, r.Commit = set, out.Commit
+	return r
+}
+
+// porter is one set's port.
+type porter interface {
+	commit() string
+	read(c *clock, name string) (SetReading, error)
+}
+
+var ports = map[Set]porter{
+	SetSonarrV4: sonarrV4{},
+}
+
+func guard(name string) (ReadReason, bool) {
+	switch {
+	case len(name) > MaxNameLen:
+		return ReasonLength, true
+	case !utf8.ValidString(name):
+		return ReasonUTF8, true
+	}
+	for _, r := range name {
+		if refusedRune(r) {
+			return ReasonRune, true
+		}
+	}
+	return 0, false
+}
+
+// errRune ends a reading where a rune would make it differ from the set's
+// Sonarr line at a step the up-front guard cannot see.
+var errRune = errors.New("rune")
+
+func refusalOf(err error) ReadReason {
+	switch {
+	case errors.Is(err, errCanceled):
+		return ReasonCanceled
+	case errors.Is(err, errLength):
+		return ReasonLength
+	case errors.Is(err, errRune):
+		return ReasonRune
+	}
+	return ReasonBudget
+}

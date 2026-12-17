@@ -1,0 +1,295 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 cplieger
+
+package episode
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"time"
+	"unicode/utf8"
+
+	"github.com/dlclark/regexp2/v2"
+)
+
+// origin is where one working rune came from: the byte range [start, end) in
+// the name as given, or start -1 when a rewrite inserted it.
+type origin struct{ start, end int32 }
+
+var inserted = origin{start: -1, end: -1}
+
+// text is the working text: its runes and each rune's origin.
+type text struct {
+	runes []rune
+	from  []origin
+}
+
+func newText(name string) text {
+	t := text{runes: make([]rune, 0, len(name)), from: make([]origin, 0, len(name))}
+	for i, r := range name {
+		t.runes = append(t.runes, r)
+		t.from = append(t.from, origin{start: int32(i), end: int32(i + utf8.RuneLen(r))})
+	}
+	return t
+}
+
+func (t text) String() string { return string(t.runes) }
+
+func (t text) len() int { return len(t.runes) }
+
+func (t text) slice(i, j int) text { return text{runes: t.runes[i:j], from: t.from[i:j]} }
+
+// span is the byte range of runes [i, j) when their origins form one forward,
+// adjacent interval of the name with none inserted (the splice contract).
+func (t text) span(i, j int) Span {
+	if i == j {
+		return t.boundary(i)
+	}
+	start, end := t.from[i].start, t.from[i].end
+	if start < 0 {
+		return Span{Origin: OriginRewritten}
+	}
+	for k := i + 1; k < j; k++ {
+		if t.from[k].start != end {
+			return Span{Origin: OriginRewritten}
+		}
+		end = t.from[k].end
+	}
+	return Span{Origin: OriginGiven, Start: int(start), End: int(end)}
+}
+
+// boundary gives an empty capture at rune i a span only when the source
+// boundary there is unique: the runes on both sides abut in the name, or one
+// side is the text's edge and the other side is given.
+func (t text) boundary(i int) Span {
+	var left, right int32 = -1, -1
+	if i > 0 {
+		left = t.from[i-1].end
+	}
+	if i < len(t.from) {
+		right = t.from[i].start
+	}
+	switch {
+	case i > 0 && i < len(t.from) && left >= 0 && left == right,
+		i == 0 && right >= 0,
+		i == len(t.from) && left >= 0:
+		at := max(left, right)
+		return Span{Origin: OriginGiven, Start: int(at), End: int(at)}
+	}
+	return Span{Origin: OriginRewritten}
+}
+
+// builder assembles a rewritten text.
+type builder struct{ t text }
+
+func (b *builder) copy(src text, i, j int) {
+	b.t.runes = append(b.t.runes, src.runes[i:j]...)
+	b.t.from = append(b.t.from, src.from[i:j]...)
+}
+
+func (b *builder) insert(rs []rune) {
+	b.t.runes = append(b.t.runes, rs...)
+	for range rs {
+		b.t.from = append(b.t.from, inserted)
+	}
+}
+
+// errBudget and errCanceled end a set's reading as a refusal.
+var (
+	errBudget   = errors.New("budget")
+	errCanceled = errors.New("canceled")
+	errLength   = errors.New("length")
+)
+
+// maxWorkingRunes caps the working text; a rewrite past it refuses the name.
+const maxWorkingRunes = 1024
+
+// clock bounds one set's reading: the caller's ctx and the set's own budget.
+type clock struct {
+	ctx      context.Context
+	deadline time.Time
+}
+
+// setBudget bounds one set's engine time on one name.
+const setBudget = 250 * time.Millisecond
+
+func newClock(ctx context.Context) *clock {
+	return &clock{ctx: ctx, deadline: time.Now().Add(setBudget)}
+}
+
+// check is called before and after every engine call.
+func (c *clock) check() error {
+	if c.ctx.Err() != nil {
+		return errCanceled
+	}
+	if time.Now().After(c.deadline) {
+		return errBudget
+	}
+	return nil
+}
+
+// engineErr maps an engine error (a match timeout) to a refusal.
+func engineErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	return errBudget
+}
+
+// match is one engine match with its groups, in working-text runes.
+type match struct {
+	m *regexp2.Match
+}
+
+func (m match) group(name string) *regexp2.Group { return m.m.GroupByName(name) }
+
+// matches runs re over t and returns every match, left to right, as .NET's
+// Matches does.
+func (c *clock) matches(re *regex, t text) ([]match, error) {
+	var out []match
+	if err := c.check(); err != nil {
+		return nil, err
+	}
+	m, err := re.re.FindRunesMatch(t.runes)
+	for {
+		if err != nil {
+			return nil, engineErr(err)
+		}
+		if err := c.check(); err != nil {
+			return nil, err
+		}
+		if m == nil {
+			return out, nil
+		}
+		out = append(out, match{m: m})
+		m, err = re.re.FindNextMatch(m)
+	}
+}
+
+// first returns .NET's Match: the first match, or none.
+func (c *clock) first(re *regex, t text) (match, bool, error) {
+	if err := c.check(); err != nil {
+		return match{}, false, err
+	}
+	m, err := re.re.FindRunesMatch(t.runes)
+	if err != nil {
+		return match{}, false, engineErr(err)
+	}
+	if err := c.check(); err != nil {
+		return match{}, false, err
+	}
+	return match{m: m}, m != nil, nil
+}
+
+func (c *clock) isMatch(re *regex, t text) (bool, error) {
+	_, ok, err := c.first(re, t)
+	return ok, err
+}
+
+// replace is .NET's Regex.Replace(input, template), keeping each rune's origin:
+// template literals are inserted, a group reference copies the group's last
+// capture with its origins.
+func (c *clock) replace(re *regex, t text) (text, bool, error) {
+	return c.replaceFunc(re, t, func(b *builder, m match) {
+		for _, p := range re.tmpl {
+			if p.group < 0 {
+				b.insert(p.lit)
+				continue
+			}
+			g := m.m.GroupByNumber(p.group)
+			if g != nil && len(g.Captures) > 0 {
+				b.copy(t, g.RuneIndex, g.RuneIndex+g.RuneLength)
+			}
+		}
+	})
+}
+
+// replaceFunc is .NET's Regex.Replace(input, evaluator): each match is
+// replaced by what emit writes. It reports whether any match was found.
+func (c *clock) replaceFunc(re *regex, t text, emit func(*builder, match)) (text, bool, error) {
+	ms, err := c.matches(re, t)
+	if err != nil || len(ms) == 0 {
+		return t, false, err
+	}
+	var b builder
+	at := 0
+	for _, m := range ms {
+		b.copy(t, at, m.m.RuneIndex)
+		emit(&b, m)
+		at = m.m.RuneIndex + m.m.RuneLength
+		if b.t.len() > maxWorkingRunes {
+			return t, false, errLength
+		}
+	}
+	b.copy(t, at, t.len())
+	if b.t.len() > maxWorkingRunes {
+		return t, false, errLength
+	}
+	return b.t, true, nil
+}
+
+// keep copies a match's own runes, the evaluator that returns m.Value.
+func keep(t text) func(*builder, match) {
+	return func(b *builder, m match) { b.copy(t, m.m.RuneIndex, m.m.RuneIndex+m.m.RuneLength) }
+}
+
+// replaceRunes is string.Replace for one rune with another, rune for rune.
+func replaceRunes(t text, old, new rune) text {
+	if !slices.Contains(t.runes, old) {
+		return t
+	}
+	out := text{runes: slices.Clone(t.runes), from: t.from}
+	for i, r := range out.runes {
+		if r == old {
+			out.runes[i] = new
+		}
+	}
+	return out
+}
+
+// replaceAll is string.Replace(old, new) with an ordinal search; each
+// occurrence is rebuilt by build from the occurrence's runes.
+func replaceAll(t text, old []rune, build func(b *builder, occ text)) text {
+	if len(old) == 0 {
+		return t
+	}
+	var b builder
+	at, found := 0, false
+	for i := 0; i+len(old) <= t.len(); {
+		if !slices.Equal(t.runes[i:i+len(old)], old) {
+			i++
+			continue
+		}
+		found = true
+		b.copy(t, at, i)
+		build(&b, t.slice(i, i+len(old)))
+		i += len(old)
+		at = i
+	}
+	if !found {
+		return t
+	}
+	b.copy(t, at, t.len())
+	return b.t
+}
+
+// reverse reverses the first n runes and keeps the rest, origins permuted.
+func reverse(t text, n int) text {
+	out := text{runes: slices.Clone(t.runes), from: slices.Clone(t.from)}
+	slices.Reverse(out.runes[:n])
+	slices.Reverse(out.from[:n])
+	return out
+}
+
+// trimRune is string.Trim(r): it drops r from both ends.
+func trimRune(t text, r rune) text {
+	i, j := 0, t.len()
+	for i < j && t.runes[i] == r {
+		i++
+	}
+	for j > i && t.runes[j-1] == r {
+		j--
+	}
+	return t.slice(i, j)
+}

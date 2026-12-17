@@ -1,0 +1,228 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 cplieger
+
+package episode
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"flag"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/cplieger/arrapi/v4/releasename/upstream/episode/internal/extract"
+)
+
+var update = flag.Bool("update", false, "rewrite the generated tables from testdata")
+
+// tableSpec says which donor declaration fills which table field.
+type tableSpec struct {
+	set    string // testdata folder
+	goFile string
+	goVar  string
+	header []string
+	fields []extract.Field
+}
+
+var v4Spec = tableSpec{
+	set:    "sonarr-v4",
+	goFile: "sonarr_v4_rules.go",
+	goVar:  "sonarrV4Table",
+	header: []string{
+		"SPDX-License-Identifier: GPL-3.0-or-later AND GPL-3.0-only",
+		"SPDX-FileCopyrightText: 2026 cplieger",
+		"SPDX-FileCopyrightText: Sonarr contributors",
+		"",
+		"The patterns, replacement templates and fixed arrays below are copied as",
+		"written from Sonarr's Parser.cs, QualityParser.cs and MediaFileExtensions.cs",
+		"(testdata/sonarr-v4, manifest.json) by the extraction in internal/extract.",
+	},
+	fields: []extract.Field{
+		{Go: "preSubstitution", File: "Parser.cs", Decl: "PreSubstitutionRegex", Shape: extract.Many},
+		{Go: "reportTitle", File: "Parser.cs", Decl: "ReportTitleRegex", Shape: extract.Many},
+		{Go: "rejectHashed", File: "Parser.cs", Decl: "RejectHashedReleasesRegexes", Shape: extract.Many},
+		{Go: "seasonFolder", File: "Parser.cs", Decl: "SeasonFolderRegexes", Shape: extract.Many},
+		{Go: "reversedTitle", File: "Parser.cs", Decl: "ReversedTitleRegex", Shape: extract.One},
+		{Go: "normalize", File: "Parser.cs", Decl: "NormalizeRegex", Shape: extract.One},
+		{Go: "percent", File: "Parser.cs", Decl: "PercentRegex", Shape: extract.One},
+		{Go: "fileExtension", File: "Parser.cs", Decl: "FileExtensionRegex", Shape: extract.One},
+		{Go: "simpleTitle", File: "Parser.cs", Decl: "SimpleTitleRegex", Shape: extract.One},
+		{Go: "websitePrefix", File: "Parser.cs", Decl: "WebsitePrefixRegex", Shape: extract.One},
+		{Go: "websitePostfix", File: "Parser.cs", Decl: "WebsitePostfixRegex", Shape: extract.One},
+		{Go: "sixDigitAirDate", File: "Parser.cs", Decl: "SixDigitAirDateRegex", Shape: extract.One},
+		{Go: "cleanTorrentSuffix", File: "Parser.cs", Decl: "CleanTorrentSuffixRegex", Shape: extract.One},
+		{Go: "cleanQualityBrackets", File: "Parser.cs", Decl: "CleanQualityBracketsRegex", Shape: extract.One},
+		{Go: "yearInTitle", File: "Parser.cs", Decl: "YearInTitleRegex", Shape: extract.One},
+		{Go: "requestInfo", File: "Parser.cs", Decl: "RequestInfoRegex", Shape: extract.One},
+		{Go: "numbers", File: "Parser.cs", Decl: "Numbers", Shape: extract.Strings},
+		{Go: "qualityVersion", File: "QualityParser.cs", Decl: "VersionRegex", Shape: extract.One},
+		{Go: "qualityRawHD", File: "QualityParser.cs", Decl: "RawHDRegex", Shape: extract.One},
+		{Go: "qualitySource", File: "QualityParser.cs", Decl: "SourceRegex", Shape: extract.One},
+		{Go: "qualityResolution", File: "QualityParser.cs", Decl: "ResolutionRegex", Shape: extract.One},
+		{Go: "qualityAltResolution", File: "QualityParser.cs", Decl: "AlternativeResolutionRegex", Shape: extract.One},
+		{Go: "qualityCodec", File: "QualityParser.cs", Decl: "CodecRegex", Shape: extract.One},
+		{Go: "qualityOtherSource", File: "QualityParser.cs", Decl: "OtherSourceRegex", Shape: extract.One},
+		{Go: "qualityAnimeBluray", File: "QualityParser.cs", Decl: "AnimeBlurayRegex", Shape: extract.One},
+		{Go: "qualityAnimeWebDL", File: "QualityParser.cs", Decl: "AnimeWebDlRegex", Shape: extract.One},
+		{Go: "mediaExtensions", File: "MediaFileExtensions.cs", Decl: "FileExtensions", Shape: extract.Strings},
+	},
+}
+
+// manifest records each donor file of a set at its commit.
+type manifest struct {
+	Commit string                  `json:"commit"`
+	Files  map[string]manifestFile `json:"files"`
+}
+
+type manifestFile struct {
+	Path   string `json:"path"`   // the file's path in Sonarr's repository
+	SHA256 string `json:"sha256"` // of the copy here, line endings normalized to LF
+}
+
+func readManifest(t *testing.T, set string) manifest {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("testdata", set, "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m manifest
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+// TestRuleTables regenerates each set's table from its donor files and fails
+// on any byte difference; go test -run TestRuleTables -update rewrites it.
+func TestRuleTables(t *testing.T) {
+	for _, spec := range []tableSpec{v4Spec} {
+		t.Run(spec.set, func(t *testing.T) {
+			m := readManifest(t, spec.set)
+			decls := map[string]map[string]extract.Decl{}
+			for _, f := range spec.fields {
+				if decls[f.File] != nil {
+					continue
+				}
+				src, err := os.ReadFile(filepath.Join("testdata", spec.set, f.File))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if decls[f.File], err = extract.Parse(src); err != nil {
+					t.Fatalf("%s: %v", f.File, err)
+				}
+			}
+			got, err := extract.Render(extract.Table{
+				Var: spec.goVar, Commit: m.Commit, Header: spec.header, Fields: spec.fields, Decls: decls,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if *update {
+				if err := os.WriteFile(spec.goFile, got, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			want, err := os.ReadFile(spec.goFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(got, want) {
+				t.Errorf("%s is stale: run go test -run TestRuleTables -update", spec.goFile)
+			}
+		})
+	}
+}
+
+// TestDonorManifest fails when a donor file changes or appears without its
+// manifest line, so a donor change is never taken without regenerating the
+// table and re-reading the port.
+func TestDonorManifest(t *testing.T) {
+	for _, set := range []string{"sonarr-v4"} {
+		t.Run(set, func(t *testing.T) {
+			m := readManifest(t, set)
+			if len(m.Commit) != 40 {
+				t.Fatalf("commit %q is not a full SHA", m.Commit)
+			}
+			entries, err := os.ReadDir(filepath.Join("testdata", set))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var donors []string
+			for _, e := range entries {
+				n := e.Name()
+				if strings.HasSuffix(n, ".cs") || n == "LICENSE.md" {
+					donors = append(donors, n)
+				}
+			}
+			var listed []string
+			for n := range m.Files {
+				listed = append(listed, n)
+			}
+			slices.Sort(donors)
+			slices.Sort(listed)
+			if !slices.Equal(donors, listed) {
+				t.Fatalf("donor files %v, manifest lists %v", donors, listed)
+			}
+			for n, f := range m.Files {
+				b, err := os.ReadFile(filepath.Join("testdata", set, n))
+				if err != nil {
+					t.Fatal(err)
+				}
+				sum := sha256.Sum256(b)
+				if got := hex.EncodeToString(sum[:]); got != f.SHA256 {
+					t.Errorf("%s: sha256 %s, manifest %s", n, got, f.SHA256)
+				}
+			}
+		})
+	}
+}
+
+// tablePatterns is every pattern of one table.
+func tablePatterns(tbl *table) []pattern {
+	return slices.Concat(tbl.preSubstitution, tbl.reportTitle, tbl.rejectHashed, tbl.seasonFolder, []pattern{
+		tbl.reversedTitle, tbl.normalize, tbl.percent, tbl.fileExtension, tbl.simpleTitle,
+		tbl.websitePrefix, tbl.websitePostfix, tbl.sixDigitAirDate, tbl.cleanTorrentSuffix,
+		tbl.cleanQualityBrackets, tbl.yearInTitle, tbl.requestInfo, tbl.qualityVersion,
+		tbl.qualityRawHD, tbl.qualitySource, tbl.qualityResolution, tbl.qualityAltResolution,
+		tbl.qualityCodec, tbl.qualityOtherSource, tbl.qualityAnimeBluray, tbl.qualityAnimeWebDL,
+	})
+}
+
+// allPatterns is every pattern of every set.
+func allPatterns() []pattern { return tablePatterns(&sonarrV4Table) }
+
+// TestTablesCompile compiles every pattern and template of every set, so a
+// template naming a group its pattern lacks fails here and not at a read.
+func TestTablesCompile(t *testing.T) {
+	for _, p := range allPatterns() {
+		if _, err := compile(p); err != nil {
+			t.Errorf("%v", err)
+		}
+	}
+}
+
+// TestReportedGroups pins that every named group in a set's rules is either
+// a Capture or listed as unreported.
+func TestReportedGroups(t *testing.T) {
+	known := map[string]bool{}
+	for _, gc := range groupCaptures {
+		known[gc.name] = true
+	}
+	for _, p := range sonarrV4Table.reportTitle {
+		r := mustCompile(p)
+		for _, name := range r.re.GetGroupNames() {
+			if name == "" || (name[0] >= '0' && name[0] <= '9') {
+				continue
+			}
+			if !known[name] && unreportedGroups[name] == "" {
+				t.Errorf("sonarr-v4 line %d: group %q is neither a Capture nor unreported", p.line, name)
+			}
+		}
+	}
+}
