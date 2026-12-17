@@ -9,13 +9,17 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"flag"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cplieger/arrapi/v4/releasename/upstream/episode/internal/extract"
+	"github.com/dlclark/regexp2/v2"
 )
 
 var update = flag.Bool("update", false, "rewrite the generated tables from testdata")
@@ -69,6 +73,7 @@ var v4Spec = tableSpec{
 		{Go: "qualityOtherSource", File: "QualityParser.cs", Decl: "OtherSourceRegex", Shape: extract.One},
 		{Go: "qualityAnimeBluray", File: "QualityParser.cs", Decl: "AnimeBlurayRegex", Shape: extract.One},
 		{Go: "qualityAnimeWebDL", File: "QualityParser.cs", Decl: "AnimeWebDlRegex", Shape: extract.One},
+		{Go: "qualityRemux", File: "QualityParser.cs", Decl: "RemuxRegex", Shape: extract.One},
 		{Go: "mediaExtensions", File: "MediaFileExtensions.cs", Decl: "FileExtensions", Shape: extract.Strings},
 	},
 }
@@ -191,6 +196,7 @@ func tablePatterns(tbl *table) []pattern {
 		tbl.cleanQualityBrackets, tbl.yearInTitle, tbl.requestInfo, tbl.qualityVersion,
 		tbl.qualityRawHD, tbl.qualitySource, tbl.qualityResolution, tbl.qualityAltResolution,
 		tbl.qualityCodec, tbl.qualityOtherSource, tbl.qualityAnimeBluray, tbl.qualityAnimeWebDL,
+		tbl.qualityRemux,
 	})
 }
 
@@ -223,6 +229,44 @@ func TestReportedGroups(t *testing.T) {
 			if !known[name] && unreportedGroups[name] == "" {
 				t.Errorf("sonarr-v4 line %d: group %q is neither a Capture nor unreported", p.line, name)
 			}
+		}
+	}
+}
+
+// TestProductionTimeouts: every pattern the v4 port runs is compiled with
+// matchTimeout.
+func TestProductionTimeouts(t *testing.T) {
+	var check func(what string, v reflect.Value)
+	check = func(what string, v reflect.Value) {
+		switch {
+		case v.Type() == reflect.TypeFor[*regex]():
+			re := v.Elem()
+			if got := time.Duration(re.FieldByName("re").Elem().FieldByName("MatchTimeout").Int()); got != matchTimeout {
+				t.Errorf("%s (line %d): timeout %v, want %v", what, re.FieldByName("line").Int(), got, matchTimeout)
+			}
+		case v.Kind() == reflect.Slice && v.Type().Elem() == reflect.TypeFor[*regex]():
+			for i := range v.Len() {
+				check(fmt.Sprintf("%s[%d]", what, i), v.Index(i))
+			}
+		case v.Kind() == reflect.Struct:
+			for i := range v.NumField() {
+				check(what+"."+v.Type().Field(i).Name, v.Field(i))
+			}
+		}
+	}
+	check("v4", reflect.ValueOf(v4()).Elem())
+}
+
+// TestParseTemplate: a $N reference is the whole digit run, as in .NET; a
+// group the pattern lacks is refused.
+func TestParseTemplate(t *testing.T) {
+	re := regexp2.MustCompile(`(x)`, regexp2.None)
+	if got, err := parseTemplate(re, "a$1$$b"); err != nil || len(got) != 3 || got[1].group != 1 || string(got[2].lit) != "$b" {
+		t.Errorf("a$1$$b: %+v, %v", got, err)
+	}
+	for _, tmpl := range []string{"$10", "$2", "${y}"} {
+		if _, err := parseTemplate(re, tmpl); err == nil {
+			t.Errorf("%s: accepted", tmpl)
 		}
 	}
 }

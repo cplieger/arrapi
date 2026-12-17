@@ -17,6 +17,14 @@
       "path": "src/NzbDrone.Core/Parser/Parser.cs",
       "sha256": "75bf052cdb9beede3c1814c653a70a8d627c218c08cd30ca66bc91d2907d158e"
     },
+    "Quality.cs": {
+      "path": "src/NzbDrone.Core/Qualities/Quality.cs",
+      "sha256": "8ee20b2e04bbb898621a4e7d6786d0fcecf557341b7937ab62c1f0c9896cf621"
+    },
+    "QualityFinder.cs": {
+      "path": "src/NzbDrone.Core/Qualities/QualityFinder.cs",
+      "sha256": "fd7ab7a2a6714c6d12026fbe3342694dffb4be368f209bb6ae2961cd93a82835"
+    },
     "QualityParser.cs": {
       "path": "src/NzbDrone.Core/Parser/QualityParser.cs",
       "sha256": "f4dabd9ae1da15d0d2af9a92c04b504d2329f9cb029b884542193a8eb1a7e391"

@@ -6,6 +6,7 @@ package episode
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -42,5 +43,25 @@ func TestCleanSeriesTitle(t *testing.T) {
 		if err != nil || got != want {
 			t.Errorf("CleanSeriesTitle(%q) = %q, %v; want %q", in, got, err, want)
 		}
+	}
+}
+
+// TestQualityKnown pins ParseQualityName's Unknown for a remux at 360p, 540p
+// or 576p (QualityFinder has no BlurayRaw quality at 480), and that
+// CleanQualityBrackets keeps such a bracket.
+func TestQualityKnown(t *testing.T) {
+	v := v4()
+	c := newClock(t.Context(), 0)
+	for name, want := range map[string]bool{
+		"360p Remux": false, "540p Remux": false, "576p Remux": false, "576p BD Remux": true,
+		"480p Remux": true, "720p Remux": true, "360p": true, "1080p Remux": true, "BluRay 360p Remux": true,
+	} {
+		if got, err := v.quality.known(c, name); err != nil || got != want {
+			t.Errorf("known(%q) = %v, %v; want %v", name, got, err, want)
+		}
+	}
+	simple, err := v.simplify(c, newText("Show - 05 [360p Remux]"))
+	if err != nil || !strings.Contains(simple.String(), "[360p Remux]") {
+		t.Errorf("simple title %q, %v; want the remux bracket kept", simple.String(), err)
 	}
 }

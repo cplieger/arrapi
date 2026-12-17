@@ -3,11 +3,11 @@
 
 // Package episode reads the season and episode facts in a release name the
 // way a given Sonarr line reads them: every rule of the line's
-// ReportTitleRegex that matches, what each captures with its byte span in
-// the name as given, the line's own decode of each, and which reading the
-// line returns. It runs Sonarr's patterns as written in regexp2 and ports
-// Sonarr's C# line by line, quirks included. It decides nothing: a consumer
-// applies its own policy to the facts of the set it targets.
+// ReportTitleRegex that matches, each reported capture in group order with
+// its byte span when the name as given holds it unchanged, the line's own
+// decode of each, and which reading the line returns. It runs Sonarr's
+// patterns as written in regexp2 and ports Sonarr's C# line by line, quirks
+// included. It decides nothing: a consumer applies its own policy.
 //
 // A name a set cannot read the way its Sonarr line does is refused with a
 // ReadReason, never guessed: over MaxNameLen bytes, invalid UTF-8, a rune the

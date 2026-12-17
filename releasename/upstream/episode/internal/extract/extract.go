@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 )
 
 // Regex is one constructor call: a Regex, or a RegexReplace when Replacement
@@ -125,11 +126,7 @@ func (p *parser) initializer() (Decl, error) {
 		p.pos++
 	}
 	if p.at(kindPunct, "[") { // new[] { ... } or new T[] { ... }
-		p.pos++
-		if err := p.expect(kindPunct, "]"); err != nil {
-			return Decl{}, err
-		}
-		return p.arrayBody()
+		return p.array(typ)
 	}
 	if typ != "" && typ != typeRegex && typ != typeRegexReplace {
 		return Decl{}, fmt.Errorf("unsupported constructor %s", typ)
@@ -139,14 +136,35 @@ func (p *parser) initializer() (Decl, error) {
 		return Decl{}, err
 	}
 	if typ == "" && p.at(kindPunct, "{") { // a target-typed dictionary
-		keys, derr := p.dictionaryBody()
-		return Decl{Strings: keys}, derr
+		return p.dictionary(args)
 	}
 	r, err := regexFromArgs(args)
 	if err == nil && typ != "" && (r.Replacement != nil) != (typ == typeRegexReplace) {
 		err = fmt.Errorf("%s with %d arguments", typ, len(args))
 	}
 	return Decl{Regexes: []Regex{r}}, err
+}
+
+// array reads [] { ... } after new or new T, checking T against the items.
+func (p *parser) array(typ string) (Decl, error) {
+	p.pos++
+	if err := p.expect(kindPunct, "]"); err != nil {
+		return Decl{}, err
+	}
+	d, err := p.arrayBody()
+	if err != nil {
+		return d, err
+	}
+	return d, arrayType(typ, d)
+}
+
+// dictionary reads a target-typed dictionary's { ... } after its arguments.
+func (p *parser) dictionary(args []arg) (Decl, error) {
+	if len(args) != 1 || argText(args[0]) != ordinalIgnoreCase {
+		return Decl{}, errors.New("a dictionary needs exactly the " + ordinalIgnoreCase + " argument")
+	}
+	keys, err := p.dictionaryBody()
+	return Decl{Strings: keys}, err
 }
 
 // arrayBody reads { item, item, ... } where every item is a constructor or
@@ -220,6 +238,31 @@ func (p *parser) dictionaryBody() ([]string, error) {
 }
 
 type arg []token
+
+// ordinalIgnoreCase is the one dictionary comparer the table can express:
+// its keys are read lower-cased.
+const ordinalIgnoreCase = "StringComparer.OrdinalIgnoreCase"
+
+func argText(a arg) string {
+	var b strings.Builder
+	for _, t := range a {
+		b.WriteString(t.text)
+	}
+	return b.String()
+}
+
+// arrayType checks an array's declared element type against its items.
+func arrayType(typ string, d Decl) error {
+	switch {
+	case typ == "":
+	case typ == "string" && d.Regexes == nil:
+	case typ == typeRegex && d.Strings == nil && !slices.ContainsFunc(d.Regexes, func(r Regex) bool { return r.Replacement != nil }):
+	case typ == typeRegexReplace && d.Strings == nil && !slices.ContainsFunc(d.Regexes, func(r Regex) bool { return r.Replacement == nil }):
+	default:
+		return fmt.Errorf("unsupported array of %s", typ)
+	}
+	return nil
+}
 
 // args reads a parenthesised, comma-separated argument list.
 func (p *parser) args() ([]arg, error) {

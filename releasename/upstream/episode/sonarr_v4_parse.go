@@ -104,7 +104,7 @@ func (p sonarrV4) read(c *clock, name string) (SetReading, error) {
 	if err != nil {
 		return SetReading{}, err
 	}
-	return v.readRules(c, simple, releaseTitle, title)
+	return v.readRules(c, &titles{given: title, release: releaseTitle, simple: simple})
 }
 
 // reverseTitle is ParseTitle's reversed-name step: the name without its
@@ -117,7 +117,7 @@ func (v *v4Rules) reverseTitle(c *clock, title text) (text, error) {
 	var b builder
 	b.copy(reverse(wo, wo.len()), 0, wo.len())
 	b.copy(title, min(wo.len(), title.len()), title.len())
-	return b.t, nil
+	return b.text()
 }
 
 func (v *v4Rules) simplify(c *clock, releaseTitle text) (text, error) {
@@ -166,7 +166,7 @@ func (v *v4Rules) simplify(c *clock, releaseTitle text) (text, error) {
 		b.copy(occ, year, year+month)
 		b.insert([]rune("."))
 		b.copy(occ, year+month, occ.len())
-	}), nil
+	})
 }
 
 func (v *v4Rules) validateBeforeParsing(c *clock, title text) (bool, error) {
@@ -200,6 +200,11 @@ func (v *v4Rules) removeFileExtension(c *clock, t text) (text, error) {
 	return out, err
 }
 
+// titles are the texts ParseTitle reads: the name as given (reversed if it
+// was), the release title after the extension and pre-substitutions, and
+// the simple title the rules match.
+type titles struct{ given, release, simple text }
+
 // decoded is one rule's decode: ParseMatchCollection's result, or why none.
 type decoded struct {
 	err           error // errThrow or errInvalidDate: the decode threw
@@ -208,11 +213,11 @@ type decoded struct {
 	accepted      bool
 }
 
-func (v *v4Rules) readRules(c *clock, simple, releaseTitle, title text) (SetReading, error) {
+func (v *v4Rules) readRules(c *clock, ts *titles) (SetReading, error) {
 	out := SetReading{Outcome: OutcomeNoReading}
 	choosing := true
 	for i, re := range v.reportTitle {
-		r, d, ms, err := v.reading(c, i, re, simple, releaseTitle)
+		r, d, ms, err := v.reading(c, i, re, ts)
 		if err != nil {
 			return SetReading{}, err
 		}
@@ -220,11 +225,11 @@ func (v *v4Rules) readRules(c *clock, simple, releaseTitle, title text) (SetRead
 			continue
 		}
 		if len(out.Readings) == 0 {
-			out.Prefix = textOf(groupText(simple, ms[0], "subgroup"))
-			out.CRC = releaseHash(simple, ms[0])
+			out.Subgroup = textOf(groupText(ts.simple, ms[0], "subgroup"))
+			out.CRC = releaseHash(ts.simple, ms[0])
 		}
 		if choosing {
-			if choosing, err = v.choose(c, &r, &d, title, simple, ms[0]); err != nil {
+			if choosing, err = v.choose(c, &r, &d, ts, ms[0]); err != nil {
 				return SetReading{}, err
 			}
 		}
@@ -240,30 +245,30 @@ func (v *v4Rules) readRules(c *clock, simple, releaseTitle, title text) (SetRead
 // choice is still open. Sonarr returns the first accepted decode, and any
 // throw ends its parse, so either ends the choice; an accepted decode is
 // chosen when its post-steps do not throw.
-func (v *v4Rules) choose(c *clock, r *Reading, d *decoded, title, simple text, m0 match) (bool, error) {
+func (v *v4Rules) choose(c *clock, r *Reading, d *decoded, ts *titles, m0 match) (bool, error) {
 	switch {
 	case d.err != nil:
 		return false, nil
 	case !d.accepted:
 		return true, nil
 	}
-	chosen, err := v.postSteps(c, &r.Info, d.releaseTokens, title, simple, m0, r.Title.Value)
+	chosen, err := v.postSteps(c, &r.Info, d.releaseTokens, ts, m0, r.Title.Value)
 	r.Chosen = chosen
 	return false, err
 }
 
 // reading runs rule i and decodes its matches into its Reading; no matches
 // is no Reading.
-func (v *v4Rules) reading(c *clock, i int, re *regex, simple, releaseTitle text) (Reading, decoded, []match, error) {
-	ms, err := c.matches(re, simple)
+func (v *v4Rules) reading(c *clock, i int, re *regex, ts *titles) (Reading, decoded, []match, error) {
+	ms, err := c.matches(re, ts.simple)
 	if err != nil || len(ms) == 0 {
 		return Reading{}, decoded{}, nil, err
 	}
-	seriesName, err := v.seriesName(c, simple, ms[0])
+	seriesName, err := v.seriesName(c, ts.simple, ms[0])
 	if err != nil {
 		return Reading{}, decoded{}, nil, err
 	}
-	d, err := v.parseMatchCollection(c, ms, releaseTitle, seriesName)
+	d, err := v.parseMatchCollection(c, ms, ts, seriesName)
 	if err != nil {
 		return Reading{}, decoded{}, nil, err
 	}
@@ -272,7 +277,7 @@ func (v *v4Rules) reading(c *clock, i int, re *regex, simple, releaseTitle text)
 		return Reading{}, decoded{}, nil, err
 	}
 	r := Reading{
-		Rule: i, Line: re.line, Accepted: d.accepted, Captures: v.tokens(simple, ms),
+		Rule: i, Line: re.line, Accepted: d.accepted, Captures: v.tokens(ts.simple, ms),
 		Title: textOf(seriesName), TitleKey: key,
 	}
 	if d.accepted {
@@ -284,7 +289,7 @@ func (v *v4Rules) reading(c *clock, i int, re *regex, simple, releaseTitle text)
 // postSteps runs what ParseTitle does after an accepted decode: the Special
 // override, ParseQuality's conversions, the subgroup and the hash. It reports
 // false when a step throws, which ends Sonarr's parse with no result.
-func (v *v4Rules) postSteps(c *clock, info *Info, releaseTokens, title, simple text, m0 match, seriesTitle string) (bool, error) {
+func (v *v4Rules) postSteps(c *clock, info *Info, releaseTokens text, ts *titles, m0 match, seriesTitle string) (bool, error) {
 	if info.FullSeason {
 		special, err := containsIgnoreCase(releaseTokens, "special")
 		if err != nil {
@@ -295,14 +300,14 @@ func (v *v4Rules) postSteps(c *clock, info *Info, releaseTokens, title, simple t
 			info.PossibleSpecial = possibleSpecialFor(info, seriesTitle)
 		}
 	}
-	if err := v.quality.parseQuality(c, title.String()); err != nil {
+	if err := v.quality.parseQuality(c, ts.given.String()); err != nil {
 		if errors.Is(err, errThrow) {
 			return false, nil
 		}
 		return false, err
 	}
-	info.Subgroup = textOf(groupText(simple, m0, "subgroup"))
-	info.ReleaseHash = releaseHash(simple, m0)
+	info.Subgroup = textOf(groupText(ts.simple, m0, "subgroup"))
+	info.ReleaseHash = releaseHash(ts.simple, m0)
 	return true, nil
 }
 
@@ -332,7 +337,7 @@ const (
 	stepNull             // ParseMatchCollection returns null
 )
 
-func (v *v4Rules) parseMatchCollection(c *clock, ms []match, releaseTitle, seriesName text) (decoded, error) {
+func (v *v4Rules) parseMatchCollection(c *clock, ms []match, ts *titles, seriesName text) (decoded, error) {
 	m0 := ms[0]
 	airYear, _ := tryParseInt32(groupString(m0, "airyear"))
 	d := decode{last: endIndex(m0, "title")}
@@ -346,9 +351,9 @@ func (v *v4Rules) parseMatchCollection(c *clock, ms []match, releaseTitle, serie
 	if out, done, ferr := ended(st, err); done {
 		return out, ferr
 	}
-	tokens := releaseTitle
-	if d.last < releaseTitle.len() {
-		tokens = releaseTitle.slice(d.last, releaseTitle.len())
+	tokens := ts.release
+	if d.last < ts.release.len() {
+		tokens = ts.release.slice(d.last, ts.release.len())
 	}
 	if out, done, ferr := ended(stepOn, v.seriesTitleInfo(c, seriesName)); done {
 		return out, ferr
@@ -384,7 +389,6 @@ func (v *v4Rules) decodeNumbers(d *decode, ms []match) (step, error) {
 	return stepOn, nil
 }
 
-// decodeMatch is one pass of the loop over the matches.
 func (v *v4Rules) decodeMatch(d *decode, m, m0 match) (step, error) {
 	ep, abs := captures(m, "episode"), captures(m, "absoluteepisode")
 	if st, err := v.decodeEpisodes(d, m, ep); st != stepOn || err != nil {
@@ -521,22 +525,24 @@ func (v *v4Rules) decodeDaily(d *decode, m0 match, year int) error {
 	return err
 }
 
-// airDate is the daily branch's date up to the result.
+// airDate is the daily branch's date up to the result. DateTime holds a
+// calendar date with no zone, so dates are built and compared in UTC; only
+// today's date comes from the local clock.
 func airDate(m0 match, year int) (string, error) {
 	month, day, err := monthDay(m0)
 	if err != nil {
 		return "", err
 	}
-	date := time.Date(year, time.Month(month), day, 0, 0, 0, 0, time.Local)
+	date := time.Date(year, time.Month(month), day, 0, 0, 0, 0, time.UTC)
 	if year > 9999 || month < 1 || month > 12 || day < 1 || date.Day() != day || int(date.Month()) != month {
 		return "", errInvalidDate
 	}
 	t := now()
-	tomorrow := time.Date(t.Year(), t.Month(), t.Day()+1, 0, 0, 0, 0, time.Local)
+	tomorrow := time.Date(t.Year(), t.Month(), t.Day()+1, 0, 0, 0, 0, time.UTC)
 	if date.After(tomorrow) {
 		return "", errInvalidDate
 	}
-	if date.Before(time.Date(1970, 1, 1, 0, 0, 0, 0, time.Local)) && isNullOrWhiteSpace(groupString(m0, "titleyear")) {
+	if date.Before(time.Date(1970, 1, 1, 0, 0, 0, 0, time.UTC)) && isNullOrWhiteSpace(groupString(m0, "titleyear")) {
 		return "", errInvalidDate
 	}
 	return date.Format(time.DateOnly), nil
@@ -653,7 +659,7 @@ func possibleSpecialFor(info *Info, seriesTitle string) bool {
 func releaseHash(simple text, m0 match) Text {
 	h := groupText(simple, m0, "hash")
 	if !success(m0, "hash") {
-		return Text{Span: Span{Origin: OriginNone}}
+		return Text{}
 	}
 	i, j := 0, h.len()
 	isBracket := func(r rune) bool { return r == '[' || r == ']' || r == '(' || r == ')' }
@@ -665,7 +671,7 @@ func releaseHash(simple text, m0 match) Text {
 	}
 	kept := h.slice(i, j)
 	if kept.String() == "1280x720" {
-		return Text{Span: Span{Origin: OriginNone}}
+		return Text{}
 	}
 	return textOf(kept)
 }

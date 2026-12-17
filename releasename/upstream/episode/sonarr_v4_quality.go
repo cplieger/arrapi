@@ -3,7 +3,8 @@
 // SPDX-FileCopyrightText: Sonarr contributors
 //
 // Modified by cplieger on 17 Dec 2026: ported to Go from Sonarr v4.0.20.3014
-// (commit cab419ad): QualityParser.cs, listed in THIRD_PARTY_NOTICES.md.
+// (commit cab419ad): QualityParser.cs and QualityFinder.cs, listed in
+// THIRD_PARTY_NOTICES.md.
 
 package episode
 
@@ -15,6 +16,7 @@ import (
 type qualityRules struct {
 	version, rawHD, source, resolution, altResolution *regex
 	codec, otherSource, animeBluray, animeWebDL       *regex
+	remux                                             *regex
 }
 
 func compileQuality(t *table, timeout time.Duration) qualityRules {
@@ -28,13 +30,14 @@ func compileQuality(t *table, timeout time.Duration) qualityRules {
 		otherSource:   mustCompile(t.qualityOtherSource, timeout),
 		animeBluray:   mustCompile(t.qualityAnimeBluray, timeout),
 		animeWebDL:    mustCompile(t.qualityAnimeWebDL, timeout),
+		remux:         mustCompile(t.qualityRemux, timeout),
 	}
 }
 
 // parseQuality is ParseQuality as far as it can throw: ParseQualityName's
 // modifiers convert VersionRegex's version capture with Convert.ToInt32,
 // which throws on a digit that is not ASCII.
-func (q qualityRules) parseQuality(c *clock, name string) error {
+func (q *qualityRules) parseQuality(c *clock, name string) error {
 	if isNullOrWhiteSpace(name) {
 		return nil
 	}
@@ -48,7 +51,7 @@ func normalizedQualityName(name string) string {
 // modifiers is ParseQualityModifiers' throw sites. Its ProperRegex and
 // RepackRegex branches convert the same capture again, so the first
 // conversion decides.
-func (q qualityRules) modifiers(c *clock, normalized string) error {
+func (q *qualityRules) modifiers(c *clock, normalized string) error {
 	m, ok, err := c.first(q.version, newText(normalized))
 	if err != nil || !ok {
 		return err
@@ -57,19 +60,27 @@ func (q qualityRules) modifiers(c *clock, normalized string) error {
 	return err
 }
 
-// known is ParseQualityName(name).Quality != Unknown. Every branch that
-// returns before the last one returns a known quality, except the remux
-// branch at 360p, 540p and 576p, which falls through to the resolution branch
-// and is known there; so the quality is known when any branch's test holds.
-// The extension lookups never decide it here: the caller passes a bracketed
-// name, whose extension never ends a known one.
-func (q qualityRules) known(c *clock, name string) (bool, error) {
-	normalized := normalizedQualityName(name)
+// known is ParseQualityName(bracket).Quality != Unknown for the text inside
+// a bracket, which ends in no file extension, so the extension lookups never
+// decide it. Every branch returns a known quality except one: a remux at
+// 360p, 540p or 576p with no source match reaches the resolution branch,
+// where QualityFinder has no BlurayRaw quality at 480 (QualityParser.cs:486).
+// So the quality is known when any other branch's test holds.
+func (q *qualityRules) known(c *clock, bracket string) (bool, error) {
+	normalized := normalizedQualityName(bracket)
 	if err := q.modifiers(c, normalized); err != nil {
 		return false, err
 	}
 	t := newText(normalized)
-	for _, re := range []*regex{q.rawHD, q.source, q.resolution, q.altResolution, q.animeBluray, q.animeWebDL, q.otherSource} {
+	for _, re := range []*regex{q.rawHD, q.source} {
+		if ok, err := c.isMatch(re, t); err != nil || ok {
+			return ok, err
+		}
+	}
+	if low, err := q.lowRemux(c, t); err != nil || low {
+		return false, err
+	}
+	for _, re := range []*regex{q.resolution, q.altResolution, q.animeBluray, q.animeWebDL, q.otherSource} {
 		if ok, err := c.isMatch(re, t); err != nil || ok {
 			return ok, err
 		}
@@ -78,14 +89,36 @@ func (q qualityRules) known(c *clock, name string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if ok && success(m, "x264") {
-		return true, nil
-	}
+	return ok && success(m, "x264") || knownSize(normalized), nil
+}
+
+// knownSize is ParseQualityName's last tests, on the frame size written out.
+func knownSize(normalized string) bool {
 	lower := strings.ToLower(normalized)
 	return strings.Contains(normalized, "848x480") ||
 		strings.Contains(lower, "1280x720") ||
 		strings.Contains(lower, "1920x1080") ||
 		strings.Contains(lower, "bluray720p") ||
 		strings.Contains(lower, "bluray1080p") ||
-		strings.Contains(lower, "bluray2160p"), nil
+		strings.Contains(lower, "bluray2160p")
+}
+
+// lowRemux reports a remux whose resolution is 360p, 540p or 576p and that
+// neither anime rule reads, for a name with no raw-HD or source match.
+func (q *qualityRules) lowRemux(c *clock, t text) (bool, error) {
+	m, ok, err := c.first(q.resolution, t)
+	if err != nil || !ok || !lowResolution(m) {
+		return false, err
+	}
+	for _, re := range []*regex{q.animeBluray, q.animeWebDL} {
+		if ok, err := c.isMatch(re, t); err != nil || ok {
+			return false, err
+		}
+	}
+	return c.isMatch(q.remux, t)
+}
+
+// lowResolution is ParseResolution's 360p, 540p or 576p.
+func lowResolution(m match) bool {
+	return success(m, "R360p") || success(m, "R540p") || success(m, "R576p")
 }

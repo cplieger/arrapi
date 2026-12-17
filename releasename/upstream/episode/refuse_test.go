@@ -62,17 +62,18 @@ func caseRelatives(r rune) []rune {
 // Sonarr v4 runs on (.NET 7 moved to 14.0.0: dotnet/runtime#44423).
 const unicodeNET6 = "13.0.0"
 
-// computeRefusals lists the BMP runes the engines can read differently: a
-// rune unassigned in unicodeNET6 or with a case relative that is (Go's tables
-// are newer); for each letter a pattern can match, a rune regexp2/v2's
-// IgnoreCase pairs with it beyond its plain case pair, one in its fold orbit
-// beyond that pair, or one lower-case equal that regexp2/v2 does not pair;
-// U+0130 and U+0131 (culture folds); U+200C and U+200D (in regexp2/v2's \w
-// only). It probes each letter alone, not .NET's classes or ranges.
+// computeRefusals lists the BMP runes the engines can read differently: one
+// unassigned in unicodeNET6 or cased with one that is; per pattern letter, a
+// rune regexp2/v2's IgnoreCase pairs with it beyond its plain case pair, one
+// in its fold orbit beyond that pair, or a lower-case equal it does not pair;
+// U+0130 and U+0131 (culture folds); U+200C and U+200D (\w in regexp2/v2
+// only); U+1734, Mn in unicodeNET6 and Mc in Go's tables, the one class change
+// among L, Mn, Nd, Pc, Zs and White_Space (against Go 1.20's tables.go). It
+// probes each letter alone, not .NET's classes or ranges.
 func computeRefusals(t *testing.T) []rune {
 	assigned := rangetable.Assigned(unicodeNET6)
 	unassigned := func(r rune) bool { return !unicode.Is(assigned, r) }
-	set := map[rune]bool{0x130: true, 0x131: true, 0x200C: true, 0x200D: true}
+	set := map[rune]bool{0x130: true, 0x131: true, 0x200C: true, 0x200D: true, 0x1734: true}
 	var cased []rune
 	for r := rune(0); r <= 0xFFFF; r++ {
 		rel := caseRelatives(r)
@@ -158,7 +159,7 @@ func TestRefusalTable(t *testing.T) {
 // unassigned in unicodeNET6 or cased with one, and the runes a name commonly
 // holds that must stay readable.
 func TestRefusedRune(t *testing.T) {
-	for _, r := range []rune{'\u017f', '\u212a', '\u0130', '\u0131', '\u200c', '\u200d', '\U0001F600', '\u1c89', '\u0264', '\u019b', '\ua7cb', '\u0378', '\ufffe'} {
+	for _, r := range []rune{'\u017f', '\u212a', '\u0130', '\u0131', '\u200c', '\u200d', '\U0001F600', '\u1c89', '\u0264', '\u019b', '\ua7cb', '\u0378', '\ufffe', '\u1734'} {
 		if !refusedRune(r) {
 			t.Errorf("U+%04X %q is read; want refused", r, r)
 		}
@@ -171,7 +172,7 @@ func TestRefusedRune(t *testing.T) {
 }
 
 // TestDigitRanges pins what digitValue relies on, against the Unicode name
-// list: every range of Go's Nd table has stride 1, and each rune in it is
+// list: every BMP range of Go's Nd table has stride 1, and each rune in it is
 // named "... DIGIT <value>".
 func TestDigitRanges(t *testing.T) {
 	words := []string{"ZERO", "ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX", "SEVEN", "EIGHT", "NINE"}
@@ -190,8 +191,5 @@ func TestDigitRanges(t *testing.T) {
 	}
 	for _, rg := range unicode.Nd.R16 {
 		check(rune(rg.Lo), rune(rg.Hi), uint32(rg.Stride))
-	}
-	for _, rg := range unicode.Nd.R32 {
-		check(rune(rg.Lo), rune(rg.Hi), rg.Stride)
 	}
 }

@@ -28,7 +28,7 @@ const donor = "using System;\n" + // line 1
 	"            new (@\"two\", RegexOptions.IgnorePatternWhitespace)\n" +
 	"        };\n" + // line 15
 	"    private static readonly string[] Numbers = new[] { \"zero\", \"one\" };\n" +
-	"    private static readonly Dictionary<string, int> Map = new() { { \"a\", 1 }, { \"b\", 2 } };\n" +
+	"    private static readonly Dictionary<string, int> Map = new(StringComparer.OrdinalIgnoreCase) { { \"a\", 1 }, { \"b\", 2 } };\n" +
 	"}\n"
 
 func TestParse(t *testing.T) {
@@ -79,6 +79,11 @@ func TestParseRefuses(t *testing.T) {
 		"declared twice":    `static readonly Regex R = new Regex(@"x"); static readonly Regex R = new Regex(@"y");`,
 		"unknown escape":    `static readonly Regex R = new Regex("\q");`,
 		"mixed array items": `static readonly string[] R = new[] { "a", new Regex(@"b") };`,
+		"derived array":     `static readonly Regex[] R = new DerivedRegex[] { new Regex(@"b") };`,
+		"string array type": `static readonly Regex[] R = new string[] { new Regex(@"b") };`,
+		"replace array":     `static readonly Regex[] R = new RegexReplace[] { new Regex(@"b") };`,
+		"seeded dictionary": `static readonly Dictionary<string, int> R = new (Existing) { { "a", 1 } };`,
+		"no comparer":       `static readonly Dictionary<string, int> R = new () { { "a", 1 } };`,
 	} {
 		if _, err := Parse([]byte(src)); err == nil {
 			t.Errorf("%s: Parse accepted %s", name, src)

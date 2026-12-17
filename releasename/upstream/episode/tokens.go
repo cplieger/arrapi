@@ -7,10 +7,8 @@ import (
 	"slices"
 	"strings"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/dlclark/regexp2/v2"
-	"golang.org/x/text/unicode/norm"
 )
 
 // captures is Groups[name].Captures; none for a group the pattern lacks.
@@ -80,7 +78,7 @@ func (v *v4Rules) tokens(t text, ms []match) []Token {
 				}
 				if gc.number {
 					tok.Number = v.number(gc.capture, tok.Raw)
-					tok.Form, tok.Marker = form(t, gc.capture, c.RuneIndex, c.RuneIndex+c.RuneLength)
+					tok.Form, tok.Marker = form(t, m, gc.capture, c.RuneIndex, c.RuneIndex+c.RuneLength)
 				}
 				out = append(out, tok)
 			}
@@ -117,102 +115,148 @@ var wordMarkers = []string{
 	"episode", "episodio", "ep", "part", "vol", "se", "afl", "cap", "of",
 }
 
-// form reads how the number at runes [i, j) is written, and the marker span
-// from its prefix to its end.
-func form(t text, c Capture, i, j int) (Form, Span) {
-	if f, start, ok := prefixForm(t.runes, c, i); ok {
-		return f, t.span(start, j)
-	}
+// form reads how the number at runes [i, j) of match m is written, and its
+// marker span, from the tail of its lead: the match's runes after its last
+// reported capture that ends at or before i (or after the match start).
+func form(t text, m match, c Capture, i, j int) (Form, Span) {
+	lo, season := leadStart(m, i, j)
 	rs := t.runes
-	k := i
-	for k > 0 && strings.ContainsRune("-._ ", rs[k-1]) {
-		k--
+	l, w := tailWord(rs, lo, i)
+	word := strings.ToLower(string(rs[l:w]))
+	if w < i {
+		if f, ok := symbolForm(rs[w]); ok {
+			return f, t.span(w, j)
+		}
+	} else if f, ok := prefixForm(word, c); ok {
+		if f == FormX && l == lo && season.RuneLength > 0 {
+			return f, t.span(season.RuneIndex, j)
+		}
+		return f, t.span(l, j)
 	}
-	w := k
-	for w > 0 && unicode.IsLetter(rs[w-1]) {
+	if slices.Contains(wordMarkers, word) {
+		return FormWord, t.span(l, j)
+	}
+	return separatorForm(rs, lo, i), t.span(i, j)
+}
+
+// leadStart is where the lead of the number at runes [i, j) of m starts: the
+// end of m's last reported capture that ends at or before i, or m's start.
+// season is that capture when it is a season.
+func leadStart(m match, i, j int) (lo int, season regexp2.Capture) {
+	lo = m.m.RuneIndex
+	for _, gc := range groupCaptures {
+		for _, k := range captures(m, gc.name) {
+			end := k.RuneIndex + k.RuneLength
+			if end > i || end <= lo || k.RuneIndex == i && end == j {
+				continue
+			}
+			lo, season = end, regexp2.Capture{}
+			if gc.capture == CaptureSeason {
+				season = k
+			}
+		}
+	}
+	return lo, season
+}
+
+// tailWord is the letters [l, w) that end runes [lo, i), before at most one
+// non-word rune, the one separator the rules allow after a marker word.
+func tailWord(rs []rune, lo, i int) (l, w int) {
+	w = i
+	if w > lo && !unicode.IsLetter(rs[w-1]) && !unicode.IsDigit(rs[w-1]) {
 		w--
 	}
-	switch {
-	case w < k && slices.Contains(wordMarkers, strings.ToLower(string(rs[w:k]))):
-		return FormWord, t.span(w, j)
-	case k < i && slices.Contains(rs[k:i], '-'):
-		return FormDash, t.span(i, j)
-	case i == 0 || k < i:
-		return FormBare, t.span(i, j)
+	l = w
+	for l > lo && unicode.IsLetter(rs[l-1]) {
+		l--
 	}
-	return FormOther, t.span(i, j)
+	return l, w
 }
 
-// prefixForm reads a one- or two-rune prefix right before the number at i.
-func prefixForm(rs []rune, c Capture, i int) (Form, int, bool) {
-	at := func(k int) rune {
-		if k < 0 || k >= len(rs) {
-			return 0
-		}
-		return unicode.ToLower(rs[k])
+// prefixForm is the form after a letter prefix that abuts the number.
+func prefixForm(word string, c Capture) (Form, bool) {
+	switch {
+	case word == "s" && c == CaptureSeason:
+		return FormSPrefix, true
+	case word == "e", word == "ep", word == "ee":
+		return FormEPrefix, true
+	case word == "x":
+		return FormX, true
 	}
-	switch p := at(i - 1); {
-	case p == 's' && c == CaptureSeason:
-		return FormSPrefix, i - 1, true
-	case p == 'p' && at(i-2) == 'e':
-		return FormEPrefix, i - 2, true
-	case p == 'e':
-		return FormEPrefix, i - 1, true
-	case p == 'x' && unicode.IsDigit(at(i-2)):
-		k := i - 2
-		for k > 0 && unicode.IsDigit(rs[k-1]) {
-			k--
-		}
-		return FormX, k, true
-	case p == '[':
-		return FormBracket, i - 1, true
-	case p == '#':
-		return FormHash, i - 1, true
-	case p == '~':
-		return FormTilde, i - 1, true
-	}
-	return 0, 0, false
+	return 0, false
 }
+
+// symbolForm is the form after a symbol that abuts the number.
+func symbolForm(r rune) (Form, bool) {
+	switch r {
+	case '[':
+		return FormBracket, true
+	case '#':
+		return FormHash, true
+	case '~':
+		return FormTilde, true
+	}
+	return 0, false
+}
+
+// separatorForm is the form of a number after no marker, from the
+// separators right before it.
+func separatorForm(rs []rune, lo, i int) Form {
+	k := i
+	for k > lo && isSeparator(rs[k-1]) {
+		k--
+	}
+	switch {
+	case k < i && slices.Contains(rs[k:i], '-'):
+		return FormDash
+	case i == 0 || k < i:
+		return FormBare
+	}
+	return FormOther
+}
+
+// isSeparator is one of the separators the rules allow between words.
+func isSeparator(r rune) bool { return strings.ContainsRune("-._ ", r) }
 
 // containsIgnoreCase is Sonarr's ContainsIgnoreCase (IndexOf with
-// InvariantCultureIgnoreCase) for a lower-case ASCII needle. Under ICU that
-// compare ignores control and format characters, matches compatibility forms
-// of a letter and does not end a match inside a letter a combining mark
-// follows. The answer is the plain case-insensitive one only when it agrees
-// with a compare that drops those characters and folds those forms, and no
-// match in either text is followed by a mark; otherwise it refuses the name.
+// InvariantCultureIgnoreCase) for a lower-case ASCII needle, answered with an
+// ASCII case-insensitive search. Sonarr's recorded answers (TestCultureTable)
+// show that search gives ICU's answer when every rune of t is printable ASCII
+// or in cultureRanges and no match touches any other rune; other text refuses
+// the name.
 func containsIgnoreCase(t text, needle string) (bool, error) {
-	plain := strings.ToLower(t.String())
-	folded := strings.ToLower(strings.Map(func(r rune) rune {
-		if unicode.In(r, unicode.Cc, unicode.Cf) {
-			return -1
+	s := t.String()
+	for _, r := range s {
+		if !printable(r) && !inRanges(cultureRanges, r) {
+			return false, errRune
 		}
-		return r
-	}, norm.NFKC.String(t.String())))
-	lenient := strings.Map(func(r rune) rune {
-		if unicode.In(r, unicode.Mn, unicode.Me, unicode.Mc) {
-			return -1
+	}
+	lower := asciiLower(s)
+	found := false
+	for at := 0; at < len(lower); {
+		i := strings.Index(lower[at:], needle)
+		if i < 0 {
+			break
 		}
-		return r
-	}, folded)
-	found := strings.Contains(plain, needle)
-	if found != strings.Contains(lenient, needle) || endsBeforeMark(plain, needle) || endsBeforeMark(folded, needle) {
-		return false, errRune
+		i, j := at+i, at+i+len(needle)
+		if i > 0 && !printable(rune(lower[i-1])) || j < len(lower) && !printable(rune(lower[j])) {
+			return false, errRune
+		}
+		found, at = true, i+1
 	}
 	return found, nil
 }
 
-// endsBeforeMark reports whether a match of needle in s is followed by a
-// combining mark.
-func endsBeforeMark(s, needle string) bool {
-	for at := 0; ; {
-		i := strings.Index(s[at:], needle)
-		if i < 0 {
-			return false
-		}
-		at += i + len(needle)
-		if r, _ := utf8.DecodeRuneInString(s[at:]); unicode.In(r, unicode.Mn, unicode.Me, unicode.Mc) {
-			return true
+// printable reports a printable ASCII rune.
+func printable(r rune) bool { return r >= 0x20 && r <= 0x7E }
+
+// asciiLower lower-cases the ASCII letters of s and keeps every other byte.
+func asciiLower(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + 'a' - 'A'
 		}
 	}
+	return string(b)
 }

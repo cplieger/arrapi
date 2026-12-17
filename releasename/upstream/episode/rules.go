@@ -48,7 +48,7 @@ type table struct {
 
 	qualityVersion, qualityRawHD, qualitySource, qualityResolution pattern
 	qualityAltResolution, qualityCodec, qualityOtherSource         pattern
-	qualityAnimeBluray, qualityAnimeWebDL                          pattern
+	qualityAnimeBluray, qualityAnimeWebDL, qualityRemux            pattern
 }
 
 // regex is a compiled pattern with its parsed replacement template.
@@ -130,8 +130,8 @@ func parseTemplate(re *regexp2.Regexp, t string) ([]piece, error) {
 }
 
 // templateGroup reads the reference after a $: the group it names and the
-// runes it took, or group -1 for $$. A run of digits names the longest
-// prefix that is a group number, as in .NET.
+// runes it took, or group -1 for $$. A run of digits is one group number, as
+// in .NET.
 func templateGroup(re *regexp2.Regexp, rest []rune) (group, n int, err error) {
 	switch {
 	case rest[0] == '$':
@@ -147,16 +147,14 @@ func templateGroup(re *regexp2.Regexp, rest []rune) (group, n int, err error) {
 		}
 		return g, end + 1, nil
 	case rest[0] >= '0' && rest[0] <= '9':
-		group = -1
-		for j := 0; j < len(rest) && rest[j] >= '0' && rest[j] <= '9'; j++ {
-			if g, _ := strconv.Atoi(string(rest[:j+1])); re.GroupNameFromNumber(g) != "" {
-				group, n = g, j+1
-			}
+		for n < len(rest) && rest[n] >= '0' && rest[n] <= '9' {
+			n++
 		}
-		if group < 0 {
-			return 0, 0, fmt.Errorf("no group %c", rest[0])
+		g, err := strconv.Atoi(string(rest[:n]))
+		if err != nil || re.GroupNameFromNumber(g) == "" {
+			return 0, 0, fmt.Errorf("no group %s", string(rest[:n]))
 		}
-		return group, n, nil
+		return g, n, nil
 	}
 	return 0, 0, fmt.Errorf("unsupported $%c", rest[0])
 }

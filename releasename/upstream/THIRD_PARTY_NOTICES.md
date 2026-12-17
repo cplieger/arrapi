@@ -8,9 +8,11 @@
 
 - `sonarr_v4_rules.go`: the patterns, replacement templates and fixed arrays of `src/NzbDrone.Core/Parser/Parser.cs`, `src/NzbDrone.Core/Parser/QualityParser.cs` and `src/NzbDrone.Core/MediaFiles/MediaFileExtensions.cs`, copied as written.
 - `sonarr_v4_parse.go`: a port of `Parser.cs` (ParseTitle, ValidateBeforeParsing, RemoveFileExtension, ParseMatchCollection, GetSeriesTitleInfo, CleanSeriesTitle, GetSubGroup, GetReleaseHash, ParseNumber, ParseDecimal), `src/NzbDrone.Common/Extensions/StringExtensions.cs` (RemoveAccent) and `src/NzbDrone.Core/Parser/Model/ParsedEpisodeInfo.cs` (IsPossibleSpecialEpisode). The port keeps each byte's origin in the name, decodes every rule that matches, and leaves out the language, release group and quality results.
-- `sonarr_v4_quality.go`: a port of `QualityParser.cs` (ParseQuality and ParseQualityName) only as far as what a reading depends on: whether the quality is Unknown, and whether ParseQualityModifiers throws.
-- `testdata/sonarr-v4`: the files above, `RegexReplace.cs` and `LICENSE.md` unchanged (their sha256 in `manifest.json`), and Sonarr's own answers for the test names (`sonarr-v4.tsv`, `sonarr2-v4.tsv`).
-- Test cases taken from Sonarr's `src/NzbDrone.Core.Test/ParserTests` fixtures, in `read_test.go`, `rules_test.go` and `sonarr_v4_parse_test.go`.
+- `sonarr_v4_quality.go`: a port of `QualityParser.cs` (ParseQuality and ParseQualityName) and `src/NzbDrone.Core/Qualities/QualityFinder.cs` (FindBySourceAndResolution) only as far as what a reading depends on: whether the quality is Unknown, and whether ParseQualityModifiers throws.
+- `dotnet.go` and `tokens.go`: written to the behaviour of `Parser.cs`'s ConvertToNumerals and `StringExtensions.cs`'s ContainsIgnoreCase, as the port calls them.
+- `testdata/sonarr-v4`: the files above, `RegexReplace.cs`, `src/NzbDrone.Core/Qualities/Quality.cs` and `LICENSE.md` unchanged (their sha256 in `manifest.json`), and Sonarr's own answers for the test names (`sonarr-v4.tsv`, `sonarr2-v4.tsv`) and for the culture probe names (`culture.tsv`).
+- `testdata/sonarr-v5/culture.tsv`: Sonarr 5.0.0.3119's own answers for the culture probe names, at Sonarr commit 5c6c271fdabaf3f6dda17511672f1f2ad7596ec5.
+- Test cases taken from Sonarr's `src/NzbDrone.Core.Test/ParserTests` fixtures, in `read_test.go` and `sonarr_v4_parse_test.go`.
 
 ```text
                     GNU GENERAL PUBLIC LICENSE

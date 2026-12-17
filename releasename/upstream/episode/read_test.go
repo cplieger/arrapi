@@ -63,6 +63,22 @@ func TestReadDailyPart(t *testing.T) {
 	}
 }
 
+// TestReadDailyDST: a host in a zone whose clocks jumped at midnight on the
+// air date still reads it (America/Sao_Paulo, 4 Nov 2018).
+func TestReadDailyDST(t *testing.T) {
+	zone, err := time.LoadLocation("America/Sao_Paulo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := time.Local
+	time.Local = zone
+	t.Cleanup(func() { time.Local = local })
+	_, rd := mustChoose(t, "Series.Title.2018.11.04.720p.HDTV.x264-Grp")
+	if rd.Info.AirDate != "2018-11-04" {
+		t.Errorf("air date %q, want 2018-11-04", rd.Info.AirDate)
+	}
+}
+
 // TestReadDailyCutoff pins Sonarr v4's cutoff: an air date up to local
 // tomorrow reads, the day after it does not (Parser.cs:1216).
 func TestReadDailyCutoff(t *testing.T) {
@@ -117,10 +133,10 @@ func TestReadSpansRewritten(t *testing.T) {
 	if len(got.Readings) == 0 {
 		t.Fatalf("no reading: outcome %v", got.Outcome)
 	}
-	if got.Prefix.Value != "Grp" || got.Prefix.Span != (Span{Origin: OriginGiven, Start: 1, End: 4}) {
-		t.Errorf("prefix %+v, want Grp at [1,4)", got.Prefix)
+	if got.Subgroup.Value != "Grp" || got.Subgroup.Span != (Span{Origin: OriginGiven, Start: 1, End: 4}) {
+		t.Errorf("subgroup %+v, want Grp at [1,4)", got.Subgroup)
 	}
-	found := false
+	found, inserted := false, false
 	for _, rd := range got.Readings {
 		for _, tok := range rd.Captures {
 			if tok.Raw == "05" {
@@ -129,13 +145,16 @@ func TestReadSpansRewritten(t *testing.T) {
 					t.Errorf("rule %d: %v 05 span %+v, want given [29,31)", rd.Line, tok.Capture, tok.Span)
 				}
 			}
-			if strings.Contains(tok.Raw, "S2") && tok.Span.Origin != OriginRewritten {
-				t.Errorf("rule %d: %v %q holds the inserted S, span %+v", rd.Line, tok.Capture, tok.Raw, tok.Span)
+			if strings.Contains(tok.Raw, "S2") {
+				inserted = true
+				if tok.Span.Origin != OriginRewritten {
+					t.Errorf("rule %d: %v %q holds the inserted S, span %+v", rd.Line, tok.Capture, tok.Raw, tok.Span)
+				}
 			}
 		}
 	}
-	if !found {
-		t.Error("no capture of 05")
+	if !found || !inserted {
+		t.Errorf("capture of 05 %v, capture holding the inserted S %v; want both", found, inserted)
 	}
 }
 
@@ -263,7 +282,7 @@ func TestReadAbsentSpans(t *testing.T) {
 	got, rd := mustChoose(t, "Show.Name.S01E01.720p.HDTV.x264-Grp")
 	none := Span{Origin: OriginNone}
 	for what, sp := range map[string]Span{
-		"prefix": got.Prefix.Span, "crc": got.CRC.Span,
+		"set subgroup": got.Subgroup.Span, "crc": got.CRC.Span,
 		"subgroup": rd.Info.Subgroup.Span, "hash": rd.Info.ReleaseHash.Span,
 	} {
 		if sp != none {
@@ -336,5 +355,119 @@ func TestReadWordMarkers(t *testing.T) {
 func TestReadUnknownSet(t *testing.T) {
 	if got := Read(t.Context(), Set(0), "Show.S01E01"); got.Outcome != 0 || got.Readings != nil {
 		t.Errorf("got %+v, want the zero SetReading", got)
+	}
+}
+
+// TestReadMarkers pins first and repeated markers: an x-form marker starts at
+// the season only when it abuts it, and a marker never reaches into the
+// previous capture.
+func TestReadMarkers(t *testing.T) {
+	for _, tc := range []struct {
+		name, raw, marker string
+		at                int // the raw's occurrence, 0 for the first
+		form              Form
+	}{
+		{"2x04x05.720p.BluRay-FUTV", "04", "2x04", 0, FormX},
+		{"2x04x05.720p.BluRay-FUTV", "05", "x05", 0, FormX},
+		{"Show.1x05x06.720p.HDTV-Grp", "05", "1x05", 0, FormX},
+		{"Show.1x05x06.720p.HDTV-Grp", "06", "x06", 0, FormX},
+		{"[Grp] The Part - 05 [1080p]", "05", "05", 0, FormDash},
+		{"Show.S02EE05.720p.HDTV-Grp", "05", "EE05", 0, FormEPrefix},
+		{"Show.Name.Part:2.720p.HDTV.x264-Grp", "2", "Part:2", 0, FormWord},
+		{"[REQ] S01E05 720p HDTV x264-Grp", "01", "S01", 0, FormSPrefix},
+	} {
+		t.Run(tc.name+"/"+tc.marker, func(t *testing.T) {
+			_, rd := mustChoose(t, tc.name)
+			at := strings.Index(tc.name, tc.marker)
+			want := Span{Origin: OriginGiven, Start: at, End: at + len(tc.marker)}
+			for _, tok := range rd.Captures {
+				if tok.Raw == tc.raw && tok.Marker.Origin != OriginNone {
+					if tok.Marker != want || tok.Form != tc.form {
+						t.Errorf("marker %+v form %v, want %+v %v", tok.Marker, tok.Form, want, tc.form)
+					}
+					return
+				}
+			}
+			t.Errorf("no number %q", tc.raw)
+		})
+	}
+}
+
+// TestReadSubgroupTrailing: the first rule's subgroup is reported where it
+// is, here after the episode (rule line 179).
+func TestReadSubgroupTrailing(t *testing.T) {
+	got, rd := mustChoose(t, "Show.Episode.12.[Group]")
+	want := Text{Value: "Group", Span: Span{Origin: OriginGiven, Start: 17, End: 22}}
+	if rd.Line != 179 || got.Subgroup != want || rd.Info.Subgroup != want {
+		t.Errorf("line %d subgroup %+v, info %+v; want line 179 and %+v", rd.Line, got.Subgroup, rd.Info.Subgroup, want)
+	}
+}
+
+// TestReadTitleRewrittenEmpty: a title RequestInfoRegex deletes whole is
+// empty with no offsets (rule line 295 captures [REQ] as the title).
+func TestReadTitleRewrittenEmpty(t *testing.T) {
+	for _, rd := range Read(t.Context(), SetSonarrV4, "[REQ] S01E05 720p HDTV x264-Grp").Readings {
+		if rd.Line == 295 {
+			if rd.Title != (Text{Span: Span{Origin: OriginRewritten}}) {
+				t.Errorf("title %+v, want empty and rewritten", rd.Title)
+			}
+			return
+		}
+	}
+	t.Error("no reading from rule line 295")
+}
+
+// TestReadCultureRunes: a season pack whose release tokens hold a rune
+// Sonarr's culture compare ignores, or reads as a letter of "special", is
+// refused; one with certified runes reads.
+func TestReadCultureRunes(t *testing.T) {
+	for _, r := range []string{"\u061c", "\u0640", "\u180e", "\u200b"} {
+		got := Read(t.Context(), SetSonarrV4, "Show.S01.Spe"+r+"cial.720p.HDTV.x264-Grp")
+		if got.Outcome != OutcomeRefused || got.Refusal != ReasonRune {
+			t.Errorf("U+%04X: outcome %v %v, want refused rune", []rune(r)[0], got.Outcome, got.Refusal)
+		}
+	}
+	for _, name := range []string{"Show.S01.Specia\u1ddd.720p.HDTV.x264-Grp", "Show.S01.Special\ufe0f.720p.HDTV.x264-Grp"} {
+		if got := Read(t.Context(), SetSonarrV4, name); got.Outcome != OutcomeRefused || got.Refusal != ReasonRune {
+			t.Errorf("%q: outcome %v %v, want refused rune", name, got.Outcome, got.Refusal)
+		}
+	}
+	_, rd := mustChoose(t, "Show.S01.Special.720p.HDTV.x264-Grp")
+	if !rd.Info.Special || rd.Info.FullSeason {
+		t.Errorf("special %v full season %v, want a special", rd.Info.Special, rd.Info.FullSeason)
+	}
+	_, rd = mustChoose(t, "[Grp] \u9032\u6483\u306e\u5de8\u4eba S01 [1080p]")
+	if !rd.Info.FullSeason {
+		t.Errorf("full season %v, want a season pack", rd.Info.FullSeason)
+	}
+}
+
+// TestReplaceAllCap: the six-digit date rewrite refuses a text it grows past
+// maxWorkingRunes, as every other rewrite does.
+func TestReplaceAllCap(t *testing.T) {
+	grow := func(b *builder, occ text) {
+		b.insert([]rune("20"))
+		b.copy(occ, 0, occ.len())
+	}
+	in := newText(strings.Repeat("123456 ", maxWorkingRunes/7))
+	if _, err := replaceAll(in, []rune("123456"), grow); !errors.Is(err, errLength) {
+		t.Errorf("err %v, want errLength", err)
+	}
+	if out, err := replaceAll(newText("a 123456"), []rune("123456"), grow); err != nil || out.String() != "a 20123456" {
+		t.Errorf("got %q, %v; want a 20123456", out.String(), err)
+	}
+}
+
+// TestMatchTimeoutCanceled: a caller deadline that passes during a match
+// that also times out reads as canceled, not as the budget.
+func TestMatchTimeoutCanceled(t *testing.T) {
+	re, err := compile(pattern{expr: `^(a+)+$`}, 100*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Millisecond)
+	defer cancel()
+	if _, err := newClock(ctx, 0).matches(re, newText(strings.Repeat("a", 40)+"!")); !errors.Is(err, errCanceled) {
+		t.Errorf("err %v, want errCanceled", err)
 	}
 }

@@ -193,6 +193,8 @@ var sonarrV4Table = table{
 	qualityAnimeBluray: pattern{line: 61, expr: `bd(?:720|1080|2160)|(?<=[-_. (\[])bd(?=[-_. )\]])`, opts: ignoreCase},
 	// QualityParser.cs AnimeWebDlRegex (line 62)
 	qualityAnimeWebDL: pattern{line: 62, expr: `\[WEB\]|[\[\(]WEB[ .]`, opts: ignoreCase},
+	// QualityParser.cs RemuxRegex (line 66)
+	qualityRemux: pattern{line: 66, expr: `(?:[_. ]|\d{4}p-|\bHybrid-)(?<remux>(?:(BD|UHD)[-_. ]?)?Remux)\b|(?<remux>(?:(BD|UHD)[-_. ]?)?Remux[_. ]\d{4}p)`, opts: ignoreCase},
 	// MediaFileExtensions.cs FileExtensions (line 9)
 	mediaExtensions: []string{".webm", ".m4v", ".3gp", ".nsv", ".ty", ".strm", ".rm", ".rmvb", ".m3u", ".ifo", ".mov", ".qt", ".divx", ".xvid", ".bivx", ".nrg", ".pva", ".wmv", ".asf", ".asx", ".ogm", ".ogv", ".m2v", ".avi", ".bin", ".dat", ".dvr-ms", ".mpg", ".mpeg", ".mp4", ".avc", ".vp3", ".svq3", ".nuv", ".viv", ".dv", ".fli", ".flv", ".wpl", ".img", ".iso", ".vob", ".mkv", ".ts", ".wtv", ".m2ts"},
 }

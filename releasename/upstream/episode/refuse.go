@@ -12,8 +12,13 @@ func refusedRune(r rune) bool {
 	if r > 0xFFFF {
 		return true
 	}
-	i := sort.Search(len(refusedRanges), func(i int) bool { return refusedRanges[i].hi >= r })
-	return i < len(refusedRanges) && refusedRanges[i].lo <= r
+	return inRanges(refusedRanges, r)
+}
+
+// inRanges reports whether r is in one of rs, sorted and disjoint.
+func inRanges(rs []runeRange, r rune) bool {
+	i := sort.Search(len(rs), func(i int) bool { return rs[i].hi >= r })
+	return i < len(rs) && rs[i].lo <= r
 }
 
 type runeRange struct{ lo, hi rune }

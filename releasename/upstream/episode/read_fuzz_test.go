@@ -4,27 +4,34 @@
 package episode
 
 import (
+	"strings"
 	"testing"
 	"unicode/utf8"
 )
 
-// FuzzRead_spans: Read never panics, every given span lies inside the name
-// on rune boundaries and holds as many runes as its working text, an absent
-// span holds no text, and at most one reading is chosen.
+// spanSeeds are FuzzRead_spans' seeds; TestSpanSeeds holds each to a reading.
+var spanSeeds = []string{
+	"Series.Title.S06E01b.Fade.Out.Fade.in.Part.2.1080p.DSNP.WEB-DL.AAC2.0.H.264-FLUX",
+	"[Grp][中文][Show Name S02][05][1080p]",
+	"puorG-462x.VTDH.p027.20E10S.wohS",
+	"One Piece - 1234 [1080p]",
+	"[SubDESU]_Show_One_07_(1280x720_x264-AAC)_[6B7FD717]",
+	"Series.Title.2015.09.07.Part.2.720p.HULU.WEBRip.AAC2.0.H.264-Sonarr",
+	"Show S０１E０２ 1080p",
+	"【Grp】 Show - 05 【1080p】",
+	"Show.1x05x06.720p.HDTV-Grp",
+}
+
+// FuzzRead_spans: Read never panics; every given span lies inside the name
+// on rune boundaries and slices to its working text after the reader's
+// one-to-one substitutions; a given marker ends where its number does; an
+// absent span holds no text; at most one reading is chosen.
 func FuzzRead_spans(f *testing.F) {
-	for _, s := range []string{
-		"Series.Title.S06E01b.Fade.Out.Fade.in.Part.2.1080p.DSNP.WEB-DL.AAC2.0.H.264-FLUX",
-		"[Grp][中文][Show Name S02][05][1080p]",
-		"puorG-462x.VTDH.p027.20E10S.wohS",
-		"One Piece - 1234 [1080p]",
-		"[SubDESU]_Show_One_07_(1280x720_x264-AAC)_[6B7FD717]",
-		"Series.Title.2015.09.07.Part.2.720p.HULU.WEBRip.AAC2.0.H.264-Sonarr",
-		"Show S０１E０２ 1080p",
-		"【Grp】 Show - 05 【1080p】",
-		"Show.S01E05-E99999.720p",
-	} {
+	for _, s := range spanSeeds {
 		f.Add(s)
 	}
+	brackets := strings.NewReplacer("【", "[", "】", "]")
+	title := strings.NewReplacer("【", "[", "】", "]", ".", " ", "_", " ")
 	f.Fuzz(func(t *testing.T, name string) {
 		got := Read(t.Context(), SetSonarrV4, name)
 		inName := func(what string, sp Span) {
@@ -32,7 +39,7 @@ func FuzzRead_spans(f *testing.F) {
 				t.Fatalf("%s span %+v outside %q", what, sp, name)
 			}
 		}
-		check := func(what string, sp Span, raw string) {
+		check := func(what string, sp Span, raw string, sub *strings.Replacer) {
 			switch sp.Origin {
 			case OriginNone:
 				if raw != "" {
@@ -40,25 +47,28 @@ func FuzzRead_spans(f *testing.F) {
 				}
 			case OriginGiven:
 				inName(what, sp)
-				if utf8.RuneCountInString(name[sp.Start:sp.End]) != utf8.RuneCountInString(raw) {
-					t.Fatalf("%s span %+v holds %q, working text %q", what, sp, name[sp.Start:sp.End], raw)
+				if src := sub.Replace(name[sp.Start:sp.End]); src != raw {
+					t.Fatalf("%s span %+v holds %q, working text %q", what, sp, src, raw)
 				}
 			}
 		}
-		check("prefix", got.Prefix.Span, got.Prefix.Value)
-		check("crc", got.CRC.Span, got.CRC.Value)
+		check("subgroup", got.Subgroup.Span, got.Subgroup.Value, brackets)
+		check("crc", got.CRC.Span, got.CRC.Value, brackets)
 		chosenCount := 0
 		for _, rd := range got.Readings {
 			if rd.Chosen {
 				chosenCount++
 			}
-			check("title", rd.Title.Span, rd.Title.Value)
-			check("subgroup", rd.Info.Subgroup.Span, rd.Info.Subgroup.Value)
-			check("hash", rd.Info.ReleaseHash.Span, rd.Info.ReleaseHash.Value)
+			check("title", rd.Title.Span, rd.Title.Value, title)
+			check("subgroup", rd.Info.Subgroup.Span, rd.Info.Subgroup.Value, brackets)
+			check("hash", rd.Info.ReleaseHash.Span, rd.Info.ReleaseHash.Value, brackets)
 			for _, tok := range rd.Captures {
-				check("capture", tok.Span, tok.Raw)
+				check("capture", tok.Span, tok.Raw, brackets)
 				if tok.Marker.Origin == OriginGiven {
 					inName("marker", tok.Marker)
+					if tok.Span.Origin == OriginGiven && (tok.Marker.End != tok.Span.End || tok.Marker.Start > tok.Span.Start) {
+						t.Fatalf("marker %+v does not end with its number %+v", tok.Marker, tok.Span)
+					}
 				}
 			}
 		}
@@ -66,4 +76,13 @@ func FuzzRead_spans(f *testing.F) {
 			t.Fatalf("%d chosen readings, outcome %v", chosenCount, got.Outcome)
 		}
 	})
+}
+
+// TestSpanSeeds: every seed reads, so the fuzz target's checks run on them.
+func TestSpanSeeds(t *testing.T) {
+	for _, s := range spanSeeds {
+		if got := Read(t.Context(), SetSonarrV4, s); got.Outcome != OutcomeRead {
+			t.Errorf("%q: outcome %v %v, want read", s, got.Outcome, got.Refusal)
+		}
+	}
 }

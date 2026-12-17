@@ -93,8 +93,8 @@ const MaxNameLen = 512
 type SetReading struct {
 	Commit   string    // the Sonarr commit the set's table was generated from
 	Readings []Reading // every rule that matched the simple title, in rule order
-	Prefix   Text      // the bracketed subgroup prefix, from the first matching rule's captures
-	CRC      Text      // the trailing CRC hash, the same way
+	Subgroup Text      // the first matching rule's subgroup capture, leading or trailing: its span says where
+	CRC      Text      // the first matching rule's release hash
 	Set      Set
 	Outcome  Outcome
 	Refusal  ReadReason // OutcomeRefused only
@@ -102,7 +102,7 @@ type SetReading struct {
 
 // Reading is one rule's matches and the set's decode of them.
 type Reading struct {
-	Captures []Token // every named capture of every match, match by match, in group order
+	Captures []Token // every reported capture of every match, match by match, in group order
 	Title    Text    // the series title as the decode makes it
 	TitleKey string  // the set's CleanSeriesTitle of Title.Value
 	Info     Info    // Accepted only: the set's own reading, never this package's verdict
@@ -177,8 +177,8 @@ var unreportedGroups = map[string]string{"sep": "sep"}
 type Token struct {
 	Raw     string // the capture's working text
 	Number  Number // numeric captures only
-	Span    Span   // the capture itself
-	Marker  Span   // numbers only: the prefix plus the number (S02, E05, 1x05, Part 2); the number alone for the dash, bare and other forms
+	Span    Span   // the capture in the name; rewritten when a rewrite changed its runes
+	Marker  Span   // numbers only: the prefix plus the number (S02, E05, 1x05, x06 after another episode, Part 2); the number alone for the dash, bare and other forms
 	Capture Capture
 	Form    Form // numbers only
 }
@@ -218,9 +218,9 @@ type Origin uint8
 
 // The origins of a span.
 const (
-	OriginGiven     Origin = iota + 1 // Start and End are byte offsets in the name as given
-	OriginRewritten                   // the text was rewritten, so it has no offsets in the name
-	OriginNone                        // absent
+	OriginNone      Origin = iota // absent
+	OriginGiven                   // Start and End are byte offsets in the name as given
+	OriginRewritten               // the text was rewritten, so it has no offsets in the name
 )
 
 // Span is a byte range [Start, End) in the name as given, when Origin is

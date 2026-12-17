@@ -104,17 +104,13 @@ func convertToNumerals(s string) (string, error) {
 	return b.String(), nil
 }
 
-// digitValue is a decimal digit rune's value: each range of Go's Nd table
-// holds whole runs of zero to nine (TestDigitRanges).
+// digitValue is a decimal digit rune's value. The guard leaves only BMP
+// runes, and each BMP range of Go's Nd table holds whole runs of zero to nine
+// (TestDigitRanges).
 func digitValue(r rune) int {
 	for _, rg := range unicode.Nd.R16 {
 		if lo := rune(rg.Lo); lo <= r && r <= rune(rg.Hi) {
 			return int(r-lo) % 10
-		}
-	}
-	for _, rg := range unicode.Nd.R32 {
-		if lo, hi := int64(rg.Lo), int64(rg.Hi); lo <= int64(r) && int64(r) <= hi {
-			return int(int64(r)-lo) % 10
 		}
 	}
 	return 0
