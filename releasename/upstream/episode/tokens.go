@@ -52,14 +52,6 @@ func endIndex(m match, name string) int {
 	return cs[len(cs)-1].RuneIndex + cs[len(cs)-1].RuneLength
 }
 
-func distinct(xs []int) int {
-	seen := map[int]bool{}
-	for _, x := range xs {
-		seen[x] = true
-	}
-	return len(seen)
-}
-
 func textOf(t text) Text {
 	return Text{Value: t.String(), Span: t.span(0, t.len())}
 }

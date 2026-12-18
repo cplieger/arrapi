@@ -2,8 +2,9 @@
 // SPDX-FileCopyrightText: 2026 cplieger
 // SPDX-FileCopyrightText: Sonarr contributors
 //
-// Modified by cplieger on 17 Dec 2026: ported to Go from Sonarr v4.0.20.3014
-// (commit cab419ad): Parser.cs and helpers, listed in THIRD_PARTY_NOTICES.md.
+// Modified by cplieger on 17 and 18 Dec 2026: ported to Go from Sonarr
+// v4.0.20.3014 (commit cab419ad) and 5.0.0.3119 (commit 5c6c271f): Parser.cs
+// and helpers, listed in THIRD_PARTY_NOTICES.md.
 
 package episode
 
@@ -37,7 +38,8 @@ func (p sonarr) commit() string { return p.tbl.commit }
 var now = time.Now
 
 type rules struct {
-	extensions map[string]bool
+	extensions  map[string]bool
+	shortMonths map[string]int
 
 	preSubstitution, reportTitle, rejectHashed, seasonFolder []*regex
 
@@ -45,8 +47,10 @@ type rules struct {
 	websitePrefix, websitePostfix, sixDigitAirDate, cleanTorrentSuffix *regex
 	cleanQualityBrackets, yearInTitle, requestInfo                     *regex
 
-	quality qualityRules
-	numbers []string
+	seasonTitle seasonTitleRules
+	quality     qualityRules
+	numbers     []string
+	set         Set
 }
 
 func newRules(t *table, timeout time.Duration) *rules {
@@ -70,6 +74,11 @@ func newRules(t *table, timeout time.Duration) *rules {
 		quality:              compileQuality(t, timeout),
 		numbers:              t.numbers,
 		extensions:           map[string]bool{".par2": true, ".nzb": true},
+		shortMonths:          t.shortMonths,
+		set:                  t.set,
+	}
+	if t.set == SetSonarrV5 {
+		r.seasonTitle = compileSeasonTitle(t, timeout)
 	}
 	for _, e := range t.mediaExtensions {
 		r.extensions[strings.ToLower(e)] = true
@@ -77,14 +86,25 @@ func newRules(t *table, timeout time.Duration) *rules {
 	return r
 }
 
-// read is ParseTitle: the rewrite steps, then every rule's decode.
+// read is the set's parse endpoint: ParseTitle (the rewrite steps, then every
+// rule's decode), then on v5 ParseSeasonTitle when ParseTitle reads nothing.
 func (p sonarr) read(c *clock, name string) (SetReading, error) {
 	v := p.compiled()
+	out := SetReading{Outcome: OutcomeNoReading}
 	ts, ok, err := v.titles(c, name)
-	if err != nil || !ok {
-		return SetReading{Outcome: OutcomeNoReading}, err
+	if err == nil && ok {
+		out, err = v.readRules(c, ts)
 	}
-	return v.readRules(c, ts)
+	if err != nil || out.Outcome == OutcomeRead || v.set != SetSonarrV5 {
+		return out, err
+	}
+	r, ok, err := v.parseSeasonTitle(c, name)
+	if err != nil || !ok {
+		return out, err
+	}
+	out.Readings = append(out.Readings, r)
+	out.Outcome = OutcomeRead
+	return out, nil
 }
 
 // titles runs ParseTitle's rewrite steps; ok false is Sonarr's null before
@@ -334,7 +354,7 @@ func (v *rules) seriesName(c *clock, simple text, m0 match) (text, error) {
 	if err != nil {
 		return text{}, err
 	}
-	return trimRune(name, ' '), nil
+	return trimText(name, func(r rune) bool { return r == ' ' }), nil
 }
 
 // decode is ParseMatchCollection's state: the result being built and
@@ -342,7 +362,6 @@ func (v *rules) seriesName(c *clock, simple text, m0 match) (text, error) {
 type decode struct {
 	info               Info
 	last               int
-	season             int // SeasonNumber
 	episodes, absolute int // the lengths of EpisodeNumbers and AbsoluteEpisodeNumbers
 }
 
@@ -357,7 +376,9 @@ const (
 func (v *rules) parseMatchCollection(c *clock, ms []match, ts *titles, seriesName text) (decoded, error) {
 	m0 := ms[0]
 	airYear, _ := tryParseInt32(groupString(m0, "airyear"))
-	d := decode{last: endIndex(m0, "title")}
+	// Both branches start at season 0: v4's SeasonNumber default, v5's
+	// SeasonNumbers = [0].
+	d := decode{last: endIndex(m0, "title"), info: Info{Seasons: []Range{{OK: true}}}}
 	var st step
 	var err error
 	if airYear < 1900 {
@@ -376,7 +397,6 @@ func (v *rules) parseMatchCollection(c *clock, ms []match, ts *titles, seriesNam
 		return out, ferr
 	}
 	d.info.AbsoluteNumbers = d.info.Absolute.OK
-	d.info.Seasons = []Range{{First: d.season, Last: d.season, OK: true}}
 	d.info.PossibleSpecial = possibleSpecialFor(&d.info, seriesName.String())
 	return decoded{info: d.info, releaseTokens: tokens, accepted: true}, nil
 }
@@ -403,7 +423,7 @@ func (v *rules) decodeNumbers(d *decode, ms []match) (step, error) {
 			return st, err
 		}
 	}
-	decodeSeasons(d, m0)
+	v.decodeSeasons(d, m0)
 	return stepOn, nil
 }
 
@@ -416,7 +436,7 @@ func (v *rules) decodeMatch(d *decode, m, m0 match) (step, error) {
 		return st, err
 	}
 	if len(ep) == 0 && len(abs) == 0 {
-		if err := decodeSeason(d, m0); err != nil {
+		if err := v.decodeSeason(d, m0); err != nil {
 			return stepOn, err
 		}
 	}
@@ -428,7 +448,9 @@ func (v *rules) decodeMatch(d *decode, m, m0 match) (step, error) {
 }
 
 // decodeSeasons reads the first match's seasons, or a mini-series' season 1.
-func decodeSeasons(d *decode, m0 match) {
+// MultiSeason is v4's flag on more than one distinct season, and v5's
+// SeasonNumbers.Count > 1, which is the same test.
+func (v *rules) decodeSeasons(d *decode, m0 match) {
 	var seasons []int
 	for _, s := range captures(m0, groupSeason) {
 		if n, ok := tryParseInt32(s.String()); ok {
@@ -436,15 +458,36 @@ func decodeSeasons(d *decode, m0 match) {
 			d.last = max(d.last, s.RuneIndex+s.RuneLength)
 		}
 	}
-	if distinct(seasons) > 1 {
-		d.info.MultiSeason = true
-	}
+	sorted := slices.Compact(slices.Sorted(slices.Values(seasons)))
+	d.info.MultiSeason = len(sorted) > 1
 	switch {
-	case len(seasons) > 0:
-		d.season = seasons[0]
-	case d.absolute == 0 && d.episodes > 0:
-		d.season, d.info.MiniSeries = 1, true
+	case len(seasons) == 0:
+		if d.absolute == 0 && d.episodes > 0 {
+			d.info.Seasons, d.info.MiniSeries = []Range{{First: 1, Last: 1, OK: true}}, true
+		}
+	case v.set == SetSonarrV4:
+		// v4 (Parser.cs:1160) keeps the first season as written; v5
+		// (Parser.cs:1154-1162) the distinct seasons sorted, a pair as every
+		// season from the first to the last.
+		d.info.Seasons = []Range{{First: seasons[0], Last: seasons[0], OK: true}}
+	case len(sorted) == 2:
+		d.info.Seasons = []Range{{First: sorted[0], Last: sorted[1], OK: true}}
+	default:
+		d.info.Seasons = seasonRanges(sorted)
 	}
+}
+
+// seasonRanges coalesces sorted, distinct seasons into ranges.
+func seasonRanges(sorted []int) []Range {
+	var out []Range
+	for _, n := range sorted {
+		if k := len(out) - 1; k >= 0 && out[k].Last+1 == n {
+			out[k].Last = n
+			continue
+		}
+		out = append(out, Range{First: n, Last: n, OK: true})
+	}
+	return out
 }
 
 func (v *rules) decodeEpisodes(d *decode, m match, ep []regexp2.Capture) (step, error) {
@@ -508,27 +551,32 @@ func decodeAbsolute(d *decode, m match, abs []regexp2.Capture) (step, error) {
 }
 
 // decodeSeason reads a match with no episode: an extras pack, a partial
-// season or a full season.
-func decodeSeason(d *decode, m0 match) error {
+// season, a special (v5) or a full season.
+func (v *rules) decodeSeason(d *decode, m0 match) error {
 	if !isNullOrWhiteSpace(groupString(m0, "extras")) {
 		d.info.SeasonExtra = true
 	}
 	part := groupString(m0, groupSeasonPart)
-	if isNullOrWhiteSpace(part) {
+	switch {
+	case !isNullOrWhiteSpace(part):
+		n, err := convertToInt32(part)
+		if err != nil {
+			return err
+		}
+		d.info.SeasonPart, d.info.PartialSeason = n, true
+	case v.set == SetSonarrV5 && success(m0, "special"):
+		// v5 (Parser.cs:1125) reads a special capture here; v4
+		// (Parser.cs:1119-1129) goes on to FullSeason.
+		d.info.Special = true
+	default:
 		d.info.FullSeason = true
-		return nil
 	}
-	n, err := convertToInt32(part)
-	if err != nil {
-		return err
-	}
-	d.info.SeasonPart, d.info.PartialSeason = n, true
 	return nil
 }
 
 // decodeDaily is the daily branch (airYear >= 1900).
 func (v *rules) decodeDaily(d *decode, m0 match, year int) error {
-	date, err := airDate(m0, year)
+	date, err := v.airDate(m0, year)
 	if err != nil {
 		return err
 	}
@@ -546,8 +594,8 @@ func (v *rules) decodeDaily(d *decode, m0 match, year int) error {
 // airDate is the daily branch's date up to the result. DateTime holds a
 // calendar date with no zone, so dates are built and compared in UTC; only
 // today's date comes from the local clock.
-func airDate(m0 match, year int) (string, error) {
-	month, day, err := monthDay(m0)
+func (v *rules) airDate(m0 match, year int) (string, error) {
+	month, day, err := v.monthDay(m0)
 	if err != nil {
 		return "", err
 	}
@@ -555,9 +603,14 @@ func airDate(m0 match, year int) (string, error) {
 	if year > 9999 || month < 1 || month > 12 || day < 1 || date.Day() != day || int(date.Month()) != month {
 		return "", errInvalidDate
 	}
+	// The latest date read is today plus 1 day on v4 (Parser.cs:1216), plus
+	// 14 on v5 (Parser.cs:1230).
+	days := 1
+	if v.set == SetSonarrV5 {
+		days = 14
+	}
 	t := now()
-	tomorrow := time.Date(t.Year(), t.Month(), t.Day()+1, 0, 0, 0, 0, time.UTC)
-	if date.After(tomorrow) {
+	if date.After(time.Date(t.Year(), t.Month(), t.Day()+days, 0, 0, 0, 0, time.UTC)) {
 		return "", errInvalidDate
 	}
 	if date.Before(time.Date(1970, 1, 1, 0, 0, 0, 0, time.UTC)) && isNullOrWhiteSpace(groupString(m0, "titleyear")) {
@@ -567,30 +620,53 @@ func airDate(m0 match, year int) (string, error) {
 }
 
 // monthDay reads the month and day: an ambiguous pair both 12 or less
-// throws, a month over 12 swaps with the day.
-func monthDay(m0 match) (month, day int, err error) {
-	if success(m0, "ambiguousairmonth") && success(m0, "ambiguousairday") {
-		if month, err = convertToInt32(groupString(m0, "ambiguousairmonth")); err != nil {
+// throws; on v5 a month name outside ShortMonths throws; a month over 12
+// swaps with the day, on v4 (Parser.cs:1195) only a numeric month, on v5
+// (Parser.cs:1212) any.
+func (v *rules) monthDay(m0 match) (month, day int, err error) {
+	switch {
+	case success(m0, "ambiguousairmonth") && success(m0, "ambiguousairday"):
+		month, day, err = monthDayInts(m0, "ambiguousairmonth", "ambiguousairday")
+		if err == nil && day <= 12 && month <= 12 {
+			err = errInvalidDate
+		}
+		if err != nil || v.set == SetSonarrV4 {
+			return month, day, err
+		}
+	case v.set == SetSonarrV5 && success(m0, "shortairmonth"):
+		if month, day, err = v.shortMonthDay(m0); err != nil {
 			return 0, 0, err
 		}
-		if day, err = convertToInt32(groupString(m0, "ambiguousairday")); err != nil {
+	default:
+		if month, day, err = monthDayInts(m0, "airmonth", "airday"); err != nil {
 			return 0, 0, err
 		}
-		if day <= 12 && month <= 12 {
-			return 0, 0, errInvalidDate
-		}
-		return month, day, nil
-	}
-	if month, err = convertToInt32(groupString(m0, "airmonth")); err != nil {
-		return 0, 0, err
-	}
-	if day, err = convertToInt32(groupString(m0, "airday")); err != nil {
-		return 0, 0, err
 	}
 	if month > 12 {
 		month, day = day, month
 	}
 	return month, day, nil
+}
+
+// shortMonthDay is v5's month name through ShortMonths, then the day. Sonarr
+// lowers the name with ToLowerInvariant: no rune the guard admits lowers into
+// a month key differently under strings.ToLower.
+func (v *rules) shortMonthDay(m0 match) (month, day int, err error) {
+	month, ok := v.shortMonths[strings.ToLower(groupString(m0, "shortairmonth"))]
+	if !ok {
+		return 0, 0, errInvalidDate
+	}
+	day, err = convertToInt32(groupString(m0, "airday"))
+	return month, day, err
+}
+
+// monthDayInts converts a month group, then a day group, with Convert.ToInt32.
+func monthDayInts(m0 match, monthGroup, dayGroup string) (month, day int, err error) {
+	if month, err = convertToInt32(groupString(m0, monthGroup)); err != nil {
+		return 0, 0, err
+	}
+	day, err = convertToInt32(groupString(m0, dayGroup))
+	return month, day, err
 }
 
 // seriesTitleInfo is GetSeriesTitleInfo as far as it can throw: the year
@@ -632,7 +708,8 @@ func parseDecimal(value string) (decimalValue, error) {
 	return d, nil
 }
 
-// cleanSeriesTitle is CleanSeriesTitle with v4's RemoveAccent. PercentRegex
+// cleanSeriesTitle is CleanSeriesTitle with v4's RemoveAccent, on both sets
+// until v5's fold is ported. PercentRegex
 // is a plain Regex, so its replacement is the call site's "percent".
 func (v *rules) cleanSeriesTitle(c *clock, title string) (string, error) {
 	if isNullOrWhiteSpace(title) || tryParseInt64(title) {

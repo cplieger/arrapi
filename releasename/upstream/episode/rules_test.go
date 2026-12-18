@@ -30,6 +30,7 @@ type tableSpec struct {
 	set    string // testdata folder
 	goFile string
 	goVar  string
+	goSet  string // the Set constant the table names
 	header []string
 	oracle []string // the set's oracle files in its testdata folder
 	fields []extract.Field
@@ -82,6 +83,7 @@ func sonarrSpec(tbl *table, line string, files []string, moved map[string]string
 		set:    "sonarr-" + line,
 		goFile: "sonarr_" + line + "_rules.go",
 		goVar:  "sonarr" + strings.ToUpper(line) + "Table",
+		goSet:  "SetSonarr" + strings.ToUpper(line),
 		header: slices.Concat([]string{
 			"SPDX-License-Identifier: GPL-3.0-or-later AND GPL-3.0-only",
 			"SPDX-FileCopyrightText: 2026 cplieger",
@@ -193,7 +195,7 @@ func TestRuleTables(t *testing.T) {
 				used[r.Pattern] = true
 			}
 			got, err := extract.Render(&extract.Table{
-				Var: spec.goVar, Commit: m.Commit, Header: spec.header, Fields: spec.fields, Decls: decls,
+				Var: spec.goVar, Set: spec.goSet, Commit: m.Commit, Header: spec.header, Fields: spec.fields, Decls: decls,
 				Markers: markers, Numbers: numberGroups(),
 			})
 			if err != nil {
@@ -266,6 +268,19 @@ func TestDonorManifest(t *testing.T) {
 	}
 }
 
+// TestSeasonTitleLine: seasonTitleLine is the line of v5's Parser.cs that
+// declares ParseSeasonTitle.
+func TestSeasonTitleLine(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("testdata", "sonarr-v5", "Parser.cs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(string(b), "\n")
+	if seasonTitleLine > len(lines) || !strings.Contains(lines[seasonTitleLine-1], "public static ParsedEpisodeInfo ParseSeasonTitle(") {
+		t.Errorf("Parser.cs line %d does not declare ParseSeasonTitle", seasonTitleLine)
+	}
+}
+
 // tablePatterns is every pattern of one table; a field its line's donors do
 // not declare is empty and left out.
 func tablePatterns(tbl *table) []pattern {
@@ -318,12 +333,15 @@ func TestReportedGroups(t *testing.T) {
 }
 
 // TestProductionTimeouts: every pattern a port runs is compiled with
-// matchTimeout.
+// matchTimeout; a nil one is a regex the port's line does not run.
 func TestProductionTimeouts(t *testing.T) {
 	var check func(what string, v reflect.Value)
 	check = func(what string, v reflect.Value) {
 		switch {
 		case v.Type() == reflect.TypeFor[*regex]():
+			if v.IsNil() {
+				return
+			}
 			re := v.Elem()
 			if got := time.Duration(re.FieldByName("re").Elem().FieldByName("MatchTimeout").Int()); got != matchTimeout {
 				t.Errorf("%s (line %d): timeout %v, want %v", what, re.FieldByName("line").Int(), got, matchTimeout)

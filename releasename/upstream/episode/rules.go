@@ -63,6 +63,8 @@ type table struct {
 	qualityVersion, qualityRawHD, qualitySource, qualityResolution pattern
 	qualityAltResolution, qualityCodec, qualityOtherSource         pattern
 	qualityAnimeBluray, qualityAnimeWebDL, qualityRemux            pattern
+
+	set Set
 }
 
 // regex is a compiled pattern with its parsed replacement template and its

@@ -37,6 +37,7 @@ type Field struct {
 type Table struct {
 	Decls   map[string]map[string]Decl // file name -> Parse result
 	Var     string                     // the Go variable name
+	Set     string                     // the Go constant of the table's Set
 	Commit  string                     // the donor commit
 	Markers map[string]string          // donor pattern -> annotated pattern (ParseMarkers)
 	Numbers []string                   // the numeric groups whose slots Mark reads
@@ -55,7 +56,7 @@ func Render(t *Table) ([]byte, error) {
 	for _, h := range t.Header {
 		b.WriteString(strings.TrimRight("// "+h, " ") + "\n")
 	}
-	fmt.Fprintf(&b, "\npackage episode\n\nvar %s = table{\n\tcommit: %q,\n", t.Var, t.Commit)
+	fmt.Fprintf(&b, "\npackage episode\n\nvar %s = table{\n\tset:    %s,\n\tcommit: %q,\n", t.Var, t.Set, t.Commit)
 	for _, f := range t.Fields {
 		d, ok := t.Decls[f.File][f.Decl]
 		if !ok {

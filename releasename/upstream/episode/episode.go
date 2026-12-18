@@ -40,7 +40,7 @@ type Outcome uint8
 // The outcomes of Read.
 const (
 	OutcomeRead      Outcome = iota + 1 // the set chose a reading
-	OutcomeNoReading                    // the set reads nothing, as its Sonarr line returns null
+	OutcomeNoReading                    // the set reads nothing, as its Sonarr line returns null (or v5's endpoint fails on a season title's quality)
 	OutcomeRefused                      // the name was not read; Refusal says why
 )
 
@@ -92,7 +92,7 @@ const MaxNameLen = 512
 // SetReading is what one set reads in one name.
 type SetReading struct {
 	Commit   string    // the Sonarr commit the set's table was generated from
-	Readings []Reading // every rule that matched the simple title, in rule order
+	Readings []Reading // every rule that matched the simple title, in rule order, then v5's season-title reading when ParseTitle reads nothing
 	Subgroup Text      // the first matching rule's subgroup capture, leading or trailing: its span says where
 	CRC      Text      // the first matching rule's release hash
 	Set      Set
@@ -106,8 +106,8 @@ type Reading struct {
 	Title    Text    // the series title as the decode makes it
 	TitleKey string  // the set's CleanSeriesTitle of Title.Value
 	Info     Info    // Accepted only: the set's own reading, never this package's verdict
-	Rule     int     // index in the set's ReportTitleRegex
-	Line     int     // the rule's donor line at Commit
+	Rule     int     // index in the set's ReportTitleRegex; -1 for v5's season title
+	Line     int     // the rule's donor line at Commit; ParseSeasonTitle's for the season title
 	Chosen   bool    // the reading the set's Sonarr line returns; true on at most one Reading
 	Accepted bool    // the set's decode returned a reading for this rule's matches
 }
@@ -251,7 +251,7 @@ type Text struct {
 type Info struct {
 	AirDate         string   // yyyy-MM-dd, for a daily reading
 	SpecialAbsolute []string // decimals as written (07.5)
-	Seasons         []Range  // sorted, disjoint, never expanded; v4: SeasonNumber as one range, zero included
+	Seasons         []Range  // sorted, disjoint, never expanded; v4: SeasonNumber as one range, zero included; v5: SeasonNumbers, empty for a season title
 	ReleaseHash     Text
 	Subgroup        Text
 	Episodes        Range
@@ -268,6 +268,7 @@ type Info struct {
 	Daily           bool
 	AbsoluteNumbers bool
 	PossibleSpecial bool
+	SeasonTitle     bool // v5: the name read by ParseSeasonTitle as a season's own title
 }
 
 // Read reads name with set. ctx bounds the call and should carry a deadline;
@@ -313,8 +314,15 @@ type porter interface {
 	read(c *clock, name string) (SetReading, error)
 }
 
-var ports = map[Set]porter{
-	SetSonarrV4: newSonarr(&sonarrV4Table, matchTimeout),
+var ports = portsOf(matchTimeout)
+
+// portsOf builds every set's port, each keyed by the set its table names.
+func portsOf(timeout time.Duration) map[Set]porter {
+	out := map[Set]porter{}
+	for _, t := range []*table{&sonarrV4Table, &sonarrV5Table} {
+		out[t.set] = newSonarr(t, timeout)
+	}
+	return out
 }
 
 func guard(name string) (ReadReason, bool) {

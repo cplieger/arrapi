@@ -138,12 +138,22 @@ func seasonNumber(rs []Range) string {
 	return strconv.Itoa(rs[0].First)
 }
 
-// oracleFields compares a chosen reading with the oracle row's fields.
-func oracleFields(rd Reading) map[string]string {
+// seasonNumbers is v5's SeasonNumbers as the oracle writes them.
+func seasonNumbers(rs []Range) string {
+	parts := make([]string, 0, len(rs))
+	for _, r := range rs {
+		parts = append(parts, expand(r))
+	}
+	return strings.Join(parts, ",")
+}
+
+// oracleFields compares a chosen reading with the oracle row's fields: both
+// lines' fields, then v4's SeasonNumber or v5's SeasonNumbers and
+// IsSeasonTitle.
+func oracleFields(set Set, rd Reading) map[string]string {
 	in := rd.Info
-	return map[string]string{
+	out := map[string]string{
 		"seriesTitle":                   rd.Title.Value,
-		"seasonNumber":                  seasonNumber(in.Seasons),
 		"episodeNumbers":                expand(in.Episodes),
 		"absoluteEpisodeNumbers":        expand(in.Absolute),
 		"specialAbsoluteEpisodeNumbers": decimals(in.SpecialAbsolute),
@@ -160,21 +170,41 @@ func oracleFields(rd Reading) map[string]string {
 		"isPossibleSpecialEpisode":      boolCell(in.PossibleSpecial),
 		"releaseHash":                   in.ReleaseHash.Value,
 	}
+	if set == SetSonarrV4 {
+		out["seasonNumber"] = seasonNumber(in.Seasons)
+	} else {
+		out["seasonNumbers"] = seasonNumbers(in.Seasons)
+		out["isSeasonTitle"] = boolCell(in.SeasonTitle)
+	}
+	return out
 }
 
-// TestOracleSonarrV4 reads every oracle title with the set, with no deadline,
-// and requires Sonarr's own answer, field by field. A row listed in
-// differences.tsv must be refused for its reason instead. With -v it logs
-// the p99 and the maximum time per name.
+// TestOracleSonarrV4 and TestOracleSonarrV5 read every oracle title of their
+// set, with no deadline, and require Sonarr's own answer, field by field. A
+// row listed in the set's differences.tsv must be refused for its reason
+// instead. With -v they log the p99 and the maximum time per name.
 func TestOracleSonarrV4(t *testing.T) {
 	// The oracle ran on 17 Dec 2026 at about 12:36 local time (UTC).
-	recorded := time.Date(2026, 12, 17, 12, 36, 0, 0, time.Local)
+	testOracle(t, SetSonarrV4, time.Date(2026, 12, 17, 12, 36, 0, 0, time.Local))
+}
+
+func TestOracleSonarrV5(t *testing.T) {
+	// The oracle ran on 17 Dec 2026 at about 17:46 local time (UTC).
+	testOracle(t, SetSonarrV5, time.Date(2026, 12, 17, 17, 46, 0, 0, time.Local))
+}
+
+func testOracle(t *testing.T, set Set, recorded time.Time) {
 	now = func() time.Time { return recorded }
 	t.Cleanup(func() { now = time.Now })
-	diffs := readDifferences(t, "sonarr-v4")
+	folder := set.String()
+	diffs := readDifferences(t, folder)
 	var rows []oracleRow
-	for _, f := range []string{"sonarr-v4.tsv", "sonarr2-v4.tsv"} {
-		rows = append(rows, readOracle(t, "sonarr-v4", f)...)
+	for _, spec := range specs {
+		if spec.set == folder {
+			for _, f := range spec.oracle {
+				rows = append(rows, readOracle(t, folder, f)...)
+			}
+		}
 	}
 	mismatched := 0
 	took := make([]time.Duration, 0, len(rows))
@@ -182,7 +212,7 @@ func TestOracleSonarrV4(t *testing.T) {
 		key := fmt.Sprintf("%s:%d", row.file, row.line)
 		title := row.cells["title"]
 		start := time.Now()
-		got := readSet(t.Context(), SetSonarrV4, unboundedV4, title, 0)
+		got := readSet(t.Context(), set, unbounded[set], title, 0)
 		took = append(took, time.Since(start))
 		if d, ok := diffs[key]; ok {
 			if got.Outcome != OutcomeRefused || got.Refusal != d.reason {
@@ -209,13 +239,14 @@ func TestOracleSonarrV4(t *testing.T) {
 			continue
 		}
 		var diff []string
-		for k, v := range oracleFields(rd) {
-			if want := row.cells[k]; want != v {
+		for k, v := range oracleFields(set, rd) {
+			if want, ok := row.cells[k]; !ok || want != v {
 				diff = append(diff, fmt.Sprintf("%s=%q want %q", k, v, want))
 			}
 		}
 		if diff != nil {
 			mismatched++
+			slices.Sort(diff)
 			t.Errorf("%s %q (rule line %d): %s", key, title, rd.Line, strings.Join(diff, ", "))
 		}
 	}
@@ -226,6 +257,9 @@ func TestOracleSonarrV4(t *testing.T) {
 	t.Logf("%d names: p99 %v, max %v", len(took), took[len(took)*99/100], took[len(took)-1])
 }
 
-// unboundedV4 is the v4 port with no match timeout: run with no set budget,
-// a read's verdict does not depend on the host's speed.
-var unboundedV4 = newSonarr(&sonarrV4Table, regexp2.DefaultMatchTimeout)
+// unbounded holds each set's port with no match timeout: run with no set
+// budget, a read's verdict does not depend on the host's speed.
+var unbounded = portsOf(regexp2.DefaultMatchTimeout)
+
+// unboundedRules is set's compiled rules in unbounded.
+func unboundedRules(set Set) *rules { return unbounded[set].(sonarr).compiled() }

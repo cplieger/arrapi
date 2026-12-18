@@ -308,13 +308,13 @@ func reverse(t text, n int) text {
 	return out
 }
 
-// trimRune is string.Trim(r): it drops r from both ends.
-func trimRune(t text, r rune) text {
+// trimText is string.Trim: it drops the runes cut reports from both ends.
+func trimText(t text, cut func(rune) bool) text {
 	i, j := 0, t.len()
-	for i < j && t.runes[i] == r {
+	for i < j && cut(t.runes[i]) {
 		i++
 	}
-	for j > i && t.runes[j-1] == r {
+	for j > i && cut(t.runes[j-1]) {
 		j--
 	}
 	return t.slice(i, j)

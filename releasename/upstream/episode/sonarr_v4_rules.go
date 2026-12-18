@@ -13,6 +13,7 @@
 package episode
 
 var sonarrV4Table = table{
+	set:    SetSonarrV4,
 	commit: "cab419ade8ac7fcab5bf80394ee492abd35d5f5a",
 	// Parser.cs PreSubstitutionRegex (line 20)
 	preSubstitution: []pattern{

@@ -105,6 +105,7 @@ func TestRenderRefuses(t *testing.T) {
 		_, err := Render(&Table{
 			Decls:  map[string]map[string]Decl{"P.cs": {"R": {Name: "R", Regexes: []Regex{r}}}},
 			Var:    "tbl",
+			Set:    "SetX",
 			Commit: "c0",
 			Fields: []Field{{Go: "f", File: "P.cs", Decl: "R", Shape: One}},
 		})
@@ -133,19 +134,23 @@ func TestRenderRefuses(t *testing.T) {
 	}
 }
 
-// TestRender writes a pattern as a raw string with its donor line.
+// TestRender writes the table's set, and a pattern as a raw string with its
+// donor line.
 func TestRender(t *testing.T) {
 	out, err := Render(&Table{
 		Decls:  map[string]map[string]Decl{"P.cs": {"R": {Name: "R", Line: 3, Regexes: []Regex{{Pattern: `a"b\d`, Line: 3}}}}},
 		Var:    "tbl",
+		Set:    "SetX",
 		Commit: "c0",
 		Fields: []Field{{Go: "f", File: "P.cs", Decl: "R", Shape: One}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "f: pattern{line: 3, expr: `a\"b\\d`},"; !strings.Contains(string(out), want) {
-		t.Errorf("output lacks %s:\n%s", want, out)
+	for _, want := range []string{"set:    SetX,", "f: pattern{line: 3, expr: `a\"b\\d`},"} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("output lacks %s:\n%s", want, out)
+		}
 	}
 }
 
@@ -157,6 +162,7 @@ func TestRenderDictionaries(t *testing.T) {
 		out, err := Render(&Table{
 			Decls:  map[string]map[string]Decl{"P.cs": {"R": d}},
 			Var:    "tbl",
+			Set:    "SetX",
 			Commit: "c0",
 			Fields: []Field{{Go: "f", File: "P.cs", Decl: "R", Shape: shape}},
 		})
@@ -195,6 +201,7 @@ func TestRenderMarked(t *testing.T) {
 		out, err := Render(&Table{
 			Decls:   map[string]map[string]Decl{"P.cs": {"R": {Name: "R", Regexes: []Regex{{Pattern: `S(?<season>\d)`, Line: 3, Options: opts}}}}},
 			Var:     "tbl",
+			Set:     "SetX",
 			Commit:  "c0",
 			Markers: map[string]string{`S(?<season>\d)`: `«S»(?<season>\d)`},
 			Numbers: []string{"season"},
