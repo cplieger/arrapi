@@ -448,6 +448,10 @@ func TestImportRefusesDrift(t *testing.T) {
 			f.files[trashRepo+"/docs/json/sonarr/cf/streamer.json"] = f.files[trashRepo+"/"+cfPath]
 			delete(f.files, trashRepo+"/"+cfPath)
 		}, "missing: moved to docs/json/sonarr/cf/streamer.json"},
+		{"cf path moved, with a spec field dropped", func(f *fixture) {
+			f.files[trashRepo+"/docs/json/sonarr/cf/streamer.json"] = strings.Replace(fixtureCF, `"negate": false, "required": true,`, `"required": true,`, 1)
+			delete(f.files, trashRepo+"/"+cfPath)
+		}, "missing: moved to docs/json/sonarr/cf/streamer.json"},
 		{"cf replaced", func(f *fixture) { cfFile(f)["trash_id"] = "00000000000000000000000000000000" }, "replaced upstream"},
 		{"cf composition changed", func(f *fixture) { cfFile(f)["specs"] = []string{"Streamer", "Online", "Offline"} }, "composition changed; review the CF and update the manifest"},
 		{"source value outside enum", func(f *fixture) {

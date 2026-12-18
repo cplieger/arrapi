@@ -14,6 +14,7 @@ func TestExtractFixture(t *testing.T) {
     [TestCase(@"C:\Movies\Movie ""Cut"".mkv",
               null)]
     [TestCase("Movie \u00EB", -1)]
+    [TestCase(")", ",")]
     [Test]
     public void should_parse_group(string title, string expected)
     {
@@ -49,6 +50,7 @@ func TestExtractFixture(t *testing.T) {
 		`["Movie (2020) [Group]","Group"]`,
 		`["C:\\Movies\\Movie \"Cut\".mkv",null]`,
 		`["Movie ë",{"code":"-1"}]`,
+		`[")",","]`,
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("cases = %q, want %q", got, want)
