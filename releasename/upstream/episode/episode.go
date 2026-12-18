@@ -248,12 +248,11 @@ type Text struct {
 type Info struct {
 	AirDate         string   // yyyy-MM-dd, for a daily reading
 	SpecialAbsolute []string // decimals as written (07.5)
+	Seasons         []Range  // sorted, disjoint, never expanded; v4: SeasonNumber as one range, zero included
 	ReleaseHash     Text
 	Subgroup        Text
-	Seasons         Range // v5's SeasonNumbers; OK false on v4
 	Episodes        Range
 	Absolute        Range
-	Season          int
 	DailyPart       int
 	SeasonPart      int
 	FullSeason      bool

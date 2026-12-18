@@ -130,12 +130,21 @@ func chosen(r SetReading) (Reading, bool) {
 
 func boolCell(b bool) string { return strconv.FormatBool(b) }
 
+// seasonNumber is v4's SeasonNumber from its one single-season range, or a
+// cell no oracle row holds.
+func seasonNumber(rs []Range) string {
+	if len(rs) != 1 || !rs[0].OK || rs[0].First != rs[0].Last {
+		return fmt.Sprintf("not one season: %v", rs)
+	}
+	return strconv.Itoa(rs[0].First)
+}
+
 // oracleFields compares a chosen reading with the oracle row's fields.
 func oracleFields(rd Reading) map[string]string {
 	in := rd.Info
 	return map[string]string{
 		"seriesTitle":                   rd.Title.Value,
-		"seasonNumber":                  strconv.Itoa(in.Season),
+		"seasonNumber":                  seasonNumber(in.Seasons),
 		"episodeNumbers":                expand(in.Episodes),
 		"absoluteEpisodeNumbers":        expand(in.Absolute),
 		"specialAbsoluteEpisodeNumbers": decimals(in.SpecialAbsolute),

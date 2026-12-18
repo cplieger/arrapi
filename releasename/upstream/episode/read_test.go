@@ -39,8 +39,8 @@ func token(rd Reading, c Capture) (Token, bool) {
 func TestReadSplitEpisode(t *testing.T) {
 	_, rd := mustChoose(t, "Series.Title.S06E01b.Fade.Out.Fade.in.Part.2.1080p.DSNP.WEB-DL.AAC2.0.H.264-FLUX")
 	in := rd.Info
-	if rd.Title.Value != "Series Title" || in.Season != 6 || in.Episodes != (Range{First: 1, Last: 1, OK: true}) {
-		t.Errorf("title %q season %d episodes %+v, want Series Title 6 1..1", rd.Title.Value, in.Season, in.Episodes)
+	if rd.Title.Value != "Series Title" || !slices.Equal(in.Seasons, []Range{{First: 6, Last: 6, OK: true}}) || in.Episodes != (Range{First: 1, Last: 1, OK: true}) {
+		t.Errorf("title %q seasons %+v episodes %+v, want Series Title 6..6 1..1", rd.Title.Value, in.Seasons, in.Episodes)
 	}
 	if !in.SplitEpisode || in.FullSeason || in.Absolute.OK {
 		t.Errorf("split %v full season %v absolute %+v, want split only", in.SplitEpisode, in.FullSeason, in.Absolute)
@@ -163,8 +163,8 @@ func TestReadSpansRewritten(t *testing.T) {
 // its multi-rune captures, whose origins run backwards, have no span.
 func TestReadReversed(t *testing.T) {
 	_, rd := mustChoose(t, "puorG-462x.VTDH.p027.20E10S.wohS")
-	if rd.Title.Value != "Show" || rd.Info.Season != 1 || rd.Info.Episodes != (Range{First: 2, Last: 2, OK: true}) {
-		t.Errorf("title %q season %d episodes %+v, want Show S1E2", rd.Title.Value, rd.Info.Season, rd.Info.Episodes)
+	if rd.Title.Value != "Show" || !slices.Equal(rd.Info.Seasons, []Range{{First: 1, Last: 1, OK: true}}) || rd.Info.Episodes != (Range{First: 2, Last: 2, OK: true}) {
+		t.Errorf("title %q seasons %+v episodes %+v, want Show S1E2", rd.Title.Value, rd.Info.Seasons, rd.Info.Episodes)
 	}
 	if rd.Title.Span.Origin != OriginRewritten {
 		t.Errorf("title span %+v, want rewritten", rd.Title.Span)
@@ -175,8 +175,8 @@ func TestReadReversed(t *testing.T) {
 // and never change the choice (oracle row "One Piece - 1234": S12E34).
 func TestReadCompetingRules(t *testing.T) {
 	got, rd := mustChoose(t, "One Piece - 1234 [1080p]")
-	if rd.Info.Season != 12 || rd.Info.Episodes != (Range{First: 34, Last: 34, OK: true}) {
-		t.Fatalf("chose season %d episodes %+v, want S12E34", rd.Info.Season, rd.Info.Episodes)
+	if !slices.Equal(rd.Info.Seasons, []Range{{First: 12, Last: 12, OK: true}}) || rd.Info.Episodes != (Range{First: 34, Last: 34, OK: true}) {
+		t.Fatalf("chose seasons %+v episodes %+v, want S12E34", rd.Info.Seasons, rd.Info.Episodes)
 	}
 	later := false
 	for _, r := range got.Readings {

@@ -339,6 +339,7 @@ func (v *rules) seriesName(c *clock, simple text, m0 match) (text, error) {
 type decode struct {
 	info               Info
 	last               int
+	season             int // SeasonNumber
 	episodes, absolute int // the lengths of EpisodeNumbers and AbsoluteEpisodeNumbers
 }
 
@@ -372,6 +373,7 @@ func (v *rules) parseMatchCollection(c *clock, ms []match, ts *titles, seriesNam
 		return out, ferr
 	}
 	d.info.AbsoluteNumbers = d.info.Absolute.OK
+	d.info.Seasons = []Range{{First: d.season, Last: d.season, OK: true}}
 	d.info.PossibleSpecial = possibleSpecialFor(&d.info, seriesName.String())
 	return decoded{info: d.info, releaseTokens: tokens, accepted: true}, nil
 }
@@ -436,9 +438,9 @@ func decodeSeasons(d *decode, m0 match) {
 	}
 	switch {
 	case len(seasons) > 0:
-		d.info.Season = seasons[0]
+		d.season = seasons[0]
 	case d.absolute == 0 && d.episodes > 0:
-		d.info.Season, d.info.MiniSeries = 1, true
+		d.season, d.info.MiniSeries = 1, true
 	}
 }
 
@@ -663,7 +665,8 @@ func possibleSpecialFor(info *Info, seriesTitle string) bool {
 		episodes = info.Episodes.Last - info.Episodes.First + 1
 	}
 	noTitle := isNullOrWhiteSpace(seriesTitle)
-	return (info.AirDate == "" && noTitle && (episodes == 0 || info.Season == 0)) ||
+	season0 := len(info.Seasons) > 0 && info.Seasons[0].First == 0
+	return (info.AirDate == "" && noTitle && (episodes == 0 || season0)) ||
 		(!noTitle && info.Special) ||
 		(episodes == 1 && info.Episodes.First == 0)
 }
