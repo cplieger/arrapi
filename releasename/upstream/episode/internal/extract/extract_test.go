@@ -119,6 +119,8 @@ func TestParseRefuses(t *testing.T) {
 		"more after return": provide + `{ {'a', "b"} }; Log(); }`,
 		"a second Provide":  provide + `{ {'a', "b"} }; } IDictionary<char, string> IDiacriticProvider.Provide() => new Dictionary<char, string>();`,
 		"conditional code":  "#if DEBUG\nstatic readonly Regex R = new Regex(@\"x\");\n#endif\n",
+		"raw string":        "static string S = \"\"\"\"\nstatic readonly Regex R = new Regex(@\"x\");\n\"\"\"\";\n",
+		"interpolated raw":  "static string S = $\"\"\"\"\nstatic readonly Regex R = new Regex(@\"x\");\n\"\"\"\";\n",
 	} {
 		if _, err := Parse([]byte(src)); err == nil {
 			t.Errorf("%s: Parse accepted %s", name, src)

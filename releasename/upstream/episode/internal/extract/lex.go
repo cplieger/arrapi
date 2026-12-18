@@ -69,6 +69,8 @@ func (l *lexer) next() error {
 		return err
 	}
 	switch c := rest[0]; {
+	case strings.HasPrefix(rest, `"""`), strings.HasPrefix(rest, `$"""`), strings.HasPrefix(rest, "$$"):
+		return errors.New("raw string literals are not read")
 	case strings.HasPrefix(rest, `$"`), strings.HasPrefix(rest, `$@"`), strings.HasPrefix(rest, `@$"`):
 		n, err := interpolated(rest)
 		if err != nil {

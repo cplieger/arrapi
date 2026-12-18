@@ -475,6 +475,33 @@ func TestImportRefusesDrift(t *testing.T) {
 		{"a repeated key", func(f *fixture) {
 			f.files[trashRepo+"/"+cfPath] = strings.Replace(fixtureCF, `"fields": {"value": 1}`, `"fields": {"value": 1}, "fields": {}`, 1)
 		}, cfPath + `: specification 1: key "fields" repeats`},
+		{"a value in two spellings, the exact one first", func(f *fixture) {
+			f.files[trashRepo+"/"+cfPath] = strings.Replace(fixtureCF, `"fields": {"value": 1}`, `"fields": {"value": 1, "Value": 7}`, 1)
+		}, cfPath + `: specification 1: spec Online: fields: keys "value" and "Value" differ only in case`},
+		{"a value in two spellings, the other one first", func(f *fixture) {
+			f.files[trashRepo+"/"+cfPath] = strings.Replace(fixtureCF, `"fields": {"value": 1}`, `"fields": {"Value": 7, "value": 1}`, 1)
+		}, cfPath + `: specification 1: spec Online: fields: keys "Value" and "value" differ only in case`},
+		{"a trash_id in two spellings, the exact one first", func(f *fixture) {
+			f.files[trashRepo+"/"+cfPath] = strings.Replace(fixtureCF, `"name": "STRM",`, `"name": "STRM", "Trash_Id": "x",`, 1)
+		}, cfPath + `: keys "trash_id" and "Trash_Id" differ only in case`},
+		{"a trash_id in two spellings, the other one first", func(f *fixture) {
+			f.files[trashRepo+"/"+cfPath] = strings.Replace(fixtureCF, `{`+"\n", `{"TRASH_ID": "x",`+"\n", 1)
+		}, cfPath + `: keys "TRASH_ID" and "trash_id" differ only in case`},
+		{"a key that folds to another outside ASCII", func(f *fixture) {
+			f.files[trashRepo+"/"+cfPath] = strings.Replace(fixtureCF, `"name": "STRM",`, `"name": "STRM", "\u017fpecifications": [],`, 1)
+		}, cfPath + ": keys \"\u017fpecifications\" and \"specifications\" differ only in case"},
+		{"half a surrogate pair in an escape", func(f *fixture) {
+			f.files[trashRepo+"/"+cfPath] = strings.Replace(fixtureCF, `(strm|`, `(strm\ud83d|`, 1)
+		}, cfPath + `: a \u escape of half a UTF-16 surrogate pair`},
+		{"bytes that are not UTF-8", func(f *fixture) {
+			f.files[trashRepo+"/"+cfPath] = strings.Replace(fixtureCF, `"STRM"`, "\"ST\xffRM\"", 1)
+		}, cfPath + ": not UTF-8"},
+		{"data after the object", func(f *fixture) { f.files[trashRepo+"/"+cfPath] = fixtureCF + "{}" }, cfPath + ": data after the JSON object"},
+		{"cf path moved to two files", func(f *fixture) {
+			f.files[trashRepo+"/docs/json/sonarr/cf/streamer.json"] = f.files[trashRepo+"/"+cfPath]
+			f.files[trashRepo+"/docs/json/sonarr/cf/strm-copy.json"] = f.files[trashRepo+"/"+cfPath]
+			delete(f.files, trashRepo+"/"+cfPath)
+		}, "missing: its trash_id is in docs/json/sonarr/cf/streamer.json, docs/json/sonarr/cf/strm-copy.json"},
 		{"a trash_id that is null", func(f *fixture) {
 			f.files[trashRepo+"/"+cfPath] = strings.Replace(fixtureCF, `"`+cfTrashID+`"`, "null", 1)
 		}, cfPath + ": trash_id is missing or null"},
@@ -591,5 +618,30 @@ func TestManifestPathsAreEscaped(t *testing.T) {
 	f.write(t)
 	if code, stderr := f.generate(t); code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
+	}
+}
+
+func TestCheckText(t *testing.T) {
+	for in, ok := range map[string]bool{
+		`"\ud83d\ude00"`: true,
+		`"\\ud83d"`:      true,
+		`"\u00e9\n"`:     true,
+		`"\ud83d"`:       false,
+		`"\ude00"`:       false,
+		`"\ud83d\u0041"`: false,
+		`"\ud83d\ud83d"`: false,
+		`"\ud83dx"`:      false,
+		"\"\xff\"":       false,
+	} {
+		if err := checkText([]byte(in)); (err == nil) != ok {
+			t.Errorf("checkText(%s) = %v", in, err)
+		}
+	}
+}
+
+func TestCheckOptionsReadsNoneAsNoOption(t *testing.T) {
+	opts, r := checkOptions("x", []string{"IgnoreCase"}, []string{"None", "IgnoreCase", "Compiled"})
+	if r != nil || !opts.IgnoreCase || opts.IgnorePatternWhitespace {
+		t.Errorf("got %+v, %v", opts, r)
 	}
 }

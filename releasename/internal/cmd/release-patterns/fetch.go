@@ -337,8 +337,6 @@ func lexOne(s string) (int, *csToken, error) {
 	return 1, &csToken{kind: tokPunct, text: s[:1]}, nil
 }
 
-// skipOne reports whether s starts with a space, a comment or a character
-// literal, and how many bytes it takes.
 func skipOne(s string) (n int, ok bool, err error) {
 	switch {
 	case isSpace(s[0]):
@@ -549,7 +547,6 @@ func (r *tokReader) next() csToken {
 	return t
 }
 
-// expect reads the punctuation text.
 func (r *tokReader) expect(text string) error {
 	if t := r.next(); !t.is(tokPunct, text) {
 		return fmt.Errorf("expected %q, got %q", text, t.text)
@@ -601,7 +598,6 @@ func (r *tokReader) regexDecl(typ string, replace bool) (csSymbol, error) {
 	return sym, nil
 }
 
-// replacement reads ", replacement" after a RegexReplace's pattern.
 func (r *tokReader) replacement() (string, error) {
 	if err := r.expect(","); err != nil {
 		return "", err

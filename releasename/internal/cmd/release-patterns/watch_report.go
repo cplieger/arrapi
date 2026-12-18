@@ -124,7 +124,7 @@ func (w *watcher) cfHeader(k watchKey) *report {
 	default:
 		r.title = "TRaSH custom format " + k.name + " changed (not imported)"
 		r.intro = "TRaSH Guides changed a custom format that arrapi does not import."
-		r.why = "a release variant or label that could affect subtitle timing."
+		r.why = "a release variant or label that the release-name facts could come to read."
 	}
 	return r
 }
@@ -298,16 +298,14 @@ func (w *watcher) trashIDs(ctx context.Context, arr, ref string, list, other map
 		if err != nil {
 			return nil, err
 		}
-		var cf struct {
-			TrashID string `json:"trash_id"`
-		}
-		if json.Unmarshal(b, &cf) != nil || cf.TrashID == "" {
+		id, err := trashID(b)
+		if err != nil || id == "" {
 			continue
 		}
-		if _, dup := ids[cf.TrashID]; dup {
+		if _, dup := ids[id]; dup {
 			stem = ""
 		}
-		ids[cf.TrashID] = stem
+		ids[id] = stem
 	}
 	return ids, nil
 }
@@ -339,38 +337,45 @@ func (w *watcher) readCF(ctx context.Context, p, ref string) (*cfDoc, error) {
 	return parseCF(b), nil
 }
 
+// parseCF reads a CF through the import's readers, so a file the import
+// would refuse is one the watch reports as unreadable.
 func parseCF(b []byte) *cfDoc {
-	var raw struct {
-		Name           string `json:"name"`
-		Specifications []struct {
-			Name           string          `json:"name"`
-			Implementation string          `json:"implementation"`
-			Fields         json.RawMessage `json:"fields"`
-			Negate         bool            `json:"negate"`
-			Required       bool            `json:"required"`
-		} `json:"specifications"`
+	doc := &cfDoc{}
+	var specs []json.RawMessage
+	m, err := objectMembers(b)
+	if err == nil {
+		err = member(m, "name", &doc.name)
 	}
-	if err := json.Unmarshal(b, &raw); err != nil {
-		return &cfDoc{err: err}
+	if err == nil {
+		err = member(m, "specifications", &specs)
 	}
-	doc := &cfDoc{name: raw.Name}
-	for _, s := range raw.Specifications {
-		v := cfView{name: s.Name, impl: s.Implementation, negate: s.Negate, needed: s.Required}
-		var fields map[string]json.RawMessage
-		if err := json.Unmarshal(s.Fields, &fields); err != nil {
-			return &cfDoc{err: fmt.Errorf("spec %q: fields: %w", s.Name, err)}
-		}
-		canon, err := json.Marshal(fields)
-		if err != nil {
-			return &cfDoc{err: err}
-		}
-		v.fields = string(canon)
-		if val, ok := fields["value"]; ok && len(fields) == 1 {
-			v.value = &val
+	for i := 0; err == nil && i < len(specs); i++ {
+		var v cfView
+		if v, err = viewSpec(specs[i]); err != nil {
+			err = fmt.Errorf("specification %d: %w", i, err)
 		}
 		doc.specs = append(doc.specs, v)
 	}
+	if err != nil {
+		return &cfDoc{err: err}
+	}
 	return doc
+}
+
+func viewSpec(b []byte) (cfView, error) {
+	s, fields, err := readSpec(b)
+	if err != nil {
+		return cfView{}, err
+	}
+	canon, err := json.Marshal(fields)
+	if err != nil {
+		return cfView{}, err
+	}
+	v := cfView{name: s.Name, impl: s.Implementation, negate: s.Negate, needed: s.Required, fields: string(canon)}
+	if val, ok := fields["value"]; ok && len(fields) == 1 {
+		v.value = &val
+	}
+	return v, nil
 }
 
 // specLines lists how cur's name and specifications differ from prev's, nil
@@ -497,7 +502,7 @@ func (w *watcher) logicReport(ctx context.Context, k watchKey, from, to string) 
 		intro:  display(arr) + " changed parsing logic outside the patterns arrapi imports from this file.",
 		file:   codeSpan(k.name),
 		why:    "a parsing change outside the imported patterns can change how releases are read.",
-		footer: "Comment changes and whitespace changes outside literals are ignored. " + listedUntil,
+		footer: "The watch leaves out comments, blank lines and spacing outside string and character literals, and reads an interpolated string whole; a moved line break still shows. " + listedUntil,
 	}
 	prev, prevErr := w.up.file(ctx, w.repos[arr], from, k.name)
 	cur, curErr := w.up.file(ctx, w.repos[arr], to, k.name)
@@ -521,6 +526,7 @@ func (w *watcher) logicReport(ctx context.Context, k watchKey, from, to string) 
 	if err := errors.Join(aErr, bErr); err != nil {
 		if !bytes.Equal(prev, cur) {
 			r.sections = []string{"The file could not be read as C#, so the watch compared its bytes: " + codeSpan(err.Error()) + "."}
+			r.footer = "Every byte counts in this compare, comments and spacing included. " + listedUntil
 		}
 		return r, nil
 	}

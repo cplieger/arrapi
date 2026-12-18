@@ -564,7 +564,7 @@ func refreshStep(t *testing.T) (before, script string) {
 func TestRefreshStepPausesWorkflowCommands(t *testing.T) {
 	before, script := refreshStep(t)
 	for line := range strings.Lines(before) {
-		field := strings.TrimSpace(line)
+		field := strings.TrimPrefix(strings.TrimSpace(line), "- ")
 		uses, ok := strings.CutPrefix(field, "uses: ")
 		if (ok && !strings.HasPrefix(uses, "actions/checkout@") && !strings.HasPrefix(uses, "actions/setup-go@")) || strings.HasPrefix(field, "run:") {
 			t.Errorf("a step before the refresh has %q, which can add a problem matcher the step does not remove", field)
@@ -573,7 +573,7 @@ func TestRefreshStepPausesWorkflowCommands(t *testing.T) {
 	const stub = "the-openssl-stub-value"
 	run := func(t *testing.T, opensslStatus int) (stdout, stderr, temp string, err error) {
 		temp = t.TempDir()
-		stubs := fmt.Sprintf("openssl() { [ \"$*\" = \"rand -hex 16\" ] || return 9; echo %s; return %d; }\ngo() { echo \"go $*\"; echo go-stderr >&2; }\n", stub, opensslStatus)
+		stubs := fmt.Sprintf("openssl() { [ \"$#:$1:$2:$3\" = 3:rand:-hex:16 ] || return 9; echo %s; return %d; }\ngo() { printf go; printf ' [%%s]' \"$@\"; echo; echo go-stderr >&2; }\n", stub, opensslStatus)
 		file := filepath.Join(t.TempDir(), "step.sh")
 		if err := os.WriteFile(file, []byte(stubs+script), 0o600); err != nil {
 			t.Fatal(err)
@@ -591,7 +591,7 @@ func TestRefreshStepPausesWorkflowCommands(t *testing.T) {
 			t.Fatal(err)
 		}
 		want := "::remove-matcher owner=go::\n::stop-commands::" + stub + "\n" +
-			"go -C releasename/internal/cmd/release-patterns run . refresh -root ../../../.. -out " + temp + "/proposal\ngo-stderr\n"
+			"go [-C] [releasename/internal/cmd/release-patterns] [run] [.] [refresh] [-root] [../../../..] [-out] [" + temp + "/proposal]\ngo-stderr\n"
 		if stdout != want || stderr != "" {
 			t.Errorf("the step printed %q and %q on stderr, want %q and nothing", stdout, stderr, want)
 		}

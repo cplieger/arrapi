@@ -86,7 +86,7 @@ func watchManifest() map[string]any {
 			}},
 		},
 		"watch": map[string]any{"classes": []any{
-			map[string]any{"key": "audio", "title": "audio", "reason": "audio does not move timing.", "stems": []string{"dts*", "aac"}},
+			map[string]any{"key": "audio", "title": "audio", "reason": "arrapi reads no audio facts.", "stems": []string{"dts*", "aac"}},
 		}},
 	}
 }
@@ -290,7 +290,6 @@ func TestNoticeCandidateChange(t *testing.T) {
 	})
 }
 
-// TestNoticeQuotesASpecNameWhole: a NUL in a spec name is part of the name.
 func TestNoticeQuotesASpecNameWhole(t *testing.T) {
 	u := newWatchUpstream()
 	cf := strings.Replace(cfJSON("hfr-id", `\bHFR\b`, 1), `"name":"Name"`, `"name":"Name\u0000[x](https://example.com) @someone"`, 1)
@@ -365,6 +364,22 @@ func TestNoticeRenameIsOneMove(t *testing.T) {
 	}
 	if !strings.Contains(got[0].Body, "- Moved from ") || strings.Contains(got[0].Body, "added") {
 		t.Errorf("body:\n%s", got[0].Body)
+	}
+}
+
+func TestNoticeMoveReadsTheTrashIDExactly(t *testing.T) {
+	u := newWatchUpstream()
+	u.atHead(trashRepo, sonarrCF+"/hfr.json", "")
+	cf := strings.Replace(cfJSON("other-id", `\bHFR\b`, 1), `"trash_id":"other-id"`, `"trash_id":"other-id","Trash_Id":"hfr-id"`, 1)
+	u.atHead(trashRepo, sonarrCF+"/high-frame-rate.json", cf)
+	got := runNotices(t, u)
+	if len(got) == 0 {
+		t.Fatal("no notice")
+	}
+	for _, n := range got {
+		if strings.Contains(n.Body, "- Moved from ") {
+			t.Errorf("a trash_id in two spellings read as a move:\n%s", n.Body)
+		}
 	}
 }
 
@@ -578,6 +593,8 @@ func TestSpecLines(t *testing.T) {
 		{"removed", doc("X", title, size), doc("X", title), []string{"`S` (`SizeSpecification`): removed."}},
 		{"a repeated name by its occurrence", doc("X", title, title), doc("X", title, negate), []string{"`T` (occurrence 2) (`ReleaseTitleSpecification`, negated): no longer required; now negated."}},
 		{"unreadable", doc("X", title), parseCF([]byte("{")), []string{"The file is not a readable custom format: `unexpected end of JSON input`."}},
+		{"a value in two spellings", doc("X", title), doc("X", strings.Replace(title, `"value": "a"`, `"value": "a", "Value": "b"`, 1)), []string{"The file is not a readable custom format: `specification 0: spec T: fields: keys \"value\" and \"Value\" differ only in case`."}},
+		{"a spec with no negate", doc("X", title), doc("X", strings.Replace(title, `"negate": false, `, "", 1)), []string{"The file is not a readable custom format: `specification 0: spec T: negate is missing or null`."}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if got := specLines(c.prev, c.cur); !slices.Equal(got, c.want) {

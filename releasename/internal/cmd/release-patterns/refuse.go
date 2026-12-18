@@ -8,11 +8,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/cplieger/arrapi/v4/releasename/internal/netregex"
 	"github.com/cplieger/go/textsafe"
@@ -64,19 +68,21 @@ func unusedOverrides(overrides map[string]string, used map[string]bool) []refusa
 	return out
 }
 
-// knownOptions maps the RegexOptions read to the executor's: Compiled
-// changes no match, and the executor folds case invariantly, as
+// knownOptions maps the RegexOptions read to the executor's: None and
+// Compiled change no match, and the executor folds case invariantly, as
 // CultureInvariant asks.
 var knownOptions = map[string]func(*netregex.Options){
 	"IgnoreCase":              func(o *netregex.Options) { o.IgnoreCase = true },
 	"IgnorePatternWhitespace": func(o *netregex.Options) { o.IgnorePatternWhitespace = true },
+	"None":                    func(*netregex.Options) {},
 	"Compiled":                func(*netregex.Options) {},
 	"CultureInvariant":        func(*netregex.Options) {},
 }
 
 // checkOptions compares the upstream options with the manifest's, which name
-// every option but Compiled; any other option (Multiline, Singleline,
-// ExplicitCapture, RightToLeft, ECMAScript, NonBacktracking) is refused.
+// every option but None and Compiled; any other option (Multiline,
+// Singleline, ExplicitCapture, RightToLeft, ECMAScript, NonBacktracking) is
+// refused.
 func checkOptions(id string, declared, upstream []string) (netregex.Options, *refusal) {
 	var opts netregex.Options
 	var got []string
@@ -86,7 +92,7 @@ func checkOptions(id string, declared, upstream []string) (netregex.Options, *re
 			return netregex.Options{}, &refusal{id: id, reason: "RegexOptions." + o + " is not supported"}
 		}
 		set(&opts)
-		if o != "Compiled" {
+		if o != "None" && o != "Compiled" {
 			got = append(got, o)
 		}
 	}
@@ -122,12 +128,12 @@ type cfSpec struct {
 	Negate, Required     bool
 }
 
-// UnmarshalJSON reads every member the import uses by its exact key. The
-// standard decoder would read a missing or null member as the zero value,
-// a key in another case as the member, and a repeated key as a merge, so
-// each of these is refused.
-func (f *cfFile) UnmarshalJSON(b []byte) error {
-	var specs []json.RawMessage
+// readFormat reads the members of a CF file the import uses.
+func readFormat(b []byte) (cfFile, error) {
+	var (
+		f     cfFile
+		specs []json.RawMessage
+	)
 	m, err := objectMembers(b)
 	if err == nil {
 		err = member(m, "trash_id", &f.TrashID)
@@ -136,54 +142,73 @@ func (f *cfFile) UnmarshalJSON(b []byte) error {
 		err = member(m, "specifications", &specs)
 	}
 	if err != nil {
-		return err
+		return cfFile{}, err
 	}
 	f.Specifications = make([]cfSpec, len(specs))
 	for i, raw := range specs {
-		if f.Specifications[i], err = readSpec(raw); err != nil {
-			return fmt.Errorf("specification %d: %w", i, err)
+		s, fields, err := readSpec(raw)
+		if err == nil {
+			if err = member(fields, "value", &s.Value); err != nil {
+				err = fmt.Errorf("spec %s: fields: %w", s.Name, err)
+			}
 		}
+		if err != nil {
+			return cfFile{}, fmt.Errorf("specification %d: %w", i, err)
+		}
+		f.Specifications[i] = s
 	}
-	return nil
+	return f, nil
 }
 
-func readSpec(b []byte) (cfSpec, error) {
-	var s cfSpec
+// readSpec reads a specification's members, its fields as an object: the
+// import reads fields.value, the watch every field.
+func readSpec(b []byte) (s cfSpec, fields map[string]json.RawMessage, err error) {
 	m, err := objectMembers(b)
 	if err == nil {
 		err = member(m, "name", &s.Name)
 	}
 	if err != nil {
-		return cfSpec{}, err
+		return cfSpec{}, nil, err
 	}
-	var fields json.RawMessage
+	var raw json.RawMessage
 	for _, f := range []struct {
 		v   any
 		key string
-	}{{&s.Implementation, "implementation"}, {&s.Negate, "negate"}, {&s.Required, "required"}, {&fields, "fields"}} {
-		err = member(m, f.key, f.v)
-		if err != nil {
-			return cfSpec{}, fmt.Errorf("spec %s: %w", s.Name, err)
+	}{{&s.Implementation, "implementation"}, {&s.Negate, "negate"}, {&s.Required, "required"}, {&raw, "fields"}} {
+		if err := member(m, f.key, f.v); err != nil {
+			return cfSpec{}, nil, fmt.Errorf("spec %s: %w", s.Name, err)
 		}
 	}
-	fm, err := objectMembers(fields)
-	if err == nil {
-		err = member(fm, "value", &s.Value)
+	if fields, err = objectMembers(raw); err != nil {
+		return cfSpec{}, nil, fmt.Errorf("spec %s: fields: %w", s.Name, err)
 	}
-	if err != nil {
-		return cfSpec{}, fmt.Errorf("spec %s: fields: %w", s.Name, err)
-	}
-	return s, nil
+	return s, fields, nil
 }
 
-// objectMembers reads a JSON object's members by exact key, refusing a key
-// that repeats.
+// trashID reads a CF file's trash_id.
+func trashID(b []byte) (string, error) {
+	var id string
+	m, err := objectMembers(b)
+	if err == nil {
+		err = member(m, "trash_id", &id)
+	}
+	return id, err
+}
+
+// objectMembers reads one JSON object's members by exact key. It refuses
+// what another reader of the file could read differently: text checkText
+// refuses, two keys equal but for case (Go's decoder, for one, matches a
+// key in any case), and data after the object.
 func objectMembers(b []byte) (map[string]json.RawMessage, error) {
+	if err := checkText(b); err != nil {
+		return nil, err
+	}
 	dec := json.NewDecoder(bytes.NewReader(b))
 	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
 		return nil, errors.New("not a JSON object")
 	}
 	out := map[string]json.RawMessage{}
+	spelled := map[string]string{}
 	for dec.More() {
 		t, err := dec.Token()
 		if err != nil {
@@ -194,13 +219,62 @@ func objectMembers(b []byte) (map[string]json.RawMessage, error) {
 		if err := dec.Decode(&v); err != nil {
 			return nil, err
 		}
-		if _, dup := out[key]; dup {
+		switch other, dup := spelled[foldKey(key)]; {
+		case dup && other == key:
 			return nil, fmt.Errorf("key %q repeats", key)
+		case dup:
+			return nil, fmt.Errorf("keys %q and %q differ only in case", other, key)
 		}
-		out[key] = v
+		spelled[foldKey(key)], out[key] = key, v
 	}
-	_, err := dec.Token()
-	return out, err
+	if _, err := dec.Token(); err != nil {
+		return nil, err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, errors.New("data after the JSON object")
+	}
+	return out, nil
+}
+
+// foldKey spells s one way for each class strings.EqualFold puts it in.
+func foldKey(s string) string {
+	return strings.Map(func(r rune) rune {
+		low := r
+		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+			low = min(low, f)
+		}
+		return low
+	}, s)
+}
+
+// checkText refuses JSON text that Go's decoder reads with U+FFFD in place
+// of what is written: bytes that are not UTF-8, and a \u escape of a UTF-16
+// surrogate that is not half of a pair.
+func checkText(b []byte) error {
+	if !utf8.Valid(b) {
+		return errors.New("not UTF-8")
+	}
+	unpaired := errors.New(`a \u escape of half a UTF-16 surrogate pair`)
+	high := false // the escape just read is a high surrogate
+	for i := 0; i < len(b); i++ {
+		r := -1 // the code unit of a \u escape at i
+		if b[i] == '\\' && i+6 <= len(b) && b[i+1] == 'u' {
+			if v, err := strconv.ParseUint(string(b[i+2:i+6]), 16, 16); err == nil {
+				r = int(v)
+			}
+		}
+		if low := r >= 0xDC00 && r <= 0xDFFF; high != low {
+			return unpaired
+		}
+		high = r >= 0xD800 && r <= 0xDBFF
+		switch {
+		case r >= 0:
+			i += 5
+		case b[i] == '\\':
+			i++
+		}
+	}
+	return nil
 }
 
 // member decodes m's member key into v, refusing one missing or null.
@@ -222,8 +296,8 @@ func fetchFormat(ctx context.Context, up *upstream, repo, ref, id string, f *for
 	if err != nil {
 		return cfFile{}, &refusal{id: id, reason: err.Error()}
 	}
-	var cf cfFile
-	if err := json.Unmarshal(b, &cf); err != nil {
+	cf, err := readFormat(b)
+	if err != nil {
 		return cfFile{}, &refusal{id: id, reason: f.Path + ": " + err.Error()}
 	}
 	if cf.TrashID != f.TrashID {
@@ -240,30 +314,32 @@ func fetchFormat(ctx context.Context, up *upstream, repo, ref, id string, f *for
 	return cf, nil
 }
 
-// missingFormat names a missing CF and, when the same trash_id sits at
-// another path of its directory, where it moved.
+// missingFormat names a missing CF and the other files of its directory
+// that hold its trash_id.
 func missingFormat(ctx context.Context, up *upstream, repo, ref string, f *formatFile) string {
 	missing := f.Path + " missing"
 	files, err := up.dir(ctx, repo, ref, path.Dir(f.Path))
 	if err != nil {
 		return missing + " (listing its directory: " + err.Error() + ")"
 	}
+	var claims []string
 	for _, p := range files {
 		if !strings.HasSuffix(p, ".json") || path.Dir(p) != path.Dir(f.Path) || checkRepoPath(p) != nil {
 			continue
 		}
-		b, err := up.file(ctx, repo, ref, p)
-		if err != nil {
-			continue
-		}
-		var cf struct {
-			TrashID string `json:"trash_id"`
-		}
-		if json.Unmarshal(b, &cf) == nil && cf.TrashID == f.TrashID {
-			return missing + ": moved to " + p
+		if b, err := up.file(ctx, repo, ref, p); err == nil {
+			if id, err := trashID(b); err == nil && id == f.TrashID {
+				claims = append(claims, p)
+			}
 		}
 	}
-	return missing
+	switch len(claims) {
+	case 0:
+		return missing
+	case 1:
+		return missing + ": moved to " + claims[0]
+	}
+	return missing + ": its trash_id is in " + strings.Join(claims, ", ")
 }
 
 // sourceValue reads a SourceSpecification's value, refusing one outside the

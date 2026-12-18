@@ -2086,7 +2086,7 @@
       {
         "key": "audio",
         "title": "audio",
-        "reason": "audio coding and channel layout do not move picture timing.",
+        "reason": "arrapi reads no audio facts from release names, so these come as one digest.",
         "stems": [
           "aac",
           "dd",
@@ -2104,7 +2104,7 @@
       {
         "key": "video",
         "title": "video encoding",
-        "reason": "codec, grading, resolution, bit depth and 3D frame packing are encoder choices over one timeline.",
+        "reason": "arrapi takes no video encoding facts from TRaSH formats, so these come as one digest.",
         "stems": [
           "hdr*",
           "dv-*",
@@ -2128,7 +2128,7 @@
       {
         "key": "groups-language",
         "title": "release group and language",
-        "reason": "group quality tiers, indexer flags and audio or subtitle language are not timing facts.",
+        "reason": "group tiers, indexer flags and languages are not facts arrapi reads, so these come as one digest.",
         "stems": [
           "*-tier-*",
           "lq*",
