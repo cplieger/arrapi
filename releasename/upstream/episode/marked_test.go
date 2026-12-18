@@ -28,18 +28,35 @@ func TestMarkedMatches(t *testing.T) {
 
 func markedMatches(t *testing.T, timeout time.Duration, shards int) {
 	t.Helper()
-	v := newRules(&sonarrV4Table, timeout)
-	donors := make([]*regex, len(sonarrV4Table.reportTitle))
-	for i := range sonarrV4Table.reportTitle {
-		p := &sonarrV4Table.reportTitle[i]
-		donors[i] = mustCompile(&pattern{expr: p.expr, opts: p.opts, line: p.line}, timeout)
+	for _, spec := range specs {
+		t.Run(spec.set, func(t *testing.T) {
+			v := newRules(spec.tbl, timeout)
+			donors := make([]*regex, len(spec.tbl.reportTitle))
+			for i := range spec.tbl.reportTitle {
+				p := &spec.tbl.reportTitle[i]
+				donors[i] = mustCompile(&pattern{expr: p.expr, opts: p.opts, line: p.line}, timeout)
+			}
+			names := markedNames(t, spec)
+			for sh := range shards {
+				t.Run(strconv.Itoa(sh), func(t *testing.T) {
+					t.Parallel()
+					for k := sh; k < len(names); k += shards {
+						compareMarked(t, v, donors, names[k])
+					}
+				})
+			}
+		})
 	}
+}
+
+func markedNames(t *testing.T, spec tableSpec) []string {
+	t.Helper()
 	names := slices.Clone(spanSeeds)
 	for _, pin := range markerPins {
 		names = append(names, pin.name)
 	}
-	for _, f := range []string{"sonarr-v4.tsv", "sonarr2-v4.tsv"} {
-		for _, row := range readOracle(t, "sonarr-v4", f) {
+	for _, f := range spec.oracle {
+		for _, row := range readOracle(t, spec.set, f) {
 			names = append(names, row.cells["title"])
 		}
 	}
@@ -51,16 +68,7 @@ func markedMatches(t *testing.T, timeout time.Duration, shards int) {
 			names = append(names, n[:k+1]+"0"+n[k+1:])
 		}
 	}
-	t.Run("shards", func(t *testing.T) {
-		for sh := range shards {
-			t.Run(strconv.Itoa(sh), func(t *testing.T) {
-				t.Parallel()
-				for k := sh; k < len(names); k += shards {
-					compareMarked(t, v, donors, names[k])
-				}
-			})
-		}
-	})
+	return names
 }
 
 func compareMarked(t *testing.T, v *rules, donors []*regex, name string) {

@@ -56,6 +56,10 @@ type table struct {
 	websitePrefix, websitePostfix, sixDigitAirDate, cleanTorrentSuffix pattern
 	cleanQualityBrackets, yearInTitle, requestInfo                     pattern
 
+	// v5 only: the daily decode's month names, and ParseSeasonTitle's regexes
+	shortMonths                                                     map[string]int
+	animeSpecialMarker, animeSeasonReleaseMetadata, duplicateSpaces pattern
+
 	qualityVersion, qualityRawHD, qualitySource, qualityResolution pattern
 	qualityAltResolution, qualityCodec, qualityOtherSource         pattern
 	qualityAnimeBluray, qualityAnimeWebDL, qualityRemux            pattern

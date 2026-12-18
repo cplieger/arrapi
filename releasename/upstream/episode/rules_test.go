@@ -26,58 +26,95 @@ var update = flag.Bool("update", false, "rewrite the generated tables from testd
 
 // tableSpec says which donor declaration fills which table field.
 type tableSpec struct {
+	tbl    *table
 	set    string // testdata folder
 	goFile string
 	goVar  string
 	header []string
+	oracle []string // the set's oracle files in its testdata folder
 	fields []extract.Field
 }
 
-var v4Spec = tableSpec{
-	set:    "sonarr-v4",
-	goFile: "sonarr_v4_rules.go",
-	goVar:  "sonarrV4Table",
-	header: []string{
-		"SPDX-License-Identifier: GPL-3.0-or-later AND GPL-3.0-only",
-		"SPDX-FileCopyrightText: 2026 cplieger",
-		"SPDX-FileCopyrightText: Sonarr contributors",
-		"",
-		"The patterns, replacement templates and fixed arrays below are copied as",
-		"written from Sonarr's Parser.cs, QualityParser.cs and MediaFileExtensions.cs",
-		"(testdata/sonarr-v4, manifest.json) by the extraction in internal/extract.",
-		"Each report pattern's marked copy wraps the marker slots of",
-		"testdata/markers.txt as groups _m<N>.",
+// sonarrFields are the table fields both lines fill, where v4 declares them.
+var sonarrFields = []extract.Field{
+	{Go: "preSubstitution", File: "Parser.cs", Decl: "PreSubstitutionRegex", Shape: extract.Many},
+	{Go: "reportTitle", File: "Parser.cs", Decl: "ReportTitleRegex", Shape: extract.ManyMarked},
+	{Go: "rejectHashed", File: "Parser.cs", Decl: "RejectHashedReleasesRegexes", Shape: extract.Many},
+	{Go: "seasonFolder", File: "Parser.cs", Decl: "SeasonFolderRegexes", Shape: extract.Many},
+	{Go: "reversedTitle", File: "Parser.cs", Decl: "ReversedTitleRegex", Shape: extract.One},
+	{Go: "normalize", File: "Parser.cs", Decl: "NormalizeRegex", Shape: extract.One},
+	{Go: "percent", File: "Parser.cs", Decl: "PercentRegex", Shape: extract.One},
+	{Go: "fileExtension", File: "Parser.cs", Decl: "FileExtensionRegex", Shape: extract.One},
+	{Go: "simpleTitle", File: "Parser.cs", Decl: "SimpleTitleRegex", Shape: extract.One},
+	{Go: "websitePrefix", File: "Parser.cs", Decl: "WebsitePrefixRegex", Shape: extract.One},
+	{Go: "websitePostfix", File: "Parser.cs", Decl: "WebsitePostfixRegex", Shape: extract.One},
+	{Go: "sixDigitAirDate", File: "Parser.cs", Decl: "SixDigitAirDateRegex", Shape: extract.One},
+	{Go: "cleanTorrentSuffix", File: "Parser.cs", Decl: "CleanTorrentSuffixRegex", Shape: extract.One},
+	{Go: "cleanQualityBrackets", File: "Parser.cs", Decl: "CleanQualityBracketsRegex", Shape: extract.One},
+	{Go: "yearInTitle", File: "Parser.cs", Decl: "YearInTitleRegex", Shape: extract.One},
+	{Go: "requestInfo", File: "Parser.cs", Decl: "RequestInfoRegex", Shape: extract.One},
+	{Go: "numbers", File: "Parser.cs", Decl: "Numbers", Shape: extract.Strings},
+	{Go: "qualityVersion", File: "QualityParser.cs", Decl: "VersionRegex", Shape: extract.One},
+	{Go: "qualityRawHD", File: "QualityParser.cs", Decl: "RawHDRegex", Shape: extract.One},
+	{Go: "qualitySource", File: "QualityParser.cs", Decl: "SourceRegex", Shape: extract.One},
+	{Go: "qualityResolution", File: "QualityParser.cs", Decl: "ResolutionRegex", Shape: extract.One},
+	{Go: "qualityAltResolution", File: "QualityParser.cs", Decl: "AlternativeResolutionRegex", Shape: extract.One},
+	{Go: "qualityCodec", File: "QualityParser.cs", Decl: "CodecRegex", Shape: extract.One},
+	{Go: "qualityOtherSource", File: "QualityParser.cs", Decl: "OtherSourceRegex", Shape: extract.One},
+	{Go: "qualityAnimeBluray", File: "QualityParser.cs", Decl: "AnimeBlurayRegex", Shape: extract.One},
+	{Go: "qualityAnimeWebDL", File: "QualityParser.cs", Decl: "AnimeWebDlRegex", Shape: extract.One},
+	{Go: "qualityRemux", File: "QualityParser.cs", Decl: "RemuxRegex", Shape: extract.One},
+	{Go: "mediaExtensions", File: "MediaFileExtensions.cs", Decl: "FileExtensions", Shape: extract.Strings},
+}
+
+// sonarrSpec is a line's spec: the header lines naming its donor files, its
+// fields where it declares them (moved: declaration to file), then the fields
+// only it fills.
+func sonarrSpec(tbl *table, line string, files []string, moved map[string]string, own ...extract.Field) tableSpec {
+	fields := slices.Clone(sonarrFields)
+	for i := range fields {
+		if f, ok := moved[fields[i].Decl]; ok {
+			fields[i].File = f
+		}
+	}
+	return tableSpec{
+		tbl:    tbl,
+		set:    "sonarr-" + line,
+		goFile: "sonarr_" + line + "_rules.go",
+		goVar:  "sonarr" + strings.ToUpper(line) + "Table",
+		header: slices.Concat([]string{
+			"SPDX-License-Identifier: GPL-3.0-or-later AND GPL-3.0-only",
+			"SPDX-FileCopyrightText: 2026 cplieger",
+			"SPDX-FileCopyrightText: Sonarr contributors",
+			"",
+			"The patterns, replacement templates and fixed arrays below are copied as",
+		}, files, []string{
+			"(testdata/sonarr-" + line + ", manifest.json) by the extraction in internal/extract.",
+			"Each report pattern's marked copy wraps the marker slots of",
+			"testdata/markers.txt as groups _m<N>.",
+		}),
+		oracle: []string{"sonarr-" + line + ".tsv", "sonarr2-" + line + ".tsv"},
+		fields: append(fields, own...),
+	}
+}
+
+var specs = []tableSpec{
+	sonarrSpec(&sonarrV4Table, "v4", []string{"written from Sonarr's Parser.cs, QualityParser.cs and MediaFileExtensions.cs"}, nil),
+	sonarrSpec(&sonarrV5Table, "v5", []string{
+		"written from Sonarr's Parser.cs, ParserCommon.cs, FileExtensions.cs,",
+		"QualityParser.cs and MediaFileExtensions.cs",
+	}, map[string]string{
+		"PreSubstitutionRegex":    "ParserCommon.cs",
+		"WebsitePrefixRegex":      "ParserCommon.cs",
+		"WebsitePostfixRegex":     "ParserCommon.cs",
+		"CleanTorrentSuffixRegex": "ParserCommon.cs",
+		"FileExtensionRegex":      "FileExtensions.cs",
 	},
-	fields: []extract.Field{
-		{Go: "preSubstitution", File: "Parser.cs", Decl: "PreSubstitutionRegex", Shape: extract.Many},
-		{Go: "reportTitle", File: "Parser.cs", Decl: "ReportTitleRegex", Shape: extract.ManyMarked},
-		{Go: "rejectHashed", File: "Parser.cs", Decl: "RejectHashedReleasesRegexes", Shape: extract.Many},
-		{Go: "seasonFolder", File: "Parser.cs", Decl: "SeasonFolderRegexes", Shape: extract.Many},
-		{Go: "reversedTitle", File: "Parser.cs", Decl: "ReversedTitleRegex", Shape: extract.One},
-		{Go: "normalize", File: "Parser.cs", Decl: "NormalizeRegex", Shape: extract.One},
-		{Go: "percent", File: "Parser.cs", Decl: "PercentRegex", Shape: extract.One},
-		{Go: "fileExtension", File: "Parser.cs", Decl: "FileExtensionRegex", Shape: extract.One},
-		{Go: "simpleTitle", File: "Parser.cs", Decl: "SimpleTitleRegex", Shape: extract.One},
-		{Go: "websitePrefix", File: "Parser.cs", Decl: "WebsitePrefixRegex", Shape: extract.One},
-		{Go: "websitePostfix", File: "Parser.cs", Decl: "WebsitePostfixRegex", Shape: extract.One},
-		{Go: "sixDigitAirDate", File: "Parser.cs", Decl: "SixDigitAirDateRegex", Shape: extract.One},
-		{Go: "cleanTorrentSuffix", File: "Parser.cs", Decl: "CleanTorrentSuffixRegex", Shape: extract.One},
-		{Go: "cleanQualityBrackets", File: "Parser.cs", Decl: "CleanQualityBracketsRegex", Shape: extract.One},
-		{Go: "yearInTitle", File: "Parser.cs", Decl: "YearInTitleRegex", Shape: extract.One},
-		{Go: "requestInfo", File: "Parser.cs", Decl: "RequestInfoRegex", Shape: extract.One},
-		{Go: "numbers", File: "Parser.cs", Decl: "Numbers", Shape: extract.Strings},
-		{Go: "qualityVersion", File: "QualityParser.cs", Decl: "VersionRegex", Shape: extract.One},
-		{Go: "qualityRawHD", File: "QualityParser.cs", Decl: "RawHDRegex", Shape: extract.One},
-		{Go: "qualitySource", File: "QualityParser.cs", Decl: "SourceRegex", Shape: extract.One},
-		{Go: "qualityResolution", File: "QualityParser.cs", Decl: "ResolutionRegex", Shape: extract.One},
-		{Go: "qualityAltResolution", File: "QualityParser.cs", Decl: "AlternativeResolutionRegex", Shape: extract.One},
-		{Go: "qualityCodec", File: "QualityParser.cs", Decl: "CodecRegex", Shape: extract.One},
-		{Go: "qualityOtherSource", File: "QualityParser.cs", Decl: "OtherSourceRegex", Shape: extract.One},
-		{Go: "qualityAnimeBluray", File: "QualityParser.cs", Decl: "AnimeBlurayRegex", Shape: extract.One},
-		{Go: "qualityAnimeWebDL", File: "QualityParser.cs", Decl: "AnimeWebDlRegex", Shape: extract.One},
-		{Go: "qualityRemux", File: "QualityParser.cs", Decl: "RemuxRegex", Shape: extract.One},
-		{Go: "mediaExtensions", File: "MediaFileExtensions.cs", Decl: "FileExtensions", Shape: extract.Strings},
-	},
+		extract.Field{Go: "shortMonths", File: "Parser.cs", Decl: "ShortMonths", Shape: extract.IntMap},
+		extract.Field{Go: "animeSpecialMarker", File: "Parser.cs", Decl: "AnimeSpecialMarkerRegex", Shape: extract.One},
+		extract.Field{Go: "animeSeasonReleaseMetadata", File: "Parser.cs", Decl: "AnimeSeasonReleaseMetadataRegex", Shape: extract.One},
+		extract.Field{Go: "duplicateSpaces", File: "Parser.cs", Decl: "DuplicateSpacesRegex", Shape: extract.One},
+	),
 }
 
 // manifest records each donor file of a set at its commit.
@@ -136,7 +173,7 @@ func readMarkers(t *testing.T) map[string]string {
 func TestRuleTables(t *testing.T) {
 	markers := readMarkers(t)
 	used := map[string]bool{}
-	for _, spec := range []tableSpec{v4Spec} {
+	for _, spec := range specs {
 		t.Run(spec.set, func(t *testing.T) {
 			m := readManifest(t, spec.set)
 			decls := map[string]map[string]extract.Decl{}
@@ -188,7 +225,8 @@ func TestRuleTables(t *testing.T) {
 // manifest line, so a donor change is never taken without regenerating the
 // table and re-reading the port.
 func TestDonorManifest(t *testing.T) {
-	for _, set := range []string{"sonarr-v4"} {
+	for _, spec := range specs {
+		set := spec.set
 		t.Run(set, func(t *testing.T) {
 			m := readManifest(t, set)
 			if len(m.Commit) != 40 {
@@ -228,16 +266,17 @@ func TestDonorManifest(t *testing.T) {
 	}
 }
 
-// tablePatterns is every pattern of one table.
+// tablePatterns is every pattern of one table; a field its line's donors do
+// not declare is empty and left out.
 func tablePatterns(tbl *table) []pattern {
-	return slices.Concat(tbl.preSubstitution, tbl.reportTitle, tbl.rejectHashed, tbl.seasonFolder, []pattern{
+	return slices.DeleteFunc(slices.Concat(tbl.preSubstitution, tbl.reportTitle, tbl.rejectHashed, tbl.seasonFolder, []pattern{
 		tbl.reversedTitle, tbl.normalize, tbl.percent, tbl.fileExtension, tbl.simpleTitle,
 		tbl.websitePrefix, tbl.websitePostfix, tbl.sixDigitAirDate, tbl.cleanTorrentSuffix,
 		tbl.cleanQualityBrackets, tbl.yearInTitle, tbl.requestInfo, tbl.qualityVersion,
 		tbl.qualityRawHD, tbl.qualitySource, tbl.qualityResolution, tbl.qualityAltResolution,
 		tbl.qualityCodec, tbl.qualityOtherSource, tbl.qualityAnimeBluray, tbl.qualityAnimeWebDL,
-		tbl.qualityRemux,
-	})
+		tbl.qualityRemux, tbl.animeSpecialMarker, tbl.animeSeasonReleaseMetadata, tbl.duplicateSpaces,
+	}), func(p pattern) bool { return p.expr == "" })
 }
 
 // allPatterns is every pattern of every set.
@@ -246,10 +285,12 @@ func allPatterns() []pattern { return tablePatterns(&sonarrV4Table) }
 // TestTablesCompile compiles every pattern and template of every set, so a
 // template naming a group its pattern lacks fails here and not at a read.
 func TestTablesCompile(t *testing.T) {
-	ps := allPatterns()
-	for i := range ps {
-		if _, err := compile(&ps[i], matchTimeout); err != nil {
-			t.Errorf("%v", err)
+	for _, spec := range specs {
+		ps := tablePatterns(spec.tbl)
+		for i := range ps {
+			if _, err := compile(&ps[i], matchTimeout); err != nil {
+				t.Errorf("%s: %v", spec.set, err)
+			}
 		}
 	}
 }
@@ -261,14 +302,16 @@ func TestReportedGroups(t *testing.T) {
 	for _, gc := range groupCaptures {
 		known[gc.name] = true
 	}
-	for _, p := range sonarrV4Table.reportTitle {
-		r := mustCompile(&pattern{expr: p.expr, opts: p.opts}, matchTimeout)
-		for _, name := range r.re.GetGroupNames() {
-			if name == "" || (name[0] >= '0' && name[0] <= '9') {
-				continue
-			}
-			if !known[name] && unreportedGroups[name] == "" {
-				t.Errorf("sonarr-v4 line %d: group %q is neither a Capture nor unreported", p.line, name)
+	for _, spec := range specs {
+		for _, p := range spec.tbl.reportTitle {
+			r := mustCompile(&pattern{expr: p.expr, opts: p.opts}, matchTimeout)
+			for _, name := range r.re.GetGroupNames() {
+				if name == "" || (name[0] >= '0' && name[0] <= '9') {
+					continue
+				}
+				if !known[name] && !unreportedGroups[name] {
+					t.Errorf("%s line %d: group %q is neither a Capture nor unreported", spec.set, p.line, name)
+				}
 			}
 		}
 	}

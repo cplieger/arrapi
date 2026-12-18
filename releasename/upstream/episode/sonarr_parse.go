@@ -420,7 +420,7 @@ func (v *rules) decodeMatch(d *decode, m, m0 match) (step, error) {
 			return stepOn, err
 		}
 	}
-	if len(ep) == 2 && success(m0, "episodecount") && ep[1].String() == groupString(m0, "episodecount") {
+	if len(ep) == 2 && success(m0, groupEpisodeCount) && ep[1].String() == groupString(m0, groupEpisodeCount) {
 		d.info.Episodes, d.episodes = Range{}, 0
 		d.info.FullSeason = true
 	}
@@ -513,7 +513,7 @@ func decodeSeason(d *decode, m0 match) error {
 	if !isNullOrWhiteSpace(groupString(m0, "extras")) {
 		d.info.SeasonExtra = true
 	}
-	part := groupString(m0, "seasonpart")
+	part := groupString(m0, groupSeasonPart)
 	if isNullOrWhiteSpace(part) {
 		d.info.FullSeason = true
 		return nil
@@ -536,10 +536,10 @@ func (v *rules) decodeDaily(d *decode, m0 match, year int) error {
 		d.last = max(d.last, endIndex(m0, g))
 	}
 	d.info.AirDate, d.info.Daily = date, true
-	if !success(m0, "part") {
+	if !success(m0, groupPart) {
 		return nil
 	}
-	d.info.DailyPart, err = convertToInt32(groupString(m0, "part"))
+	d.info.DailyPart, err = convertToInt32(groupString(m0, groupPart))
 	return err
 }
 

@@ -141,9 +141,12 @@ const (
 
 // The numeric groups the decode reads by name.
 const (
-	groupSeason   = "season"
-	groupEpisode  = "episode"
-	groupAbsolute = "absoluteepisode"
+	groupSeason       = "season"
+	groupEpisode      = "episode"
+	groupAbsolute     = "absoluteepisode"
+	groupSeasonPart   = "seasonpart"
+	groupPart         = "part"
+	groupEpisodeCount = "episodecount"
 )
 
 // groupCaptures maps each reported group name to its Capture, in the order
@@ -171,14 +174,14 @@ var groupCaptures = []struct {
 	{"shortairmonth", CaptureShortAirMonth, false},
 	{"titleyear", CaptureTitleYear, true},
 	{"splitepisode", CaptureSplitEpisode, false},
-	{"seasonpart", CaptureSeasonPart, true},
-	{"part", CapturePart, true},
-	{"episodecount", CaptureEpisodeCount, true},
+	{groupSeasonPart, CaptureSeasonPart, true},
+	{groupPart, CapturePart, true},
+	{groupEpisodeCount, CaptureEpisodeCount, true},
 }
 
 // unreportedGroups are groups a set's rules hold that are no fact: sep is the
 // date separator a backreference repeats.
-var unreportedGroups = map[string]string{"sep": "sep"}
+var unreportedGroups = map[string]bool{"sep": true}
 
 // Token is one capture of one match.
 type Token struct {
