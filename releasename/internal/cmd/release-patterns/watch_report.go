@@ -540,7 +540,7 @@ func (w *watcher) codeLines(src []byte, k watchKey) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	blank := append(comments, w.declSpans(toks, k)...)
+	blank := slices.Concat(comments, w.declSpans(toks, k))
 	text := []byte(string(src))
 	for _, sp := range blank {
 		for i := sp[0]; i < sp[1]; i++ {

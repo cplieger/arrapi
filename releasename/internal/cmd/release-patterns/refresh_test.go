@@ -571,7 +571,7 @@ func TestRefreshStepPausesWorkflowCommands(t *testing.T) {
 			t.Errorf("a step before the refresh uses %s, whose problem matchers the step does not remove", uses)
 		}
 	}
-	const token = "0123456789abcdef0123456789abcdef"
+	const token = "the-openssl-stub-value"
 	run := func(t *testing.T, opensslStatus int) (string, error) {
 		stubs := fmt.Sprintf("openssl() { echo %s; return %d; }\ngo() { echo tool-out; echo tool-err >&2; }\n", token, opensslStatus)
 		file := filepath.Join(t.TempDir(), "step.sh")

@@ -127,11 +127,11 @@ func (s *cfSpec) UnmarshalJSON(b []byte) error {
 	var raw struct {
 		Name           *string `json:"name"`
 		Implementation *string `json:"implementation"`
+		Negate         *bool   `json:"negate"`
+		Required       *bool   `json:"required"`
 		Fields         struct {
 			Value json.RawMessage `json:"value"`
 		} `json:"fields"`
-		Negate   *bool `json:"negate"`
-		Required *bool `json:"required"`
 	}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return err

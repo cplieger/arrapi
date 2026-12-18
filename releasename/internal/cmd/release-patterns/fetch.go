@@ -494,7 +494,7 @@ func (r *tokReader) regexDecl(typ string, replace bool) (csSymbol, error) {
 	}
 	sym.pattern = pat.text
 	if replace {
-		if err := r.expect(","); err != nil {
+		if err = r.expect(","); err != nil {
 			return csSymbol{}, err
 		}
 		rep, _ := r.next()
