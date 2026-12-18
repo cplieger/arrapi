@@ -224,6 +224,12 @@ func (g *generator) regex(s *symbolDecl, cs *csSymbol, gs *genSymbol) bool {
 	if g.refuse(r) {
 		return false
 	}
+	// Parse clamps a name before its cleanups, which stay within the clamp
+	// only while each replacement removes what it matches.
+	if cs.replacement != "" {
+		g.refuse(&refusal{id: s.ID, reason: fmt.Sprintf("replacement %q is not empty: Parse runs each cleanup only as a removal", cs.replacement)})
+		return false
+	}
 	gs.options, gs.replacement = opts, cs.replacement
 	g.originals[s.ID] = original{Pattern: cs.pattern, Options: slices.Sorted(slices.Values(s.Options)), Replacement: cs.replacement}
 	if s.Override != "" {
@@ -235,8 +241,8 @@ func (g *generator) regex(s *symbolDecl, cs *csSymbol, gs *genSymbol) bool {
 		g.share[cs.pattern] = gs.rule
 		return true
 	}
-	if strings.Contains(cs.replacement, "$") {
-		g.refuse(&refusal{id: s.ID, reason: "a substituting replacement needs an override"})
+	if cs.pattern == "" {
+		g.refuse(&refusal{id: s.ID, reason: "the pattern is empty"})
 		return false
 	}
 	re, err := netregex.Compile(cs.pattern, opts)
@@ -311,7 +317,7 @@ func (g *generator) spec(id string, spec *cfSpec) (genSpec, bool) {
 		return gs, true
 	}
 	var pattern string
-	if err := json.Unmarshal(spec.Fields.Value, &pattern); err != nil {
+	if err := json.Unmarshal(spec.Value, &pattern); err != nil {
 		return gs, !g.refuse(&refusal{id: id, reason: fmt.Sprintf("spec %s: value is not a string", spec.Name)})
 	}
 	g.originals[id] = original{Pattern: pattern, Options: []string{"IgnoreCase"}, Spec: spec.Name}

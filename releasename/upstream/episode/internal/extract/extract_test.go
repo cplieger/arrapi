@@ -118,6 +118,7 @@ func TestParseRefuses(t *testing.T) {
 		"expression body":   `public IDictionary<char, string> Provide() => new Dictionary<char, string> { {'a', "b"} };`,
 		"more after return": provide + `{ {'a', "b"} }; Log(); }`,
 		"a second Provide":  provide + `{ {'a', "b"} }; } IDictionary<char, string> IDiacriticProvider.Provide() => new Dictionary<char, string>();`,
+		"conditional code":  "#if DEBUG\nstatic readonly Regex R = new Regex(@\"x\");\n#endif\n",
 	} {
 		if _, err := Parse([]byte(src)); err == nil {
 			t.Errorf("%s: Parse accepted %s", name, src)

@@ -372,6 +372,9 @@ func (m *manifest) validateSymbol(s *symbolDecl, seen map[string]bool) error {
 	if s.Override != "" && len(s.Groups)+len(s.Captures) > 0 {
 		return fmt.Errorf("%s: an override's groups are pinned by its hash, not declared", s.ID)
 	}
+	if s.Override != "" && s.Kind == kindReplace {
+		return fmt.Errorf("%s: a cleanup has no override: Parse runs it as published", s.ID)
+	}
 	return nil
 }
 

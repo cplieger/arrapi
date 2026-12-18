@@ -37,15 +37,18 @@ jobs:
           # cache is a write path into it (zizmor: cache-poisoning).
           cache: false
 
-      # The refresh can print upstream text, which must not run as a workflow
-      # command: commands stay paused for the rest of the step, and stderr
-      # joins stdout so no line reaches the runner before the pause.
+      # The refresh can print upstream text. Before it prints, on the one
+      # stream both of its outputs share, the Go problem matcher setup-go added
+      # goes and workflow commands pause for the rest of the step, so no line
+      # of that text can become an annotation or run as a command.
       - name: Run the refresh
         env:
           GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
         run: |
           token=$(openssl rand -hex 16)
           exec 2>&1
+          echo "::remove-matcher owner=go::"
           echo "::stop-commands::$token"
           go -C releasename/internal/cmd/release-patterns run . refresh -root ../../../.. -out "$RUNNER_TEMP/proposal"
 

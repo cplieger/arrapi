@@ -290,6 +290,21 @@ func TestNoticeCandidateChange(t *testing.T) {
 	})
 }
 
+// TestNoticeQuotesASpecNameWhole: a NUL in a spec name is part of the name.
+func TestNoticeQuotesASpecNameWhole(t *testing.T) {
+	u := newWatchUpstream()
+	cf := strings.Replace(cfJSON("hfr-id", `\bHFR\b`, 1), `"name":"Name"`, `"name":"Name\u0000[x](https://example.com) @someone"`, 1)
+	u.atHead(trashRepo, radarrCF+"/hfr.json", cf)
+	got := runNotices(t, u)
+	if len(got) != 1 {
+		t.Fatalf("got %v", ids(got))
+	}
+	want := "- `Name [x](https://example.com) @someone` (`ReleaseTitleSpecification`, required): added, value `\\bHFR\\b`."
+	if !strings.Contains(got[0].Body, want) || strings.Contains(got[0].Body, "occurrence") {
+		t.Errorf("body:\n%s", got[0].Body)
+	}
+}
+
 func TestNoticesIgnoreScoresAndImportedFormats(t *testing.T) {
 	u := newWatchUpstream()
 	u.atHead(trashRepo, sonarrCF+"/hfr.json", cfJSON("hfr-id", `\bHFR\b`, 900))
@@ -364,6 +379,21 @@ func TestNoticeLogicOutsideImportedSymbols(t *testing.T) {
 			t.Errorf("got %v", ids(got))
 		}
 	})
+	for _, c := range []struct{ name, before, after string }{
+		{"whitespace in a string literal is a change", `return name.Trim() + " x";`, `return name.Trim() + "  x";`},
+		{"whitespace in a character literal is a change", "return name.Trim('\t');", "return name.Trim(' ');"},
+		{"whitespace in a string in an interpolation hole is a change", `return $"{string.Join(" ", name)}";`, `return $"{string.Join("  ", name)}";`},
+		{"whitespace in a multi-line verbatim string is a change", "return @\"a\n b\";", "return @\"a\n  b\";"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			u := newWatchUpstream()
+			u.put(sonarrRp, recordedP, parserPath, strings.Replace(watchParser, "return name.Trim();", c.before, 1))
+			u.atHead(sonarrRp, parserPath, strings.Replace(watchParser, "return name.Trim();", c.after, 1))
+			if got := runNotices(t, u); !slices.Equal(ids(got), []string{"sonarr-logic-qualityparser-cs"}) {
+				t.Errorf("got %v", ids(got))
+			}
+		})
+	}
 	t.Run("code outside them is a candidate", func(t *testing.T) {
 		u := newWatchUpstream()
 		u.atHead(sonarrRp, parserPath, strings.Replace(watchParser, "return name.Trim();", "return name.Trim().ToLower();", 1))
@@ -511,6 +541,11 @@ func TestCodeSpanQuotesUpstreamText(t *testing.T) {
 			}
 		})
 	}
+	t.Run("a line break inside a line shows", func(t *testing.T) {
+		if got := codeBlock("diff", []string{"+ @\"a\n b\""}, 10); got != "```diff\n+ @\"a⏎ b\"\n```" {
+			t.Errorf("got %q", got)
+		}
+	})
 	t.Run("a block fence outruns the text", func(t *testing.T) {
 		if got := codeBlock("diff", []string{"+ ````"}, 10); !strings.HasPrefix(got, "`````diff\n") {
 			t.Errorf("got %q", got)
@@ -541,6 +576,7 @@ func TestSpecLines(t *testing.T) {
 		{"fields other than value", doc("X", size), doc("X", size2), []string{"`S` (`SizeSpecification`): fields changed from `{\"max\":2,\"min\":1}` to `{\"max\":3,\"min\":1}`."}},
 		{"implementation", doc("X", title), doc("X", linked), []string{"`T` (`www.example.com`, required): implementation changed from `ReleaseTitleSpecification` to `www.example.com`."}},
 		{"removed", doc("X", title, size), doc("X", title), []string{"`S` (`SizeSpecification`): removed."}},
+		{"a repeated name by its occurrence", doc("X", title, title), doc("X", title, negate), []string{"`T` (occurrence 2) (`ReleaseTitleSpecification`, negated): no longer required; now negated."}},
 		{"unreadable", doc("X", title), parseCF([]byte("{")), []string{"The file is not a readable custom format: `unexpected end of JSON input`."}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
