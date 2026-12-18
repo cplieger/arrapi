@@ -446,43 +446,54 @@ func scan(s string) ([]tok, error) {
 // scanTok reads the token at s[i].
 func scanTok(s string, i int) (tok, error) {
 	r, size := utf8.DecodeRuneInString(s[i:])
-	t := tok{at: i}
 	switch {
 	case r == '\\':
-		n, err := escapeSize(s[i:])
-		t.text = s[i : i+n]
-		if n == 2 && strings.ContainsRune(`-[#~`, rune(t.text[1])) {
-			t.writes = []rune{rune(t.text[1])}
-		}
-		return t, err
+		return scanEscape(s, i)
 	case r == '[':
-		n, err := classSize(s[i:])
-		t.text = s[i : i+n]
-		t.negated = strings.HasPrefix(t.text, "[^")
-		if err == nil {
-			t.writes = classWrites(t.text)
-		}
-		return t, err
+		return scanClass(s, i)
 	case r == '(':
 		opening, err := groupOpening(s[i:])
-		if err != nil {
-			return t, err
-		}
-		t.text, t.open = opening, true
-		t.look = slices.Contains([]string{"(?=", "(?!", "(?<=", "(?<!"}, t.text)
-	case r == '*' || r == '+' || r == '?' || r == '{' && quantifierLen(s[i:]) > 0:
+		look := slices.Contains([]string{"(?=", "(?!", "(?<=", "(?<!"}, opening)
+		return tok{at: i, text: opening, open: true, look: look}, err
+	case quantifierStart(s[i:]):
 		n := max(size, quantifierLen(s[i:]))
 		if i+n < len(s) && s[i+n] == '?' {
 			n++
 		}
-		t.text, t.quant = s[i:i+n], true
-	default:
-		t.text = s[i : i+size]
-		if strings.ContainsRune(`-#~`, r) {
-			t.writes = []rune{r}
-		}
+		return tok{at: i, text: s[i : i+n], quant: true}, nil
+	}
+	t := tok{at: i, text: s[i : i+size]}
+	if strings.ContainsRune(`-#~`, r) {
+		t.writes = []rune{r}
 	}
 	return t, nil
+}
+
+// scanEscape reads the escape at s[i].
+func scanEscape(s string, i int) (tok, error) {
+	n, err := escapeSize(s[i:])
+	t := tok{at: i, text: s[i : i+n]}
+	if n == 2 && strings.ContainsRune(`-[#~`, rune(t.text[1])) {
+		t.writes = []rune{rune(t.text[1])}
+	}
+	return t, err
+}
+
+// scanClass reads the class at s[i].
+func scanClass(s string, i int) (tok, error) {
+	n, err := classSize(s[i:])
+	if err != nil {
+		return tok{}, err
+	}
+	t := tok{at: i, text: s[i : i+n]}
+	t.negated = strings.HasPrefix(t.text, "[^")
+	t.writes = classWrites(t.text)
+	return t, nil
+}
+
+// quantifierStart reports a quantifier at the start of s.
+func quantifierStart(s string) bool {
+	return strings.ContainsRune("*+?", rune(s[0])) || quantifierLen(s) > 0
 }
 
 // groupOpening reads the group opening at s[0]: one of the constructs the
