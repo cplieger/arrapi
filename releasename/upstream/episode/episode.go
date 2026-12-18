@@ -139,6 +139,13 @@ const (
 	CaptureEpisodeCount
 )
 
+// The numeric groups the decode reads by name.
+const (
+	groupSeason   = "season"
+	groupEpisode  = "episode"
+	groupAbsolute = "absoluteepisode"
+)
+
 // groupCaptures maps each reported group name to its Capture, in the order
 // Captures lists them; every other group a set's rules hold is in
 // unreportedGroups.
@@ -148,9 +155,9 @@ var groupCaptures = []struct {
 	number  bool
 }{
 	{"title", CaptureTitle, false},
-	{"season", CaptureSeason, true},
-	{"episode", CaptureEpisode, true},
-	{"absoluteepisode", CaptureAbsolute, true},
+	{groupSeason, CaptureSeason, true},
+	{groupEpisode, CaptureEpisode, true},
+	{groupAbsolute, CaptureAbsolute, true},
 	{"subgroup", CaptureSubgroup, false},
 	{"hash", CaptureHash, false},
 	{"special", CaptureSpecial, false},

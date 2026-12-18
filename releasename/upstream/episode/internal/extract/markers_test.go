@@ -104,6 +104,7 @@ func TestMarkRefuses(t *testing.T) {
 		`(?<s>-)«\k<s>»(?<episode>\d)`:           `holds \k<s>`,
 		`«(?<sub>x)»(?<episode>\d)`:              "holds the group (?<sub>",
 		`«(?:\W|e)»(?<episode>\d)`:               `holds a \W with no letter`,
+		`«(?:Part|)\W-?»(?<episode>\d)`:          `holds a \W with no letter`,
 		`«(?:|Part)\W-?»(?<episode>\d)`:          `holds a \W with no letter`,
 		`«\W[e.]»(?<episode>\d)`:                 `holds a \W with no letter`,
 		`«\We{0,1}»(?<episode>\d)`:               `holds a \W with no letter`,

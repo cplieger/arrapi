@@ -400,7 +400,7 @@ func (v *v4Rules) decodeNumbers(d *decode, ms []match) (step, error) {
 }
 
 func (v *v4Rules) decodeMatch(d *decode, m, m0 match) (step, error) {
-	ep, abs := captures(m, "episode"), captures(m, "absoluteepisode")
+	ep, abs := captures(m, groupEpisode), captures(m, groupAbsolute)
 	if st, err := v.decodeEpisodes(d, m, ep); st != stepOn || err != nil {
 		return st, err
 	}
@@ -422,7 +422,7 @@ func (v *v4Rules) decodeMatch(d *decode, m, m0 match) (step, error) {
 // decodeSeasons reads the first match's seasons, or a mini-series' season 1.
 func decodeSeasons(d *decode, m0 match) {
 	var seasons []int
-	for _, s := range captures(m0, "season") {
+	for _, s := range captures(m0, groupSeason) {
 		if n, ok := tryParseInt32(s.String()); ok {
 			seasons = append(seasons, n)
 			d.last = max(d.last, s.RuneIndex+s.RuneLength)
