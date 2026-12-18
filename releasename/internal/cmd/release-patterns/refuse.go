@@ -121,14 +121,14 @@ type cfFile struct {
 	Specifications []cfSpec
 }
 
-// cfSpec is one specification. Value is fields.value as JSON, never null.
+// cfSpec is one specification.
 type cfSpec struct {
 	Name, Implementation string
 	Value                json.RawMessage
 	Negate, Required     bool
 }
 
-// readFormat reads the members of a CF file the import uses.
+// readFormat sets each specification's Value to fields.value, never null.
 func readFormat(b []byte) (cfFile, error) {
 	var (
 		f     cfFile
@@ -175,7 +175,7 @@ func readSpec(b []byte) (s cfSpec, fields map[string]json.RawMessage, err error)
 		v   any
 		key string
 	}{{&s.Implementation, "implementation"}, {&s.Negate, "negate"}, {&s.Required, "required"}, {&raw, "fields"}} {
-		if err := member(m, f.key, f.v); err != nil {
+		if err = member(m, f.key, f.v); err != nil {
 			return cfSpec{}, nil, fmt.Errorf("spec %s: %w", s.Name, err)
 		}
 	}
@@ -185,7 +185,6 @@ func readSpec(b []byte) (s cfSpec, fields map[string]json.RawMessage, err error)
 	return s, fields, nil
 }
 
-// trashID reads a CF file's trash_id.
 func trashID(b []byte) (string, error) {
 	var id string
 	m, err := objectMembers(b)
@@ -314,32 +313,44 @@ func fetchFormat(ctx context.Context, up *upstream, repo, ref, id string, f *for
 	return cf, nil
 }
 
-// missingFormat names a missing CF and the other files of its directory
-// that hold its trash_id.
+// missingFormat names a missing CF, the other files of its directory that
+// hold its trash_id, and those it could not read; it says "moved to" only
+// when it read them all and one holds the id.
 func missingFormat(ctx context.Context, up *upstream, repo, ref string, f *formatFile) string {
 	missing := f.Path + " missing"
 	files, err := up.dir(ctx, repo, ref, path.Dir(f.Path))
 	if err != nil {
 		return missing + " (listing its directory: " + err.Error() + ")"
 	}
-	var claims []string
+	var claims, unread []string
 	for _, p := range files {
 		if !strings.HasSuffix(p, ".json") || path.Dir(p) != path.Dir(f.Path) || checkRepoPath(p) != nil {
 			continue
 		}
-		if b, err := up.file(ctx, repo, ref, p); err == nil {
-			if id, err := trashID(b); err == nil && id == f.TrashID {
-				claims = append(claims, p)
-			}
+		b, err := up.file(ctx, repo, ref, p)
+		var id string
+		if err == nil {
+			id, err = trashID(b)
+		}
+		switch {
+		case err != nil:
+			unread = append(unread, p)
+		case id == f.TrashID:
+			claims = append(claims, p)
 		}
 	}
-	switch len(claims) {
-	case 0:
-		return missing
-	case 1:
+	slices.Sort(claims)
+	slices.Sort(unread)
+	switch {
+	case len(claims) == 1 && len(unread) == 0:
 		return missing + ": moved to " + claims[0]
+	case len(claims) > 0:
+		missing += ": its trash_id is in " + strings.Join(claims, ", ")
 	}
-	return missing + ": its trash_id is in " + strings.Join(claims, ", ")
+	if len(unread) > 0 {
+		missing += " (not read: " + strings.Join(unread, ", ") + ")"
+	}
+	return missing
 }
 
 // sourceValue reads a SourceSpecification's value, refusing one outside the

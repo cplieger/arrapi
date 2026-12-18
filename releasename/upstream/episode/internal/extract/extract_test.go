@@ -121,6 +121,8 @@ func TestParseRefuses(t *testing.T) {
 		"conditional code":  "#if DEBUG\nstatic readonly Regex R = new Regex(@\"x\");\n#endif\n",
 		"raw string":        "static string S = \"\"\"\"\nstatic readonly Regex R = new Regex(@\"x\");\n\"\"\"\";\n",
 		"interpolated raw":  "static string S = $\"\"\"\"\nstatic readonly Regex R = new Regex(@\"x\");\n\"\"\"\";\n",
+		"three-quote raw":   "static string S = \"\"\"x\"\"\"; static readonly Regex R = new Regex(@\"x\");",
+		"raw in a hole":     "static string S = $\"{F(\"\"\"x\"\"\")}\"; static readonly Regex R = new Regex(@\"x\");",
 	} {
 		if _, err := Parse([]byte(src)); err == nil {
 			t.Errorf("%s: Parse accepted %s", name, src)

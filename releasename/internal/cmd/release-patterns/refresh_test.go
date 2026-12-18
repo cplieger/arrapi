@@ -572,7 +572,7 @@ func TestRefreshStepPausesWorkflowCommands(t *testing.T) {
 	}
 	const stub = "the-openssl-stub-value"
 	run := func(t *testing.T, opensslStatus int) (stdout, stderr, temp string, err error) {
-		temp = t.TempDir()
+		temp = filepath.Join(t.TempDir(), "runner temp")
 		stubs := fmt.Sprintf("openssl() { [ \"$#:$1:$2:$3\" = 3:rand:-hex:16 ] || return 9; echo %s; return %d; }\ngo() { printf go; printf ' [%%s]' \"$@\"; echo; echo go-stderr >&2; }\n", stub, opensslStatus)
 		file := filepath.Join(t.TempDir(), "step.sh")
 		if err := os.WriteFile(file, []byte(stubs+script), 0o600); err != nil {

@@ -370,16 +370,18 @@ func TestNoticeRenameIsOneMove(t *testing.T) {
 func TestNoticeMoveReadsTheTrashIDExactly(t *testing.T) {
 	u := newWatchUpstream()
 	u.atHead(trashRepo, sonarrCF+"/hfr.json", "")
-	cf := strings.Replace(cfJSON("other-id", `\bHFR\b`, 1), `"trash_id":"other-id"`, `"trash_id":"other-id","Trash_Id":"hfr-id"`, 1)
+	cf := strings.Replace(cfJSON("hfr-id", `\bHFR\b`, 1), `"trash_id":"hfr-id"`, `"trash_id":"hfr-id","Trash_Id":"hfr-id"`, 1)
 	u.atHead(trashRepo, sonarrCF+"/high-frame-rate.json", cf)
 	got := runNotices(t, u)
-	if len(got) == 0 {
-		t.Fatal("no notice")
-	}
+	unreadable := false
 	for _, n := range got {
 		if strings.Contains(n.Body, "- Moved from ") {
 			t.Errorf("a trash_id in two spellings read as a move:\n%s", n.Body)
 		}
+		unreadable = unreadable || strings.Contains(n.Body, "The file is not a readable custom format: `keys \"trash_id\" and \"Trash_Id\" differ only in case`.")
+	}
+	if !unreadable {
+		t.Errorf("no notice reads the new file as unreadable: %v", ids(got))
 	}
 }
 

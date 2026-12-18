@@ -15,6 +15,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/cplieger/arrapi/v4/releasename/internal/netregex"
 	"github.com/cplieger/forgeapi/v3"
 )
 
@@ -502,6 +503,16 @@ func TestImportRefusesDrift(t *testing.T) {
 			f.files[trashRepo+"/docs/json/sonarr/cf/strm-copy.json"] = f.files[trashRepo+"/"+cfPath]
 			delete(f.files, trashRepo+"/"+cfPath)
 		}, "missing: its trash_id is in docs/json/sonarr/cf/streamer.json, docs/json/sonarr/cf/strm-copy.json"},
+		{"a moved copy with its trash_id in two spellings", func(f *fixture) {
+			f.files[trashRepo+"/docs/json/sonarr/cf/streamer.json"] = strings.Replace(fixtureCF, `"name": "STRM",`, `"name": "STRM", "Trash_Id": "`+cfTrashID+`",`, 1)
+			delete(f.files, trashRepo+"/"+cfPath)
+		}, cfPath + " missing (not read: docs/json/sonarr/cf/streamer.json)"},
+		{"a moved copy beside a file that cannot be fetched", func(f *fixture) {
+			f.files[trashRepo+"/docs/json/sonarr/cf/streamer.json"] = f.files[trashRepo+"/"+cfPath]
+			f.files[trashRepo+"/docs/json/sonarr/cf/other.json"] = "{}"
+			f.statuses[trashRepo+"/docs/json/sonarr/cf/other.json"] = http.StatusBadGateway
+			delete(f.files, trashRepo+"/"+cfPath)
+		}, cfPath + " missing: its trash_id is in docs/json/sonarr/cf/streamer.json (not read: docs/json/sonarr/cf/other.json)"},
 		{"a trash_id that is null", func(f *fixture) {
 			f.files[trashRepo+"/"+cfPath] = strings.Replace(fixtureCF, `"`+cfTrashID+`"`, "null", 1)
 		}, cfPath + ": trash_id is missing or null"},
@@ -631,10 +642,28 @@ func TestCheckText(t *testing.T) {
 		`"\ud83d\u0041"`: false,
 		`"\ud83d\ud83d"`: false,
 		`"\ud83dx"`:      false,
+		`"\\\ud83d"`:     false,
+		`"\\\\ud83d"`:    true,
+		`"\ufffd"`:       true,
+		"\"\ufffd\"":     true,
 		"\"\xff\"":       false,
 	} {
 		if err := checkText([]byte(in)); (err == nil) != ok {
 			t.Errorf("checkText(%s) = %v", in, err)
+		}
+	}
+	if _, err := objectMembers([]byte(`{"a": "\uZZZZ"}`)); err == nil {
+		t.Error("objectMembers read an escape with no hex digits")
+	}
+}
+
+func TestFoldKeyIsEqualFold(t *testing.T) {
+	words := []string{"k", "K", "\u212a", "s", "S", "\u017f", "ss", "\u00df", "i", "I", "\u0130", "\u0131", "value", "VALUE", "Value", "valu\u0435"}
+	for _, a := range words {
+		for _, b := range words {
+			if (foldKey(a) == foldKey(b)) != strings.EqualFold(a, b) {
+				t.Errorf("foldKey says %q and %q are one key: %t, strings.EqualFold: %t", a, b, foldKey(a) == foldKey(b), strings.EqualFold(a, b))
+			}
 		}
 	}
 }
@@ -643,5 +672,8 @@ func TestCheckOptionsReadsNoneAsNoOption(t *testing.T) {
 	opts, r := checkOptions("x", []string{"IgnoreCase"}, []string{"None", "IgnoreCase", "Compiled"})
 	if r != nil || !opts.IgnoreCase || opts.IgnorePatternWhitespace {
 		t.Errorf("got %+v, %v", opts, r)
+	}
+	if opts, r := checkOptions("x", nil, []string{"None"}); r != nil || opts != (netregex.Options{}) {
+		t.Errorf("None alone: got %+v, %v", opts, r)
 	}
 }

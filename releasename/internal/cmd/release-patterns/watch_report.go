@@ -124,7 +124,7 @@ func (w *watcher) cfHeader(k watchKey) *report {
 	default:
 		r.title = "TRaSH custom format " + k.name + " changed (not imported)"
 		r.intro = "TRaSH Guides changed a custom format that arrapi does not import."
-		r.why = "a release variant or label that the release-name facts could come to read."
+		r.why = "the format names a release variant or label that arrapi could come to read from release names."
 	}
 	return r
 }
@@ -337,8 +337,6 @@ func (w *watcher) readCF(ctx context.Context, p, ref string) (*cfDoc, error) {
 	return parseCF(b), nil
 }
 
-// parseCF reads a CF through the import's readers, so a file the import
-// would refuse is one the watch reports as unreadable.
 func parseCF(b []byte) *cfDoc {
 	doc := &cfDoc{}
 	var specs []json.RawMessage
@@ -502,7 +500,7 @@ func (w *watcher) logicReport(ctx context.Context, k watchKey, from, to string) 
 		intro:  display(arr) + " changed parsing logic outside the patterns arrapi imports from this file.",
 		file:   codeSpan(k.name),
 		why:    "a parsing change outside the imported patterns can change how releases are read.",
-		footer: "The watch leaves out comments, blank lines and spacing outside string and character literals, and reads an interpolated string whole; a moved line break still shows. " + listedUntil,
+		footer: "The watch leaves out comments, blank lines and indentation, and counts each other run of spacing outside string and character literals as one space; it reads an interpolated string whole, and a moved line break still shows. " + listedUntil,
 	}
 	prev, prevErr := w.up.file(ctx, w.repos[arr], from, k.name)
 	cur, curErr := w.up.file(ctx, w.repos[arr], to, k.name)

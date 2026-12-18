@@ -202,6 +202,9 @@ func hole(s string) (int, error) {
 				return i + 1, nil
 			}
 		case '"':
+			if strings.HasPrefix(s[i:], `"""`) {
+				return 0, errors.New("raw string literals are not read")
+			}
 			_, n, err := regular(s[i+1:])
 			if err != nil {
 				return 0, err
