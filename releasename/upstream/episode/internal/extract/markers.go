@@ -520,7 +520,7 @@ func regexEscape(s string, inClass bool) (text string, lit rune, err error) {
 }
 
 // unicodeEscape reads the \uXXXX at s[0].
-func unicodeEscape(s string) (string, rune, error) {
+func unicodeEscape(s string) (text string, lit rune, err error) {
 	if len(s) < 6 || strings.Trim(s[2:6], "0123456789abcdefABCDEF") != "" {
 		return s[:2], 0, errors.New(`\u takes four hex digits`)
 	}
