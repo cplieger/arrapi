@@ -10,7 +10,7 @@
 //	release-patterns generate -root dir
 //
 // refresh imports at each upstream branch's head and writes cplieger/ci's
-// community data refresh proposal to -out, which must be empty or absent:
+// community data refresh proposal to -out, which must not exist:
 //
 //	release-patterns refresh -root dir -out dir
 package main
@@ -27,6 +27,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"unicode"
 
 	"github.com/cplieger/forgeapi/v3"
 	"github.com/cplieger/go/filesafe"
@@ -400,10 +401,11 @@ func (m *manifest) sourceEnum(kind string) *symbolDecl {
 
 const sourceEnumPrefix = "source-enum/"
 
-// checkRepoPath refuses a manifest path that is not a clean slash path to a
-// file in the repository, since it becomes the path of an upstream URL.
+// checkRepoPath refuses a path that is not a clean slash path to a file in
+// the repository, with no control character, since it becomes the path of
+// an upstream URL and a line of the generated table's comments.
 func checkRepoPath(p string) error {
-	if p == "." || !fs.ValidPath(p) {
+	if p == "." || !fs.ValidPath(p) || strings.ContainsFunc(p, unicode.IsControl) {
 		return fmt.Errorf("path %q is not a clean slash path to a file in the repository", p)
 	}
 	return nil

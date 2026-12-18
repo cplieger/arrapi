@@ -23,6 +23,7 @@ type refreshModule struct {
 	f         *fixture
 	goldenErr error // what the golden run fails with, when set
 	noGolden  bool  // the golden run records nothing
+	sameLabel bool  // the golden run records the committed labels again
 	root      string
 	modules   []string // the module each golden run recorded in
 }
@@ -71,17 +72,18 @@ func (m *refreshModule) regenerate(t *testing.T) {
 // staged lists what a refresh left beside out besides out itself.
 func staged(t *testing.T, out string) []string {
 	t.Helper()
-	left, err := filepath.Glob(filepath.Join(filepath.Dir(out), ".proposal-*"))
+	left, err := filepath.Glob(filepath.Join(filepath.Dir(filepath.Clean(out)), ".proposal-*"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return left
 }
 
-// refresh runs refresh into a fresh out directory and returns it.
+// refresh runs refresh into a fresh out directory, named with a trailing
+// separator, and returns it.
 func (m *refreshModule) refresh(t *testing.T, token string) (string, error) {
 	t.Helper()
-	out := filepath.Join(t.TempDir(), "proposal")
+	out := filepath.Join(t.TempDir(), "proposal") + string(filepath.Separator)
 	return out, m.refreshInto(t, out, token)
 }
 
@@ -92,8 +94,11 @@ func (m *refreshModule) refreshInto(t *testing.T, out, token string) error {
 		root: m.root, out: out, up: newUpstream(srv.URL+"/raw", srv.URL+"/api", token),
 		golden: func(ctx context.Context, module string) error {
 			m.modules = append(m.modules, module)
-			if m.goldenErr != nil || m.noGolden {
+			switch {
+			case m.goldenErr != nil || m.noGolden:
 				return m.goldenErr
+			case m.sameLabel:
+				return os.WriteFile(rootPath(module, labelsFile), []byte(readText(t, rootPath(m.root, labelsFile))), 0o600)
 			}
 			return fakeGolden(ctx, module)
 		},
@@ -266,6 +271,7 @@ func TestRefreshTellsTheRecordFromTheImport(t *testing.T) {
 		m.f.files[fixtureRepo+"/"+fixtureTest] = strings.Replace(fixtureTests, "Name.One.STREAM-X", "Name."+fixtureRecorded, 1)
 		m.regenerate(t)
 		m.f.atHead[fixtureRepo+"/"+fixtureTest] = strings.Replace(fixtureTests, "Name.One.STREAM-X", "Name."+fixtureHead, 1)
+		m.sameLabel = true
 		out, err := m.refresh(t, "")
 		if err != nil {
 			t.Fatal(err)
@@ -370,13 +376,9 @@ func TestRefreshProposesATestCaseChange(t *testing.T) {
 }
 
 func TestRefreshRefuses(t *testing.T) {
-	t.Run("an out directory with files", func(t *testing.T) {
+	t.Run("an out that exists", func(t *testing.T) {
 		m := newRefreshModule(t)
-		out := t.TempDir()
-		if err := os.WriteFile(filepath.Join(out, "x"), nil, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if err := m.refreshInto(t, out, ""); err == nil || !strings.Contains(err.Error(), "is not empty") {
+		if err := m.refreshInto(t, t.TempDir()+string(filepath.Separator), ""); err == nil || !strings.HasSuffix(err.Error(), " exists") {
 			t.Errorf("got %v", err)
 		}
 	})
@@ -494,6 +496,29 @@ func TestRefreshMatchesCIsRow(t *testing.T) {
 			t.Errorf("got %v, want %v", got, ciRow.labels)
 		}
 	})
+}
+
+// TestRefreshStepPausesWorkflowCommands: the workflow pauses the runner's
+// workflow commands, on one merged stream and with a fresh token, before the
+// refresh can print upstream text.
+func TestRefreshStepPausesWorkflowCommands(t *testing.T) {
+	flow := readText(t, rootPath(repoRoot, ".github/workflows/community-data-refresh.yaml"))
+	last := 0
+	for _, step := range []string{
+		"\n          token=$(openssl rand -hex 16)",
+		"\n          exec 2>&1",
+		"\n          echo \"::stop-commands::$token\"",
+		" run . refresh -root ../../../.. -out ",
+	} {
+		i := strings.Index(flow[last:], step)
+		if i < 0 {
+			t.Fatalf("the refresh step has no %q after the line before it", step)
+		}
+		last += i + len(step)
+	}
+	if strings.Count(flow, "$token") != 1 {
+		t.Error("the token is printed outside the stop line")
+	}
 }
 
 func TestCopyModuleLeavesOutGit(t *testing.T) {

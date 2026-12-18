@@ -463,14 +463,17 @@ func TestParseNeedsAKind(t *testing.T) {
 }
 
 // TestSourceOfSeveralLabels holds Parse to the order its godoc states:
-// upstream's ParseQualityName checks raw HD before its source table, and
-// reads the source table's last match.
+// upstream's ParseQualityName checks raw HD before its source table, reads
+// that table's last match, and falls back to a remux token and the other
+// source table's first match.
 func TestSourceOfSeveralLabels(t *testing.T) {
 	for _, k := range []releasename.Kind{releasename.Episode, releasename.Movie} {
 		for name, want := range map[string]releasename.Source{
 			"Title.Raw-HD.WEB-DL-GRP": releasename.RawHD,
 			"Title.HDTV.WEB-DL-GRP":   releasename.WebDL,
 			"Title.WEB-DL.HDTV-GRP":   releasename.HDTV,
+			"Title.HD-TV.SD-TV-GRP":   releasename.HDTV,
+			"Title.Remux-GRP":         releasename.Remux,
 		} {
 			if got := Parse(name, k).Source; got != want {
 				t.Errorf("Parse(%q, %d).Source = %v, want %v", name, k, got, want)

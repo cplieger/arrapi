@@ -22,7 +22,7 @@ import (
 func runRefresh(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("refresh", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	out := flags.String("out", "", "write the proposal to this directory, which must be empty or absent")
+	out := flags.String("out", "", "write the proposal to this directory, which must not exist")
 	root := flags.String("root", "", "the arrapi checkout's root")
 	raw := flags.String("raw", defaultRawBase, "base URL of raw upstream files")
 	api := flags.String("api", defaultAPIBase, "base URL of the GitHub REST API")
@@ -59,7 +59,8 @@ type proposal struct {
 }
 
 func (r *refreshRun) run(ctx context.Context, log io.Writer) error {
-	if err := checkEmpty(r.out); err != nil {
+	out := filepath.Clean(r.out)
+	if err := checkAbsent(out); err != nil {
 		return err
 	}
 	m, err := loadManifest(rootPath(r.root, manifestFile))
@@ -98,7 +99,7 @@ func (r *refreshRun) run(ctx context.Context, log io.Writer) error {
 		return err
 	}
 	p := propose(m, from, to, gen.share, changed, notices)
-	err = p.write(r.out)
+	err = p.write(out)
 	if err == nil {
 		_, err = io.WriteString(log, p.log(m, from, to, gen.share))
 	}
@@ -107,12 +108,12 @@ func (r *refreshRun) run(ctx context.Context, log io.Writer) error {
 
 func utcDate() string { return time.Now().UTC().Format(time.DateOnly) }
 
-func checkEmpty(dir string) error {
-	entries, err := os.ReadDir(dir)
+func checkAbsent(dir string) error {
+	_, err := os.Lstat(dir)
 	switch {
-	case err == nil && len(entries) > 0:
-		return fmt.Errorf("%s is not empty", dir)
-	case err != nil && !errors.Is(err, fs.ErrNotExist):
+	case err == nil:
+		return fmt.Errorf("%s exists", dir)
+	case !errors.Is(err, fs.ErrNotExist):
 		return err
 	}
 	return nil
@@ -233,7 +234,8 @@ func recordLabels(ctx context.Context, module string) error {
 }
 
 // changedFile is a regenerated file that differs from the committed one;
-// moved is whether it still differs without the import record.
+// moved is whether it differs in more than the generated table's import
+// record.
 type changedFile struct {
 	namedFile
 	moved bool
@@ -247,9 +249,14 @@ func compare(root string, regenerated []namedFile) ([]changedFile, error) {
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return nil, err
 		}
-		if !bytes.Equal(f.data, committed) {
-			changed = append(changed, changedFile{f, !bytes.Equal(stripRecord(f.data), stripRecord(committed))})
+		if bytes.Equal(f.data, committed) {
+			continue
 		}
+		moved := true
+		if f.name == generated {
+			moved = !bytes.Equal(stripRecord(f.data), stripRecord(committed))
+		}
+		changed = append(changed, changedFile{f, moved})
 	}
 	return changed, nil
 }
@@ -343,8 +350,7 @@ func (p *proposal) write(dir string) error {
 }
 
 // publish runs write on a new directory beside dir and renames it to dir,
-// which checkEmpty found empty or absent, so dir holds a whole proposal or
-// nothing.
+// which checkAbsent found absent, so dir holds a whole proposal or nothing.
 func publish(dir string, write func(stage string) error) error {
 	parent := filepath.Dir(dir)
 	if err := os.MkdirAll(parent, 0o750); err != nil {
@@ -356,9 +362,6 @@ func publish(dir string, write func(stage string) error) error {
 	}
 	defer os.RemoveAll(stage)
 	if err := write(stage); err != nil {
-		return err
-	}
-	if err := os.Remove(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	return os.Rename(stage, dir)

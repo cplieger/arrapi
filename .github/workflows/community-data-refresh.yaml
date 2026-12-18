@@ -37,10 +37,17 @@ jobs:
           # cache is a write path into it (zizmor: cache-poisoning).
           cache: false
 
+      # The refresh can print upstream text, which must not run as a workflow
+      # command: commands stay paused for the rest of the step, and stderr
+      # joins stdout so no line reaches the runner before the pause.
       - name: Run the refresh
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: go -C releasename/internal/cmd/release-patterns run . refresh -root ../../../.. -out "$RUNNER_TEMP/proposal"
+        run: |
+          token=$(openssl rand -hex 16)
+          exec 2>&1
+          echo "::stop-commands::$token"
+          go -C releasename/internal/cmd/release-patterns run . refresh -root ../../../.. -out "$RUNNER_TEMP/proposal"
 
       - name: Upload the proposal
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

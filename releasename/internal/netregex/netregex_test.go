@@ -52,7 +52,7 @@ var oracleInputs = []string{
 	"Name [bar]", "Name [bar]\n", "Name [BAR]\nx", "a", "d", "b\n", "c\n", "c", "xx", "yz", "ab", "xyz y",
 	"Name.QRST.UV-WX", "Name.QRST.uv.x", "Name.PQ.RS.UV", "Name.RS.UV", "Name.pq-rs uv", "Name.OP.UV-WX",
 	"Name.KL-MN.OP.1080p.UV-WX", "Name.KLMNOP.UV", "Name [xY] x", "Name +xY]", "[xY+", "[xY]", "Name [Foo]", "Name.Foo)",
-	"Name [Bar Baz]", "<tag>-Name", "<-tag> Name", "<a>b> x", "<> x", "{ab.cd} Name", "{ bad.org } Name",
+	"Name [Bar Baz]", "<tag>-Name", "<-tag> Name", "<tag-> Name", "<a>b> x", "<> x", "{ab.cd} Name", "{ bad.org } Name",
 	"ab.cd--Name", "bad.org--Name", "BAD.ORG--Name", "abcdefghi.org--Name", "Name.Alpha.Gamma",
 	"Name.Beta)Delta", "Name.Alpha.Gammaing", "ab cd", "a  [ ]c d", "abc", "WEB", "web", "HDTV", "hdtv", "Name.WEB",
 	"aaab", "aaa", "xz", "xyzy", "xxx", "yy", "Name K01 more BONUS x", "K01J02 Bonus", "acb", "abc yz xyz", "éA[c\x1b\x07\tx",

@@ -4,6 +4,8 @@
 package upstream
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -30,10 +32,13 @@ func TestThirdPartyNotices(t *testing.T) {
 	if root := sections("../../THIRD_PARTY_NOTICES.md"); root != upstream+"\n"+netregex {
 		t.Error("the root THIRD_PARTY_NOTICES.md sections are not releasename/upstream's, then netregex's")
 	}
+	// goLicense is the sha256 of Go's LICENSE (go1.27.5, $GOROOT/LICENSE).
+	const goLicense = "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad"
 	goSection, _, _ := strings.Cut(netregex, "\n## ")
-	if !strings.HasPrefix(goSection, "## Go\n") || !strings.Contains(goSection, "```text\nCopyright 2009 The Go Authors.\n") ||
-		!strings.Contains(goSection, "Neither the name of Google LLC nor the names of its") {
-		t.Error("netregex's notices do not open with a Go section holding Go's BSD-3-Clause text")
+	_, text, _ := strings.Cut(goSection, "```text\n")
+	text, _, _ = strings.Cut(text, "```\n")
+	if sum := sha256.Sum256([]byte(text)); !strings.HasPrefix(goSection, "## Go\n") || hex.EncodeToString(sum[:]) != goLicense {
+		t.Errorf("netregex's notices do not open with a Go section holding Go's LICENSE (sha256 %x)", sum)
 	}
 	licences := map[string]string{
 		"Sonarr":          "LICENSE",

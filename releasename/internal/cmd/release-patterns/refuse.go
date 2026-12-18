@@ -161,7 +161,7 @@ func missingFormat(ctx context.Context, up *upstream, repo, ref string, f *forma
 		return missing + " (listing its directory: " + err.Error() + ")"
 	}
 	for _, p := range files {
-		if !strings.HasSuffix(p, ".json") {
+		if !strings.HasSuffix(p, ".json") || path.Dir(p) != path.Dir(f.Path) || checkRepoPath(p) != nil {
 			continue
 		}
 		b, err := up.file(ctx, repo, ref, p)
