@@ -66,7 +66,7 @@ func (r *refreshRun) run(ctx context.Context, log io.Writer) error {
 	if err != nil {
 		return err
 	}
-	from, date, err := readRecorded(rootPath(r.root, generated), m)
+	from, recordedOn, err := readRecorded(rootPath(r.root, generated), m)
 	if err != nil {
 		return err
 	}
@@ -74,6 +74,7 @@ func (r *refreshRun) run(ctx context.Context, log io.Writer) error {
 	if err != nil {
 		return err
 	}
+	date := recordedOn
 	if !maps.Equal(from, to) {
 		date = r.today()
 	}
@@ -93,7 +94,7 @@ func (r *refreshRun) run(ctx context.Context, log io.Writer) error {
 	if err != nil {
 		return err
 	}
-	changed, err := compare(r.root, rowFiles(&gen, labels), from, to)
+	changed, err := compare(r.root, rowFiles(&gen, labels), recordSwap(from, to, recordedOn, date))
 	if err != nil {
 		return err
 	}
@@ -218,22 +219,27 @@ func recordLabels(ctx context.Context, module string) error {
 }
 
 // changedFile is a regenerated file that differs from the committed one;
-// moved is whether it still differs with each recorded commit read as the
-// head.
+// moved is whether it still differs once the committed file's record is
+// rewritten as this run's.
 type changedFile struct {
 	namedFile
 	moved bool
 }
 
-// compare returns the regenerated files that differ from the committed ones.
-func compare(root string, regenerated []namedFile, from, to map[string]string) ([]changedFile, error) {
-	var pairs []string
+// recordSwap rewrites a committed file's record, its import date and its
+// commits, as this run records them.
+func recordSwap(from, to map[string]string, fromDate, toDate string) *strings.Replacer {
+	pairs := []string{recordHeader + fromDate + " at:", recordHeader + toDate + " at:"}
 	for name, c := range from {
 		if c != to[name] {
 			pairs = append(pairs, c, to[name])
 		}
 	}
-	swap := strings.NewReplacer(pairs...)
+	return strings.NewReplacer(pairs...)
+}
+
+// compare returns the regenerated files that differ from the committed ones.
+func compare(root string, regenerated []namedFile, swap *strings.Replacer) ([]changedFile, error) {
 	var changed []changedFile
 	for _, f := range regenerated {
 		committed, err := os.ReadFile(rootPath(root, f.name))

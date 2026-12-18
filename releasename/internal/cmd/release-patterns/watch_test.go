@@ -32,7 +32,7 @@ const watchParser = `namespace Arr
     public static class QualityParser
     {
         // the source table
-        private static readonly Regex SourceRegex = new(@"\b(?:(?<webdl>WEB[-_. ]DL))\b",
+        private static readonly Regex SourceRegex = new(@"\b(?:(?<stream>STREAM[-_. ]X))\b",
             RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
         public static string Parse(string name)
@@ -48,7 +48,7 @@ const watchEnum = `namespace Arr
     public enum QualitySource
     {
         Unknown,
-        Web
+        Online
     }
 }
 `
@@ -57,7 +57,7 @@ func watchManifest() map[string]any {
 	enum := func(upstream, kind string) map[string]any {
 		return map[string]any{
 			"id": "source-enum/" + kind, "upstream": upstream, "path": enumPath, "symbol": "QualitySource",
-			"kind": "enum", "members": map[string][]string{"Unknown": {"SourceUnknown"}, "Web": {"WebDL"}},
+			"kind": "enum", "members": map[string][]string{"Unknown": {"SourceUnknown"}, "Online": {"Stream"}},
 		}
 	}
 	cf := func(dir, stem string) map[string]any {
@@ -66,14 +66,14 @@ func watchManifest() map[string]any {
 	return map[string]any{
 		"version": 1,
 		"upstreams": map[string]any{
-			"trash-guides": map[string]any{"repo": trashRepo, "branch": "master"},
-			"sonarr":       map[string]any{"repo": sonarrRp, "branch": "develop"},
-			"radarr":       map[string]any{"repo": radarrRp, "branch": "develop"},
+			"trash-guides": fixtureUpstream(trashRepo, "master"),
+			"sonarr":       fixtureUpstream(sonarrRp, "develop"),
+			"radarr":       fixtureUpstream(radarrRp, "develop"),
 		},
 		"symbols": []any{
 			map[string]any{
 				"id": "source/episode", "upstream": "sonarr", "path": parserPath, "symbol": "SourceRegex",
-				"kind": "regex", "options": []string{"IgnoreCase"}, "groups": map[string]string{"webdl": "WebDL"},
+				"kind": "regex", "options": []string{"IgnoreCase"}, "groups": map[string]string{"stream": "Stream"},
 			},
 			enum("sonarr", "episode"), enum("radarr", "movie"),
 		},
@@ -203,9 +203,12 @@ func runNotices(t *testing.T, u *watchUpstream) []notice {
 
 func tryNotices(t *testing.T, u *watchUpstream, manifest map[string]any) ([]notice, error) {
 	t.Helper()
-	name := filepath.Join(t.TempDir(), manifestFile)
+	name := rootPath(t.TempDir(), manifestFile)
 	b, err := json.Marshal(manifest)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(name), 0o750); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(name, b, 0o600); err != nil {
@@ -353,7 +356,7 @@ func TestNoticeRenameIsOneMove(t *testing.T) {
 func TestNoticeLogicOutsideImportedSymbols(t *testing.T) {
 	t.Run("an imported pattern, a comment and indentation change nothing", func(t *testing.T) {
 		u := newWatchUpstream()
-		src := strings.Replace(watchParser, `(?<webdl>WEB[-_. ]DL)`, `(?<webdl>WEB[-_. ]?DL)`, 1)
+		src := strings.Replace(watchParser, `(?<stream>STREAM[-_. ]X)`, `(?<stream>STREAM[-_. ]?X)`, 1)
 		src = strings.Replace(src, "// the source table", "// the sources", 1)
 		src = strings.Replace(src, "            return name.Trim();", "                return  name.Trim();", 1)
 		u.atHead(sonarrRp, parserPath, src)

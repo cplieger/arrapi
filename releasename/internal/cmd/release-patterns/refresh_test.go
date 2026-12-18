@@ -9,6 +9,7 @@ import (
 	"errors"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -16,9 +17,8 @@ import (
 	"testing"
 )
 
-// refreshModule is a module root whose internal/release is f's package
-// directory, generated at the recorded commits, with labels.json recorded
-// by fakeGolden.
+// refreshModule is f's checkout root, generated at the recorded commits,
+// with labels.json recorded by fakeGolden.
 type refreshModule struct {
 	f         *fixture
 	goldenErr error // what the golden run fails with, when set
@@ -28,11 +28,8 @@ type refreshModule struct {
 
 func newRefreshModule(t *testing.T) *refreshModule {
 	t.Helper()
-	m := &refreshModule{f: newFixture(t), root: t.TempDir()}
-	m.f.dir = filepath.Join(m.root, filepath.FromSlash(releaseDir))
-	if err := os.MkdirAll(m.f.dir, 0o750); err != nil {
-		t.Fatal(err)
-	}
+	m := &refreshModule{f: newFixture(t)}
+	m.root = m.f.root
 	m.f.write(t)
 	if code, stderr := m.f.generate(t); code != 0 {
 		t.Fatalf("generate: exit %d: %s", code, stderr)
@@ -47,17 +44,16 @@ func newRefreshModule(t *testing.T) *refreshModule {
 // labels move with the imported patterns and test cases and not with the
 // recorded commits.
 func fakeGolden(_ context.Context, module string) error {
-	dir := filepath.Join(module, filepath.FromSlash(releaseDir))
 	var sums []string
 	for _, name := range []string{upstreamFile, fixturesFile} {
-		b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(name)))
+		b, err := os.ReadFile(rootPath(module, name))
 		if err != nil {
 			return err
 		}
 		sum := sha256.Sum256(b)
 		sums = append(sums, hex.EncodeToString(sum[:]))
 	}
-	return os.WriteFile(filepath.Join(dir, filepath.FromSlash(labelsFile)), []byte(strings.Join(sums, "\n")+"\n"), 0o600)
+	return os.WriteFile(rootPath(module, labelsFile), []byte(strings.Join(sums, "\n")+"\n"), 0o600)
 }
 
 // refresh runs refresh into a fresh out directory and returns it.
@@ -79,6 +75,7 @@ func (m *refreshModule) refreshInto(t *testing.T, out, token string) error {
 			}
 			return fakeGolden(ctx, module)
 		},
+		today: func() string { return fixtureToday },
 	}
 	return r.run(t.Context(), &bytes.Buffer{})
 }
@@ -115,6 +112,13 @@ func readText(t *testing.T, name string) string {
 	return string(b)
 }
 
+// proposed is the proposal's copy of the file at a slash path under the
+// root.
+func proposed(t *testing.T, out, name string) string {
+	t.Helper()
+	return readText(t, filepath.Join(out, "files", filepath.FromSlash(name)))
+}
+
 // proposalFiles lists the slash paths under out/files.
 func proposalFiles(t *testing.T, out string) []string {
 	t.Helper()
@@ -130,6 +134,8 @@ func proposalFiles(t *testing.T, out string) []string {
 	return paths
 }
 
+// TestRefreshProposesNothingWhenOnlyTheCommitsMove: the moved commits also
+// move the recorded date, and neither makes a change to propose.
 func TestRefreshProposesNothingWhenOnlyTheCommitsMove(t *testing.T) {
 	m := newRefreshModule(t)
 	before := snapshot(t, m.root)
@@ -161,14 +167,14 @@ func TestRefreshProposesNothingWhenOnlyTheCommitsMove(t *testing.T) {
 
 func TestRefreshProposesAPatternChange(t *testing.T) {
 	m := newRefreshModule(t)
-	m.f.atHead[trashRepo+"/"+cfPath] = strings.Replace(fixtureCF, `amazon(hd)?`, `amazon(hd|uhd)?`, 1)
+	m.f.atHead[trashRepo+"/"+cfPath] = strings.Replace(fixtureCF, `streamer(hd)?`, `streamer(hd|uhd)?`, 1)
 	before := snapshot(t, m.root)
 	out, err := m.refresh(t, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	changes, notices := readProposal(t, out)
-	want := []string{"internal/release/patterns_gen.go", "internal/release/testdata/upstream.json", "internal/release/testdata/golden/labels.json"}
+	want := []string{generated, upstreamFile, labelsFile}
 	if !slices.Equal(changes, want) {
 		t.Fatalf("changes %v, want %v", changes, want)
 	}
@@ -177,9 +183,9 @@ func TestRefreshProposesAPatternChange(t *testing.T) {
 			t.Errorf("files %v", got)
 		}
 	})
-	t.Run("the table holds the head's pattern and records the heads", func(t *testing.T) {
-		gen := readText(t, filepath.Join(out, "files", "internal", "release", generated))
-		if !strings.Contains(gen, `amazon(hd|uhd)?`) || !strings.Contains(gen, "//   - "+trashRepo+" "+fixtureHead+"\n") || !strings.Contains(gen, "//   - "+fixtureRepo+" "+fixtureHead+"\n") {
+	t.Run("the table holds the head's pattern and records the heads on today's date", func(t *testing.T) {
+		gen := proposed(t, out, generated)
+		if !strings.Contains(gen, `streamer(hd|uhd)?`) || !strings.HasPrefix(gen, recordedHeader(m.f.heads, fixtureToday)) {
 			t.Errorf("patterns_gen.go:\n%s", gen)
 		}
 	})
@@ -187,8 +193,7 @@ func TestRefreshProposesAPatternChange(t *testing.T) {
 		if len(m.modules) != 1 || m.modules[0] == m.root {
 			t.Fatalf("golden ran in %v", m.modules)
 		}
-		labels := readText(t, filepath.Join(out, "files", "internal", "release", "testdata", "golden", "labels.json"))
-		if labels == readText(t, filepath.Join(m.f.dir, filepath.FromSlash(labelsFile))) {
+		if proposed(t, out, labelsFile) == readText(t, rootPath(m.root, labelsFile)) {
 			t.Error("labels.json did not move with the pattern")
 		}
 	})
@@ -213,6 +218,31 @@ func TestRefreshProposesAPatternChange(t *testing.T) {
 	})
 }
 
+// TestRefreshKeepsTheDateWhenNoCommitMoves: a table edited by hand is
+// proposed back as generated, at the commits and date it records.
+func TestRefreshKeepsTheDateWhenNoCommitMoves(t *testing.T) {
+	m := newRefreshModule(t)
+	for repo := range m.f.heads {
+		m.f.heads[repo] = fixtureRecorded
+	}
+	name := rootPath(m.root, generated)
+	committed := readText(t, name)
+	edited := strings.Replace(committed, `streamer(hd)?`, `streamer(uhd)?`, 1)
+	if err := os.WriteFile(name, []byte(edited), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := m.refresh(t, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changes, _ := readProposal(t, out); !slices.Equal(changes, []string{generated}) {
+		t.Fatalf("changes %v, want %v", changes, []string{generated})
+	}
+	if gen := proposed(t, out, generated); gen != committed || !strings.HasPrefix(gen, recordedHeader(m.f.recorded, fixtureDate)) {
+		t.Errorf("patterns_gen.go:\n%s", gen)
+	}
+}
+
 func TestRefreshProposesTheCommitsWhenNoticesAreListed(t *testing.T) {
 	m := newRefreshModule(t)
 	m.f.atHead[fixtureRepo+"/"+parserPath] = strings.Replace(fixtureParser, "    }\n}\n", "        public static void Reset() { }\n    }\n}\n", 1)
@@ -221,7 +251,7 @@ func TestRefreshProposesTheCommitsWhenNoticesAreListed(t *testing.T) {
 		t.Fatal(err)
 	}
 	changes, notices := readProposal(t, out)
-	if want := []string{"internal/release/patterns_gen.go"}; !slices.Equal(changes, want) {
+	if want := []string{generated}; !slices.Equal(changes, want) {
 		t.Fatalf("changes %v, want %v", changes, want)
 	}
 	t.Run("the logic notice", func(t *testing.T) {
@@ -246,20 +276,20 @@ func TestRefreshProposesTheCommitsWhenNoticesAreListed(t *testing.T) {
 
 func TestRefreshProposesATestCaseChange(t *testing.T) {
 	m := newRefreshModule(t)
-	m.f.atHead[fixtureRepo+"/"+fixtureTest] = strings.Replace(fixtureTests, "        [TestCase(\"Show.S01E01.WEB-DL\", false)]\n",
-		"        [TestCase(\"Show.S01E01.WEB-DL\", false)]\n        [TestCase(\"Show.S01E02.WEBDL\", false)]\n", 1)
-	committed := readText(t, filepath.Join(m.f.dir, generated))
+	m.f.atHead[fixtureRepo+"/"+fixtureTest] = strings.Replace(fixtureTests, "        [TestCase(\"Name.One.STREAM-X\", false)]\n",
+		"        [TestCase(\"Name.One.STREAM-X\", false)]\n        [TestCase(\"Name.Two.STREAMX\", false)]\n", 1)
+	committed := readText(t, rootPath(m.root, generated))
 	out, err := m.refresh(t, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	changes, notices := readProposal(t, out)
-	if !slices.Contains(changes, "internal/release/testdata/golden/fixtures.json") {
+	if !slices.Contains(changes, fixturesFile) {
 		t.Fatalf("changes %v, want fixtures.json among them", changes)
 	}
-	t.Run("the table moves only by its recorded commits", func(t *testing.T) {
-		gen := readText(t, filepath.Join(out, "files", "internal", "release", generated))
-		if gen != strings.ReplaceAll(committed, fixtureRecorded, fixtureHead) {
+	t.Run("the table moves only by its record", func(t *testing.T) {
+		swap := strings.NewReplacer(fixtureRecorded, fixtureHead, recordHeader+fixtureDate+" at:", recordHeader+fixtureToday+" at:")
+		if gen := proposed(t, out, generated); gen != swap.Replace(committed) {
 			t.Errorf("patterns_gen.go:\n%s", gen)
 		}
 	})
@@ -289,6 +319,7 @@ func TestRefreshRefuses(t *testing.T) {
 			t.Errorf("got %v", err)
 		}
 	})
+	const otherLicense = "Another licence text.\n"
 	for _, c := range []struct {
 		name   string
 		change func(*refreshModule)
@@ -297,8 +328,11 @@ func TestRefreshRefuses(t *testing.T) {
 		{"an import refused at the head", func(m *refreshModule) {
 			m.f.atHead[fixtureRepo+"/"+parserPath] = strings.Replace(fixtureParser, "SourceRegex", "SourceRegexV2", 1)
 		}, "SourceRegex: renamed or removed"},
+		{"a licence changed at the head", func(m *refreshModule) {
+			m.f.atHead[trashRepo+"/"+licensePath] = otherLicense
+		}, "license/trash-guides: LICENSE at " + fixtureHead + " has sha256 " + patternSHA256(otherLicense) + ", not the manifest's " + patternSHA256(fixtureLicense)},
 		{"a head that is not a commit", func(m *refreshModule) { m.f.heads[trashRepo] = "" }, "is not a 40-hex commit"},
-		{"labels that cannot be recorded", func(m *refreshModule) { m.goldenErr = errors.New("exit status 1") }, "re-record testdata/golden/labels.json: exit status 1"},
+		{"labels that cannot be recorded", func(m *refreshModule) { m.goldenErr = errors.New("exit status 1") }, "re-record " + labelsFile + ": exit status 1"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			m := newRefreshModule(t)
@@ -335,18 +369,18 @@ func TestRefreshTokenReachesTheAPIOnly(t *testing.T) {
 	}
 }
 
-// ciRow is the subflux row of REPOS in cplieger/ci's
-// scripts/community_data_refresh.py.
+// ciRow is the arrapi row of REPOS in cplieger/ci's
+// scripts/community_data_refresh.py, which checks every proposal.
 var ciRow = struct {
 	paths     []string
 	upstreams map[string]string
 	labels    []string
 }{
 	paths: []string{
-		"internal/release/patterns_gen.go",
-		"internal/release/testdata/upstream.json",
-		"internal/release/testdata/golden/fixtures.json",
-		"internal/release/testdata/golden/labels.json",
+		"releasename/upstream/patterns_gen.go",
+		"releasename/upstream/testdata/upstream.json",
+		"releasename/upstream/testdata/golden/fixtures.json",
+		"releasename/upstream/testdata/golden/labels.json",
 	},
 	upstreams: map[string]string{
 		"trash-guides": "https://github.com/TRaSH-Guides/Guides",
@@ -357,6 +391,10 @@ var ciRow = struct {
 }
 
 func TestRefreshMatchesCIsRow(t *testing.T) {
+	m, err := loadManifest(rootPath(repoRoot, manifestFile))
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Run("the proposed paths are the row's", func(t *testing.T) {
 		var got []string
 		for _, f := range rowFiles(&outputs{}, nil) {
@@ -367,10 +405,6 @@ func TestRefreshMatchesCIsRow(t *testing.T) {
 		}
 	})
 	t.Run("each manifest upstream is the row's upstream of that name", func(t *testing.T) {
-		m, err := loadManifest(filepath.Join("..", "..", releaseDir, manifestFile))
-		if err != nil {
-			t.Fatal(err)
-		}
 		got := map[string]string{}
 		for name, u := range m.Upstreams {
 			got[name] = "https://github.com/" + u.Repo
@@ -380,10 +414,6 @@ func TestRefreshMatchesCIsRow(t *testing.T) {
 		}
 	})
 	t.Run("ci accepts each watch class's digest notice", func(t *testing.T) {
-		m, err := loadManifest(filepath.Join("..", "..", releaseDir, manifestFile))
-		if err != nil {
-			t.Fatal(err)
-		}
 		w, err := newWatcher(m, nil, nil, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -439,10 +469,23 @@ func TestCopyModuleLeavesOutGit(t *testing.T) {
 	})
 }
 
-func TestRunRefreshUsage(t *testing.T) {
-	var stderr bytes.Buffer
-	if code := run(t.Context(), []string{"refresh"}, &bytes.Buffer{}, &stderr); code != 2 || !strings.Contains(stderr.String(), "usage:") {
-		t.Errorf("exit %d, stderr %q", code, stderr.String())
+// TestRunUsage: every subcommand needs -root, and refresh -out too.
+func TestRunUsage(t *testing.T) {
+	dir := t.TempDir()
+	for _, args := range [][]string{
+		nil,
+		{"generate"},
+		{"generate", "-root", dir, "extra"},
+		{"refresh"},
+		{"refresh", "-out", dir},
+		{"refresh", "-root", dir},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			var stderr bytes.Buffer
+			if code := run(t.Context(), args, &bytes.Buffer{}, &stderr); code != 2 || !strings.Contains(stderr.String(), "usage:") {
+				t.Errorf("exit %d, stderr %q", code, stderr.String())
+			}
+		})
 	}
 }
 
@@ -450,7 +493,7 @@ func TestProposalCountsItsNotices(t *testing.T) {
 	const share = "release-patterns: 1 of 1 shared"
 	m := &manifest{Upstreams: map[string]upstreamDecl{"sonarr": {Repo: fixtureRepo, Branch: "develop"}}}
 	from, to := map[string]string{"sonarr": fixtureRecorded}, map[string]string{"sonarr": fixtureHead}
-	changed := []changedFile{{name: releaseDir + "/" + generated, data: []byte("x")}}
+	changed := []changedFile{{name: generated, data: []byte("x")}}
 	for _, c := range []struct {
 		name, body, log string
 		notices         int
@@ -470,15 +513,26 @@ func TestProposalCountsItsNotices(t *testing.T) {
 	}
 }
 
+// docDirectives are the //go:generate lines of upstream's doc.go.
+func docDirectives(t *testing.T) []string {
+	t.Helper()
+	var lines []string
+	for line := range strings.SplitSeq(readText(t, rootPath(repoRoot, upstreamDir+"/doc.go")), "\n") {
+		if line = strings.TrimSpace(line); strings.HasPrefix(line, "//go:generate ") {
+			lines = append(lines, line)
+		}
+	}
+	return lines
+}
+
 // TestGoldenDirectiveIsDocGos holds recordLabels' -run pattern to the one
 // doc.go directive that re-records labels.json, since go generate runs
 // nothing and exits 0 when no directive matches.
 func TestGoldenDirectiveIsDocGos(t *testing.T) {
-	dir := filepath.Join("..", "..", releaseDir)
 	re := regexp.MustCompile(goldenDirective)
 	var matched []string
-	for line := range strings.SplitSeq(readText(t, filepath.Join(dir, "doc.go")), "\n") {
-		if line = strings.TrimSpace(line); strings.HasPrefix(line, "//go:generate ") && re.MatchString(line) {
+	for _, line := range docDirectives(t) {
+		if re.MatchString(line) {
 			matched = append(matched, line)
 		}
 	}
@@ -492,8 +546,8 @@ func TestGoldenDirectiveIsDocGos(t *testing.T) {
 			t.Errorf("directive %q does not run go test -run ^TestGoldenLabels$ with UPDATE_GOLDEN=1", matched[0])
 		}
 	})
-	t.Run("the release package declares TestGoldenLabels", func(t *testing.T) {
-		names, err := filepath.Glob(filepath.Join(dir, "*_test.go"))
+	t.Run("the upstream package declares TestGoldenLabels", func(t *testing.T) {
+		names, err := filepath.Glob(rootPath(repoRoot, upstreamDir+"/*_test.go"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -501,7 +555,34 @@ func TestGoldenDirectiveIsDocGos(t *testing.T) {
 			return strings.Contains(readText(t, name), "\nfunc TestGoldenLabels(t *testing.T) {\n")
 		})
 		if !found {
-			t.Error("no func TestGoldenLabels in internal/release")
+			t.Error("no func TestGoldenLabels in " + upstreamDir)
 		}
 	})
+}
+
+// TestGenerateDirectiveRunsThisTool: doc.go's generate directive runs this
+// package with -root at the checkout's root.
+func TestGenerateDirectiveRunsThisTool(t *testing.T) {
+	const tool = "releasename/internal/cmd/release-patterns"
+	var found int
+	for _, line := range docDirectives(t) {
+		fields := strings.Fields(line)
+		if !slices.Contains(fields, "generate") {
+			continue
+		}
+		found++
+		dir, root := slices.Index(fields, "-C"), slices.Index(fields, "-root")
+		if dir < 0 || root < 0 || dir+1 == len(fields) || root+1 == len(fields) {
+			t.Fatalf("directive %q names no -C or -root", line)
+		}
+		if got := path.Join(upstreamDir, fields[dir+1]); got != tool {
+			t.Errorf("directive %q runs %s, not %s", line, got, tool)
+		}
+		if got := path.Join(tool, fields[root+1]); got != "." {
+			t.Errorf("directive %q generates at %s, not the root", line, got)
+		}
+	}
+	if found != 1 {
+		t.Errorf("%d generate directives, want 1", found)
+	}
 }
