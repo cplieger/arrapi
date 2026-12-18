@@ -13,8 +13,8 @@ import (
 )
 
 // TestThirdPartyNotices: the module root's notices carry this package's
-// sections, then netregex's, verbatim, and each of this package's sections
-// ends with its upstream's licence text.
+// sections, then netregex's, verbatim and one blank line apart, and each of
+// this package's sections ends with its upstream's licence text.
 func TestThirdPartyNotices(t *testing.T) {
 	sections := func(path string) string {
 		b, err := os.ReadFile(path)
@@ -28,7 +28,7 @@ func TestThirdPartyNotices(t *testing.T) {
 		return "## " + s
 	}
 	upstream := sections("THIRD_PARTY_NOTICES.md")
-	if root := sections("../../THIRD_PARTY_NOTICES.md"); root != upstream+sections("../internal/netregex/THIRD_PARTY_NOTICES.md") {
+	if root := sections("../../THIRD_PARTY_NOTICES.md"); root != upstream+"\n"+sections("../internal/netregex/THIRD_PARTY_NOTICES.md") {
 		t.Error("the root THIRD_PARTY_NOTICES.md sections are not releasename/upstream's, then netregex's")
 	}
 	licences := map[string]string{

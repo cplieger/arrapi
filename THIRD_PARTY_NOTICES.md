@@ -1450,6 +1450,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
 ## Go
 
 <https://go.dev>, licensed under the BSD-3-Clause license (Go's `LICENSE`). Code included, in `releasename/internal/netregex`, ported and modified by cplieger in 2026:
