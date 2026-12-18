@@ -68,7 +68,7 @@ var pinned = []struct {
 // label.
 type goldenLabels map[string]map[string][4]string
 
-const updateGolden = "UPDATE_GOLDEN=1 go test ./internal/release/ -run '^TestGoldenLabels$'"
+const updateGolden = "UPDATE_GOLDEN=1 go test ./releasename/upstream/ -run '^TestGoldenLabels$'"
 
 func TestGoldenLabels(t *testing.T) {
 	for _, c := range pinned {
@@ -455,8 +455,27 @@ func TestParseReadsMaxNameLen(t *testing.T) {
 }
 
 func TestParseNeedsAKind(t *testing.T) {
-	if got := Parse("Show.S01E01.1080p.AMZN.WEB-DL-GRP", 0); got != (releasename.Parsed{}) {
-		t.Errorf("Parse with no Kind = %+v, want the zero Parsed", got)
+	for _, k := range []releasename.Kind{0, 3, 255} {
+		if got := Parse("Show.S01E01.1080p.AMZN.WEB-DL-GRP", k); got != (releasename.Parsed{}) {
+			t.Errorf("Parse with Kind %d = %+v, want the zero Parsed", k, got)
+		}
+	}
+}
+
+// TestSourceOfSeveralLabels holds Parse to the order its godoc states:
+// upstream's ParseQualityName checks raw HD before its source table, and
+// reads the source table's last match.
+func TestSourceOfSeveralLabels(t *testing.T) {
+	for _, k := range []releasename.Kind{releasename.Episode, releasename.Movie} {
+		for name, want := range map[string]releasename.Source{
+			"Title.Raw-HD.WEB-DL-GRP": releasename.RawHD,
+			"Title.HDTV.WEB-DL-GRP":   releasename.WebDL,
+			"Title.WEB-DL.HDTV-GRP":   releasename.HDTV,
+		} {
+			if got := Parse(name, k).Source; got != want {
+				t.Errorf("Parse(%q, %d).Source = %v, want %v", name, k, got, want)
+			}
+		}
 	}
 }
 
@@ -479,8 +498,11 @@ func FuzzParse_bounded(f *testing.F) {
 	f.Add("[SubGroup] Show - 01 [1080p].mkv", uint8(releasename.Episode))
 	f.Add("Movie.2020.Extended.Cut.2160p.UHD.BluRay.Remux-GRP", uint8(releasename.Movie))
 	f.Fuzz(func(t *testing.T, name string, kind uint8) {
-		k := releasename.Kind(kind % 3)
+		k := releasename.Kind(kind)
 		p := Parse(name, k)
+		if k != releasename.Episode && k != releasename.Movie && p != (releasename.Parsed{}) {
+			t.Errorf("Kind %d read %+v", k, p)
+		}
 		if int(p.Source) >= len(sourceNames) {
 			t.Errorf("source %d outside the set", p.Source)
 		}

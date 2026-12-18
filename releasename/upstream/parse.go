@@ -25,7 +25,9 @@ import (
 // releasename.Episode and the movie grammar for releasename.Movie; any other
 // Kind reads as nothing. It reads the name as given, at most
 // releasename.MaxNameLen bytes of it: a caller holding a path passes its
-// base name.
+// base name. Of several source labels, a raw HD token wins, then the last
+// source label the name carries, read as Remux beside a remux token when it
+// is BluRay.
 func Parse(name string, k releasename.Kind) releasename.Parsed {
 	var t *kindTables
 	switch k {

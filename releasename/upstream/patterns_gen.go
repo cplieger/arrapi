@@ -7,9 +7,9 @@
 // SPDX-FileCopyrightText: 2021 TRaSH
 //
 // The patterns, lists and custom format specifications below are copied as
-// published from Sonarr, Radarr and TRaSH-Guides (THIRD_PARTY_NOTICES.md) by
-// cplieger's release-patterns generator, on the date and at the commits the
-// next lines record.
+// published from Sonarr, Radarr and TRaSH-Guides (THIRD_PARTY_NOTICES.md)
+// and written as Go table rows by cplieger's release-patterns generator, on
+// the date and at the commits the next lines record.
 
 // Imported from patterns.manifest.json on 2026-12-18 at:
 //   - Radarr/Radarr 33b361f3b2dffe73535387a6798c43c20e48147e

@@ -66,7 +66,7 @@ func (r *refreshRun) run(ctx context.Context, log io.Writer) error {
 	if err != nil {
 		return err
 	}
-	from, recordedOn, err := readRecorded(rootPath(r.root, generated), m)
+	from, date, err := readRecorded(rootPath(r.root, generated), m)
 	if err != nil {
 		return err
 	}
@@ -74,7 +74,6 @@ func (r *refreshRun) run(ctx context.Context, log io.Writer) error {
 	if err != nil {
 		return err
 	}
-	date := recordedOn
 	if !maps.Equal(from, to) {
 		date = r.today()
 	}
@@ -94,7 +93,7 @@ func (r *refreshRun) run(ctx context.Context, log io.Writer) error {
 	if err != nil {
 		return err
 	}
-	changed, err := compare(r.root, rowFiles(&gen, labels), recordSwap(from, to, recordedOn, date))
+	changed, err := compare(r.root, rowFiles(&gen, labels))
 	if err != nil {
 		return err
 	}
@@ -145,23 +144,38 @@ func rowFiles(gen *outputs, labels []byte) []namedFile {
 }
 
 // regolden re-records labels.json in a copy of the module holding gen, since
-// TestGoldenLabels reads the regenerated table as compiled.
+// TestGoldenLabels reads the regenerated table as compiled. The copy's old
+// labels.json is deleted first, so a golden run that records nothing fails
+// instead of handing back the committed labels.
 func (r *refreshRun) regolden(ctx context.Context, gen *outputs) ([]byte, error) {
 	stage, err := os.MkdirTemp("", "arrapi-refresh-")
 	if err != nil {
 		return nil, err
 	}
 	defer os.RemoveAll(stage)
+	return r.recordIn(ctx, stage, gen)
+}
+
+// recordIn re-records labels.json in stage, a copy of the module holding gen.
+func (r *refreshRun) recordIn(ctx context.Context, stage string, gen *outputs) ([]byte, error) {
 	if err := copyModule(r.root, stage); err != nil {
 		return nil, err
 	}
 	if err := gen.write(ctx, stage); err != nil {
 		return nil, err
 	}
+	labels := rootPath(stage, labelsFile)
+	if err := os.Remove(labels); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
 	if err := r.golden(ctx, stage); err != nil {
 		return nil, fmt.Errorf("re-record %s: %w", labelsFile, err)
 	}
-	return os.ReadFile(rootPath(stage, labelsFile))
+	b, err := os.ReadFile(labels)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("re-record %s: the golden run wrote none", labelsFile)
+	}
+	return b, err
 }
 
 // copyModule copies root's directories and regular files to dst, leaving
@@ -219,27 +233,14 @@ func recordLabels(ctx context.Context, module string) error {
 }
 
 // changedFile is a regenerated file that differs from the committed one;
-// moved is whether it still differs once the committed file's record is
-// rewritten as this run's.
+// moved is whether it still differs without the import record.
 type changedFile struct {
 	namedFile
 	moved bool
 }
 
-// recordSwap rewrites a committed file's record, its import date and its
-// commits, as this run records them.
-func recordSwap(from, to map[string]string, fromDate, toDate string) *strings.Replacer {
-	pairs := []string{recordHeader + fromDate + " at:", recordHeader + toDate + " at:"}
-	for name, c := range from {
-		if c != to[name] {
-			pairs = append(pairs, c, to[name])
-		}
-	}
-	return strings.NewReplacer(pairs...)
-}
-
 // compare returns the regenerated files that differ from the committed ones.
-func compare(root string, regenerated []namedFile, swap *strings.Replacer) ([]changedFile, error) {
+func compare(root string, regenerated []namedFile) ([]changedFile, error) {
 	var changed []changedFile
 	for _, f := range regenerated {
 		committed, err := os.ReadFile(rootPath(root, f.name))
@@ -247,7 +248,7 @@ func compare(root string, regenerated []namedFile, swap *strings.Replacer) ([]ch
 			return nil, err
 		}
 		if !bytes.Equal(f.data, committed) {
-			changed = append(changed, changedFile{f, string(f.data) != swap.Replace(string(committed))})
+			changed = append(changed, changedFile{f, !bytes.Equal(stripRecord(f.data), stripRecord(committed))})
 		}
 	}
 	return changed, nil
@@ -330,20 +331,41 @@ func (p *proposal) write(dir string) error {
 	if len(notices) > maxNoticeBytes {
 		return fmt.Errorf("notices.json is %d bytes, over %d", len(notices), maxNoticeBytes)
 	}
-	if err := p.writeChanges(dir); err != nil {
+	return publish(dir, func(stage string) error {
+		if err := p.writeChanges(stage); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(stage, "proposal.json"), append(manifest, '\n'), 0o600); err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(stage, "notices.json"), notices, 0o600)
+	})
+}
+
+// publish runs write on a new directory beside dir and renames it to dir,
+// which checkEmpty found empty or absent, so dir holds a whole proposal or
+// nothing.
+func publish(dir string, write func(stage string) error) error {
+	parent := filepath.Dir(dir)
+	if err := os.MkdirAll(parent, 0o750); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(dir, "proposal.json"), append(manifest, '\n'), 0o600); err != nil {
+	stage, err := os.MkdirTemp(parent, ".proposal-")
+	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, "notices.json"), notices, 0o600)
+	defer os.RemoveAll(stage)
+	if err := write(stage); err != nil {
+		return err
+	}
+	if err := os.Remove(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return os.Rename(stage, dir)
 }
 
 // writeChanges writes files/, and the title and body when a file changed.
 func (p *proposal) writeChanges(dir string) error {
-	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return err
-	}
 	for _, f := range p.changes {
 		dest := filepath.Join(dir, "files", filepath.FromSlash(f.name))
 		if err := os.MkdirAll(filepath.Dir(dest), 0o750); err != nil {

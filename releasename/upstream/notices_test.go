@@ -4,7 +4,6 @@
 package upstream
 
 import (
-	"bufio"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -27,9 +26,14 @@ func TestThirdPartyNotices(t *testing.T) {
 		}
 		return "## " + s
 	}
-	upstream := sections("THIRD_PARTY_NOTICES.md")
-	if root := sections("../../THIRD_PARTY_NOTICES.md"); root != upstream+"\n"+sections("../internal/netregex/THIRD_PARTY_NOTICES.md") {
+	upstream, netregex := sections("THIRD_PARTY_NOTICES.md"), sections("../internal/netregex/THIRD_PARTY_NOTICES.md")
+	if root := sections("../../THIRD_PARTY_NOTICES.md"); root != upstream+"\n"+netregex {
 		t.Error("the root THIRD_PARTY_NOTICES.md sections are not releasename/upstream's, then netregex's")
+	}
+	goSection, _, _ := strings.Cut(netregex, "\n## ")
+	if !strings.HasPrefix(goSection, "## Go\n") || !strings.Contains(goSection, "```text\nCopyright 2009 The Go Authors.\n") ||
+		!strings.Contains(goSection, "Neither the name of Google LLC nor the names of its") {
+		t.Error("netregex's notices do not open with a Go section holding Go's BSD-3-Clause text")
 	}
 	licences := map[string]string{
 		"Sonarr":          "LICENSE",
@@ -57,19 +61,21 @@ func TestThirdPartyNotices(t *testing.T) {
 	}
 }
 
-// sidecars is the licence expression each testdata file's REUSE sidecar
-// states, by its content's origin.
+// gplHolders are the holders of a file holding Sonarr's and Radarr's content.
+const gplHolders = "SPDX-FileCopyrightText: 2026 cplieger\nSPDX-FileCopyrightText: Sonarr contributors\nSPDX-FileCopyrightText: Radarr contributors\n"
+
+// sidecars is each testdata file's REUSE sidecar, by its content's origin.
 var sidecars = map[string]string{
-	"upstream.json":           "GPL-3.0-or-later AND GPL-3.0-only AND MIT",
-	"fixture_exceptions.json": "GPL-3.0-or-later AND GPL-3.0-only",
-	"golden/fixtures.json":    "GPL-3.0-or-later AND GPL-3.0-only",
-	"golden/labels.json":      "GPL-3.0-or-later AND GPL-3.0-only",
-	"golden/names.json":       "GPL-3.0-or-later AND GPL-3.0-only",
-	"trash-guides/LICENSE":    "MIT",
+	"upstream.json":           gplHolders + "SPDX-FileCopyrightText: 2021 TRaSH\nSPDX-License-Identifier: GPL-3.0-or-later AND GPL-3.0-only AND MIT\n",
+	"fixture_exceptions.json": gplHolders + "SPDX-License-Identifier: GPL-3.0-or-later AND GPL-3.0-only\n",
+	"golden/fixtures.json":    gplHolders + "SPDX-License-Identifier: GPL-3.0-or-later AND GPL-3.0-only\n",
+	"golden/labels.json":      gplHolders + "SPDX-License-Identifier: GPL-3.0-or-later AND GPL-3.0-only\n",
+	"golden/names.json":       "SPDX-FileCopyrightText: 2026 cplieger\nSPDX-FileCopyrightText: Sonarr contributors\nSPDX-License-Identifier: GPL-3.0-or-later AND GPL-3.0-only\n",
+	"trash-guides/LICENSE":    "SPDX-FileCopyrightText: 2021 TRaSH\nSPDX-License-Identifier: MIT\n",
 }
 
 // TestTestdataSidecars: every testdata file has its <file>.license sidecar,
-// stating the expression sidecars names for it.
+// as sidecars states it.
 func TestTestdataSidecars(t *testing.T) {
 	seen := 0
 	err := filepath.WalkDir("testdata", func(path string, d fs.DirEntry, err error) error {
@@ -79,12 +85,12 @@ func TestTestdataSidecars(t *testing.T) {
 		name := filepath.ToSlash(strings.TrimPrefix(path, "testdata"+string(filepath.Separator)))
 		want, ok := sidecars[name]
 		if !ok {
-			t.Errorf("%s: no expected sidecar expression", name)
+			t.Errorf("%s: no expected sidecar", name)
 			return nil
 		}
 		seen++
-		if got := sidecarExpression(t, path+".license"); got != want {
-			t.Errorf("%s.license states %q, want %q", name, got, want)
+		if got, err := os.ReadFile(path + ".license"); err != nil || string(got) != want {
+			t.Errorf("%s.license is %q (%v), want %q", name, got, err, want)
 		}
 		return nil
 	})
@@ -94,19 +100,4 @@ func TestTestdataSidecars(t *testing.T) {
 	if seen != len(sidecars) {
 		t.Errorf("%d testdata files, %d expected", seen, len(sidecars))
 	}
-}
-
-func sidecarExpression(t *testing.T, path string) string {
-	f, err := os.Open(path)
-	if err != nil {
-		t.Error(err)
-		return ""
-	}
-	defer f.Close()
-	for sc := bufio.NewScanner(f); sc.Scan(); {
-		if v, ok := strings.CutPrefix(sc.Text(), "SPDX-License-Identifier: "); ok {
-			return v
-		}
-	}
-	return ""
 }

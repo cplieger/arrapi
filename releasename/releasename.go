@@ -10,8 +10,8 @@ const (
 	Movie
 )
 
-// Source is the label the imported source patterns give a name; the last
-// match counts, as upstream's parsers count it.
+// Source is the source a name states, as the imported source patterns label
+// it.
 type Source uint8
 
 // The sources upstream's patterns name; SourceUnknown is a name none matched.
@@ -71,7 +71,8 @@ type Parsed struct {
 	// format's specifications hold, its Source condition included; "" when
 	// none or when two formats with different labels hold.
 	Service string
-	// Source is the last source label the name carries.
+	// Source is the name's source; upstream.Parse states which label wins when
+	// the name carries several.
 	Source Source
 	// Cut is the cut tokens of the name's edition.
 	Cut Cut

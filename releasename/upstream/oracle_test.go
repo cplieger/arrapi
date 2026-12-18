@@ -1,7 +1,11 @@
-// SPDX-License-Identifier: GPL-3.0-or-later AND GPL-3.0-only
+// SPDX-License-Identifier: GPL-3.0-or-later AND GPL-3.0-only AND MIT
 // SPDX-FileCopyrightText: 2026 cplieger
 // SPDX-FileCopyrightText: Sonarr contributors
 // SPDX-FileCopyrightText: Radarr contributors
+// SPDX-FileCopyrightText: 2021 TRaSH
+//
+// netregexCases holds excerpts of Sonarr's, Radarr's and TRaSH-Guides'
+// patterns, listed in THIRD_PARTY_NOTICES.md.
 
 package upstream
 

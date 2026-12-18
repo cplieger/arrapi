@@ -66,7 +66,16 @@ func (a *apiAuth) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 func (u *upstream) file(ctx context.Context, repo, ref, path string) ([]byte, error) {
-	return u.cached(ctx, u.rawBase+"/"+repo+"/"+ref+"/"+path, "")
+	return u.cached(ctx, u.rawBase+"/"+repo+"/"+ref+"/"+escapePath(path), "")
+}
+
+// escapePath escapes each segment of a slash path for a URL path.
+func escapePath(p string) string {
+	segments := strings.Split(p, "/")
+	for i, s := range segments {
+		segments[i] = url.PathEscape(s)
+	}
+	return strings.Join(segments, "/")
 }
 
 // dirEntry is one file of a directory listing; SHA is its blob hash.
@@ -81,7 +90,7 @@ const maxDirEntries = 1000
 
 // entries lists the files directly under path.
 func (u *upstream) entries(ctx context.Context, repo, ref, path string) ([]dirEntry, error) {
-	link := u.apiBase + "/repos/" + repo + "/contents/" + path + "?ref=" + url.QueryEscape(ref)
+	link := u.apiBase + "/repos/" + repo + "/contents/" + escapePath(path) + "?ref=" + url.QueryEscape(ref)
 	b, err := u.cached(ctx, link, "")
 	if err != nil {
 		return nil, err

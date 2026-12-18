@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/cplieger/arrapi/v4/releasename/internal/netregex"
+	"github.com/cplieger/go/textsafe"
 )
 
 // refusal is one reason generate writes nothing.
@@ -22,7 +23,10 @@ type refusal struct {
 	reason string
 }
 
-func (r refusal) String() string { return r.id + ": " + r.reason }
+// String is the refusal as one line: a reason can quote upstream text, and a
+// line break in it would start a line of its own, which a CI runner reads
+// as a workflow command.
+func (r refusal) String() string { return textsafe.SanitizeSingleLine(r.id + ": " + r.reason) }
 
 var (
 	commitHex = regexp.MustCompile(`^[0-9a-f]{40}$`)

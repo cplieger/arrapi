@@ -22,6 +22,7 @@ import (
 type refreshModule struct {
 	f         *fixture
 	goldenErr error // what the golden run fails with, when set
+	noGolden  bool  // the golden run records nothing
 	root      string
 	modules   []string // the module each golden run recorded in
 }
@@ -56,6 +57,27 @@ func fakeGolden(_ context.Context, module string) error {
 	return os.WriteFile(rootPath(module, labelsFile), []byte(strings.Join(sums, "\n")+"\n"), 0o600)
 }
 
+// regenerate generates the module again after a change to f's files.
+func (m *refreshModule) regenerate(t *testing.T) {
+	t.Helper()
+	if code, stderr := m.f.generate(t); code != 0 {
+		t.Fatalf("generate: exit %d: %s", code, stderr)
+	}
+	if err := fakeGolden(t.Context(), m.root); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// staged lists what a refresh left beside out besides out itself.
+func staged(t *testing.T, out string) []string {
+	t.Helper()
+	left, err := filepath.Glob(filepath.Join(filepath.Dir(out), ".proposal-*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return left
+}
+
 // refresh runs refresh into a fresh out directory and returns it.
 func (m *refreshModule) refresh(t *testing.T, token string) (string, error) {
 	t.Helper()
@@ -70,7 +92,7 @@ func (m *refreshModule) refreshInto(t *testing.T, out, token string) error {
 		root: m.root, out: out, up: newUpstream(srv.URL+"/raw", srv.URL+"/api", token),
 		golden: func(ctx context.Context, module string) error {
 			m.modules = append(m.modules, module)
-			if m.goldenErr != nil {
+			if m.goldenErr != nil || m.noGolden {
 				return m.goldenErr
 			}
 			return fakeGolden(ctx, module)
@@ -216,6 +238,45 @@ func TestRefreshProposesAPatternChange(t *testing.T) {
 			t.Error("refresh wrote the module")
 		}
 	})
+	t.Run("no staging directory is left", func(t *testing.T) {
+		if left := staged(t, out); len(left) != 0 {
+			t.Errorf("left %v", left)
+		}
+	})
+}
+
+// TestRefreshTellsTheRecordFromTheImport: only the import record (the date
+// and the commit lines) is read as the record, so a commit string inside
+// imported text is content.
+func TestRefreshTellsTheRecordFromTheImport(t *testing.T) {
+	t.Run("a pattern holding the recorded commit is no change", func(t *testing.T) {
+		m := newRefreshModule(t)
+		m.f.files[trashRepo+"/"+cfPath] = strings.Replace(fixtureCF, `streamer(hd)?`, `streamer(hd)?|`+fixtureRecorded, 1)
+		m.regenerate(t)
+		out, err := m.refresh(t, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := readText(t, filepath.Join(out, "proposal.json")); got != "{\"changes\":[]}\n" {
+			t.Errorf("proposal.json %q", got)
+		}
+	})
+	t.Run("a test case moving from the recorded to the head commit is a change", func(t *testing.T) {
+		m := newRefreshModule(t)
+		m.f.files[fixtureRepo+"/"+fixtureTest] = strings.Replace(fixtureTests, "Name.One.STREAM-X", "Name."+fixtureRecorded, 1)
+		m.regenerate(t)
+		m.f.atHead[fixtureRepo+"/"+fixtureTest] = strings.Replace(fixtureTests, "Name.One.STREAM-X", "Name."+fixtureHead, 1)
+		out, err := m.refresh(t, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if changes, _ := readProposal(t, out); !slices.Contains(changes, fixturesFile) {
+			t.Fatalf("changes %v, want fixtures.json among them", changes)
+		}
+		if got := readText(t, filepath.Join(out, "title")); got != "test: update the upstream release-name test cases\n" {
+			t.Errorf("title %q", got)
+		}
+	})
 }
 
 // TestRefreshKeepsTheDateWhenNoCommitMoves: a table edited by hand is
@@ -319,7 +380,6 @@ func TestRefreshRefuses(t *testing.T) {
 			t.Errorf("got %v", err)
 		}
 	})
-	const otherLicense = "Another licence text.\n"
 	for _, c := range []struct {
 		name   string
 		change func(*refreshModule)
@@ -330,9 +390,10 @@ func TestRefreshRefuses(t *testing.T) {
 		}, "SourceRegex: renamed or removed"},
 		{"a licence changed at the head", func(m *refreshModule) {
 			m.f.atHead[trashRepo+"/"+licensePath] = otherLicense
-		}, "license/trash-guides: LICENSE at " + fixtureHead + " has sha256 " + patternSHA256(otherLicense) + ", not the manifest's " + patternSHA256(fixtureLicense)},
+		}, "license/trash-guides: LICENSE at " + fixtureHead + " has sha256 " + otherSHA256 + ", not the manifest's " + licenseSHA256},
 		{"a head that is not a commit", func(m *refreshModule) { m.f.heads[trashRepo] = "" }, "is not a 40-hex commit"},
 		{"labels that cannot be recorded", func(m *refreshModule) { m.goldenErr = errors.New("exit status 1") }, "re-record " + labelsFile + ": exit status 1"},
+		{"a golden run that records no labels", func(m *refreshModule) { m.noGolden = true }, "re-record " + labelsFile + ": the golden run wrote none"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			m := newRefreshModule(t)
@@ -343,6 +404,9 @@ func TestRefreshRefuses(t *testing.T) {
 			}
 			if _, err := os.Stat(out); !errors.Is(err, os.ErrNotExist) {
 				t.Errorf("out: %v, want nothing written", err)
+			}
+			if left := staged(t, out); len(left) != 0 {
+				t.Errorf("left %v", left)
 			}
 		})
 	}

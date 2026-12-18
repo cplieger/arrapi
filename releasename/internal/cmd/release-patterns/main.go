@@ -1,22 +1,18 @@
 // Command release-patterns imports the arr and TRaSH patterns
-// releasename/upstream parses with, as patterns.manifest.json declares them.
-// Every subcommand reads and writes the arrapi checkout at -root.
+// releasename/upstream parses with, as patterns.manifest.json declares them,
+// reading the arrapi checkout at -root. It refuses an upstream whose licence
+// file differs from the one the manifest records.
 //
-// generate imports at the commits patterns_gen.go's header records and
-// writes patterns_gen.go and its testdata snapshots only when every check
-// passes; otherwise it names each refusal and writes nothing (go generate
+// generate imports at the commits patterns_gen.go records and rewrites the
+// table and its testdata snapshots only when every check passes (go generate
 // ./releasename/upstream):
 //
 //	release-patterns generate -root dir
 //
 // refresh imports at each upstream branch's head and writes cplieger/ci's
-// community data refresh proposal to an empty -out, with a notice for each
-// upstream change outside the import:
+// community data refresh proposal to -out, which must be empty or absent:
 //
 //	release-patterns refresh -root dir -out dir
-//
-// Both refuse an upstream whose licence file differs from the one the
-// manifest records.
 package main
 
 import (
@@ -26,6 +22,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -71,15 +68,15 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 }
 
 func runGenerate(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("generate", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	root := fs.String("root", "", "the arrapi checkout's root")
-	raw := fs.String("raw", defaultRawBase, "base URL of raw upstream files")
-	api := fs.String("api", defaultAPIBase, "base URL of the GitHub REST API")
-	if err := fs.Parse(args); err != nil {
+	flags := flag.NewFlagSet("generate", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	root := flags.String("root", "", "the arrapi checkout's root")
+	raw := flags.String("raw", defaultRawBase, "base URL of raw upstream files")
+	api := flags.String("api", defaultAPIBase, "base URL of the GitHub REST API")
+	if err := flags.Parse(args); err != nil {
 		return 2
 	}
-	if *root == "" || fs.NArg() > 0 {
+	if *root == "" || flags.NArg() > 0 {
 		fmt.Fprintln(stderr, usage)
 		return 2
 	}
@@ -245,21 +242,30 @@ func (m *manifest) validate() error {
 		}
 	}
 	for i := range m.CustomFormats {
-		f := &m.CustomFormats[i]
-		if seen[f.ID] {
-			return fmt.Errorf("duplicate id %s", f.ID)
-		}
-		seen[f.ID] = true
-		for upstream := range f.Files {
-			if m.formatKind(upstream) == "" {
-				return fmt.Errorf("format %s has no source-enum/episode or source-enum/movie symbol from %q", f.ID, upstream)
-			}
+		if err := m.validateFormat(&m.CustomFormats[i], seen); err != nil {
+			return err
 		}
 	}
 	if err := m.validateFixtures(); err != nil {
 		return err
 	}
 	return m.validateWatch()
+}
+
+func (m *manifest) validateFormat(f *formatDecl, seen map[string]bool) error {
+	if seen[f.ID] {
+		return fmt.Errorf("duplicate id %s", f.ID)
+	}
+	seen[f.ID] = true
+	for upstream, file := range f.Files {
+		if err := checkRepoPath(file.Path); err != nil {
+			return fmt.Errorf("format %s: %w", f.ID, err)
+		}
+		if m.formatKind(upstream) == "" {
+			return fmt.Errorf("format %s has no source-enum/episode or source-enum/movie symbol from %q", f.ID, upstream)
+		}
+	}
+	return nil
 }
 
 // validateUpstreams refuses two names for one repository, since
@@ -281,6 +287,9 @@ func (m *manifest) validateUpstreams() error {
 		}
 		if u.License.Path == "" || !sha256Hex.MatchString(u.License.SHA256) {
 			return fmt.Errorf("upstream %s: needs a license path and its 64-hex sha256", name)
+		}
+		if err := checkRepoPath(u.License.Path); err != nil {
+			return fmt.Errorf("upstream %s: license: %w", name, err)
 		}
 		if prev, ok := repos[u.Repo]; ok {
 			return fmt.Errorf("upstreams %s and %s both name %s", prev, name, u.Repo)
@@ -323,6 +332,9 @@ func (m *manifest) validateFixtures() error {
 		if _, ok := m.Upstreams[f.Upstream]; !ok {
 			return fmt.Errorf("fixture %s: unknown upstream %q", f.ID, f.Upstream)
 		}
+		if err := checkRepoPath(f.Path); err != nil {
+			return fmt.Errorf("fixture %s: %w", f.ID, err)
+		}
 	}
 	return nil
 }
@@ -352,6 +364,9 @@ func (m *manifest) validateSymbol(s *symbolDecl, seen map[string]bool) error {
 	}
 	if _, ok := declTypes[s.Kind]; !ok {
 		return fmt.Errorf("%s: unknown kind %q", s.ID, s.Kind)
+	}
+	if err := checkRepoPath(s.Path); err != nil {
+		return fmt.Errorf("%s: %w", s.ID, err)
 	}
 	if s.Override != "" && len(s.Groups)+len(s.Captures) > 0 {
 		return fmt.Errorf("%s: an override's groups are pinned by its hash, not declared", s.ID)
@@ -384,3 +399,12 @@ func (m *manifest) sourceEnum(kind string) *symbolDecl {
 }
 
 const sourceEnumPrefix = "source-enum/"
+
+// checkRepoPath refuses a manifest path that is not a clean slash path to a
+// file in the repository, since it becomes the path of an upstream URL.
+func checkRepoPath(p string) error {
+	if p == "." || !fs.ValidPath(p) {
+		return fmt.Errorf("path %q is not a clean slash path to a file in the repository", p)
+	}
+	return nil
+}
