@@ -59,7 +59,8 @@ func caseRelatives(r rune) []rune {
 }
 
 // unicodeNET6 is the Unicode version of .NET 6's character tables, which
-// Sonarr v4 runs on (.NET 7 moved to 14.0.0: dotnet/runtime#44423).
+// Sonarr v4 runs on (.NET 7 moved to 14.0.0: dotnet/runtime#44423). v5's
+// .NET 10 tables assign every rune 13.0.0 does, so its refusals cover v5.
 const unicodeNET6 = "13.0.0"
 
 // computeRefusals lists the BMP runes the engines can read differently: one

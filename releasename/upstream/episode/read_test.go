@@ -282,6 +282,98 @@ func TestReadReversed(t *testing.T) {
 	}
 }
 
+// TestReadReversedDash: v5's reversed-title check also takes a dash before
+// the E of a reversed S01-E02; v4 reads the same name as written.
+func TestReadReversedDash(t *testing.T) {
+	const name = "puorG-462x.VTDH.20E-10S.wohS"
+	_, rd := mustChoose(t, SetSonarrV5, name)
+	if rd.Title.Value != "Show" || rd.Title.Span.Origin != OriginRewritten || !slices.Equal(rd.Info.Seasons, []Range{{First: 1, Last: 1, OK: true}}) || rd.Info.Episodes != (Range{First: 2, Last: 2, OK: true}) {
+		t.Errorf("v5: title %+v seasons %+v episodes %+v, want a rewritten Show S1E2", rd.Title, rd.Info.Seasons, rd.Info.Episodes)
+	}
+	if ep, ok := token(rd, CaptureEpisode); !ok || ep.Span.Origin != OriginRewritten || ep.Marker.Origin != OriginRewritten || ep.Form != FormEPrefix {
+		t.Errorf("v5: episode %+v, want E02 with no span", ep)
+	}
+	if _, rd := mustChoose(t, SetSonarrV4, name); rd.Title.Span != (Span{Origin: OriginGiven, Start: 0, End: 5}) {
+		t.Errorf("v4: title %+v, want puorG as written", rd.Title)
+	}
+}
+
+// TestReadKoreanSuffix: v5's Korean broadcast rewrite takes F1RST beside NEXT
+// (oracle row "It's a Series Title.E56.190121.720p-NEXT.mp4" with the other
+// group): the date goes and S01 and the E come from the rewrite, so their
+// markers have no span. v4 rewrites NEXT only and reads E56 as written.
+func TestReadKoreanSuffix(t *testing.T) {
+	const name = "It's a Series Title.E56.190121.720p-F1RST.mp4"
+	_, rd := mustChoose(t, SetSonarrV5, name)
+	if rd.Title != (Text{Value: "It's a Series Title", Span: Span{Origin: OriginGiven, Start: 0, End: 19}}) || !slices.Equal(rd.Info.Seasons, []Range{{First: 1, Last: 1, OK: true}}) || rd.Info.Episodes != (Range{First: 56, Last: 56, OK: true}) {
+		t.Errorf("v5: title %+v seasons %+v episodes %+v, want It's a Series Title S1E56", rd.Title, rd.Info.Seasons, rd.Info.Episodes)
+	}
+	if season, ok := token(rd, CaptureSeason); !ok || season.Span.Origin != OriginRewritten {
+		t.Errorf("v5: season %+v, want the inserted 01", season)
+	}
+	if ep, ok := token(rd, CaptureEpisode); !ok || ep.Span != (Span{Origin: OriginGiven, Start: 21, End: 23}) || ep.Marker.Origin != OriginRewritten || ep.Form != FormEPrefix {
+		t.Errorf("v5: episode %+v, want 56 at [21,23) behind an inserted E", ep)
+	}
+	_, rd = mustChoose(t, SetSonarrV4, name)
+	if ep, ok := token(rd, CaptureEpisode); !ok || ep.Marker != (Span{Origin: OriginGiven, Start: 20, End: 23}) {
+		t.Errorf("v4: episode %+v, want the marker E56 at [20,23)", ep)
+	}
+}
+
+// TestReadChineseLanguagePacks: v5's two rewrites of a Chinese pack with a
+// language bracket, on Sonarr's fixture rows at the v5 commit
+// (UnicodeReleaseParserFixture should_parse_full_season_releases and
+// should_parse_multi_episode_release). The English title and the numbers are
+// copied and keep their spans; an S or E the rewrite writes leaves the
+// marker none. v4 has neither rewrite.
+func TestReadChineseLanguagePacks(t *testing.T) {
+	const pack = "【高清剧集网发布 www.DDHDTV.com】当我飞奔向你[全24集][国语音轨+简繁英字幕].Series.Towards.You.S01.2023.1080p.NF.WEB-DL.H264.DDP2.0-SeeWEB"
+	const episodes = "【高清剧集网发布 www.DDHDTV.com】当我飞奔向你[第01-15集][国语配音+中文字幕].Series.Towards.You.S01.2023.2160p.YK.WEB-DL.H265.AAC-BlackTV"
+	title := Text{Value: "Series Towards You", Span: Span{Origin: OriginGiven, Start: 101, End: 119}}
+	seasons := []Range{{First: 1, Last: 1, OK: true}}
+	_, rd := mustChoose(t, SetSonarrV5, pack)
+	if rd.Title != title || !slices.Equal(rd.Info.Seasons, seasons) || !rd.Info.FullSeason || rd.Info.Episodes.OK {
+		t.Errorf("pack: title %+v seasons %+v full %v episodes %+v, want %+v S1, a full season", rd.Title, rd.Info.Seasons, rd.Info.FullSeason, rd.Info.Episodes, title)
+	}
+	if season, ok := token(rd, CaptureSeason); !ok || season.Span != (Span{Origin: OriginGiven, Start: 121, End: 123}) || season.Marker.Origin != OriginRewritten {
+		t.Errorf("pack: season %+v, want 01 at [121,123) behind an inserted S", season)
+	}
+	_, rd = mustChoose(t, SetSonarrV5, episodes)
+	if rd.Title != title || !slices.Equal(rd.Info.Seasons, seasons) || rd.Info.FullSeason || rd.Info.Episodes != (Range{First: 1, Last: 15, OK: true}) {
+		t.Errorf("episodes: title %+v seasons %+v full %v episodes %+v, want %+v S1E1-15", rd.Title, rd.Info.Seasons, rd.Info.FullSeason, rd.Info.Episodes, title)
+	}
+	first, ok1 := nthToken(rd, CaptureEpisode, 0)
+	last, ok2 := nthToken(rd, CaptureEpisode, 1)
+	if !ok1 || first.Span != (Span{Origin: OriginGiven, Start: 64, End: 66}) || first.Marker.Origin != OriginRewritten || first.Form != FormEPrefix {
+		t.Errorf("episodes: first %+v, want 01 at [64,66) behind an inserted E", first)
+	}
+	if !ok2 || last.Marker != (Span{Origin: OriginGiven, Start: 67, End: 69}) || last.Form != FormDash {
+		t.Errorf("episodes: last %+v, want 15 at [67,69), dash form", last)
+	}
+	for _, name := range []string{pack, episodes} {
+		if got := name[title.Span.Start:title.Span.End]; got != "Series.Towards.You" {
+			t.Errorf("name[%d:%d] = %q, want the title as written", title.Span.Start, title.Span.End, got)
+		}
+		if _, rd := mustChoose(t, SetSonarrV4, name); rd.Title.Value == title.Value {
+			t.Errorf("v4 read %q as %q", name, rd.Title.Value)
+		}
+	}
+}
+
+// TestReadYearScreen: v5's YearInTitleRegex passes over a year another one
+// follows, so the series year is the ASCII 2024; v4 takes the fullwidth
+// ２０２４, which Convert.ToInt32 refuses, and that ends ParseTitle.
+func TestReadYearScreen(t *testing.T) {
+	const name = "Show ２０２４ 2024 S01E02"
+	_, rd := mustChoose(t, SetSonarrV5, name)
+	if rd.Title != (Text{Value: "Show ２０２４ 2024", Span: Span{Origin: OriginGiven, Start: 0, End: 22}}) || !slices.Equal(rd.Info.Seasons, []Range{{First: 1, Last: 1, OK: true}}) || rd.Info.Episodes != (Range{First: 2, Last: 2, OK: true}) {
+		t.Errorf("v5: title %+v seasons %+v episodes %+v, want Show ２０２４ 2024 S1E2", rd.Title, rd.Info.Seasons, rd.Info.Episodes)
+	}
+	if got := Read(t.Context(), SetSonarrV4, name); got.Outcome != OutcomeNoReading {
+		t.Errorf("v4: outcome %v, want no reading", got.Outcome)
+	}
+}
+
 // TestReadCompetingRules: rules after the chosen one keep their own decode
 // and never change the choice (oracle row "One Piece - 1234": S12E34).
 func TestReadCompetingRules(t *testing.T) {
@@ -484,11 +576,11 @@ type markerPin struct {
 	form         Form
 }
 
-// markerPins: names are oracle rows (S01.E.01, 01 ~ 12, afl.3 en 4), span
-// seeds, or follow the rule they pin. TestMarkerSites holds every site of a
-// marked rule to a pin it decides, so a rule that loses a slot fails
-// TestReadMarkers.
-var markerPins = []markerPin{
+// markerPinsV4 and markerPinsV5: names are oracle rows (S01.E.01, 01 ~ 12,
+// afl.3 en 4), span seeds, or follow the rule they pin. TestMarkerSites holds
+// every site of a marked rule to a pin it decides, so a rule that loses a
+// slot fails TestReadMarkers. markerPinsV5 pins the v5 rules v4 lacks.
+var markerPinsV4 = []markerPin{
 	{"2x04x05.720p.BluRay-FUTV", "2x04", 83, CaptureEpisode, 0, 0, FormX},
 	{"2x04x05.720p.BluRay-FUTV", "x05", 83, CaptureEpisode, 1, 4, FormX},
 	{"Show.1x05x06.720p.HDTV-Grp", "1x05", 223, CaptureEpisode, 0, 5, FormX},
@@ -664,13 +756,109 @@ var markerPins = []markerPin{
 	{"S1E1", "S1", 458, CaptureSeason, 0, 0, FormSPrefix},
 }
 
+var markerPinsV5 = []markerPin{
+	{"[sam] Anime - 15.5 (S00E01) [BD 1080p FLAC] [3E8D676D]", "15.5", 57, CaptureAbsolute, 0, 14, FormDash},
+	{"[sam] Anime - 15.5 (S00E01) [BD 1080p FLAC] [3E8D676D]", "S00", 57, CaptureSeason, 0, 20, FormSPrefix},
+	{"[sam] Anime - 15.5 (S00E01) [BD 1080p FLAC] [3E8D676D]", "E01", 57, CaptureEpisode, 0, 23, FormEPrefix},
+	{"[Dae-P9] Anime Series - 05 - S01E05 - Marrying by Contesting (BD 1080p HEVC FLAC AAC) [Dual Audio] [5BCD56B8]", "05", 61, CaptureAbsolute, 0, 24, FormDash},
+	{"[Dae-P9] Anime Series - 05 - S01E05 - Marrying by Contesting (BD 1080p HEVC FLAC AAC) [Dual Audio] [5BCD56B8]", "S01", 61, CaptureSeason, 0, 29, FormSPrefix},
+	{"[Dae-P9] Anime Series - 05 - S01E05 - Marrying by Contesting (BD 1080p HEVC FLAC AAC) [Dual Audio] [5BCD56B8]", "E05", 61, CaptureEpisode, 0, 32, FormEPrefix},
+	{"[Grp] Show S01E07 [1080p]", "S01", 65, CaptureSeason, 0, 11, FormSPrefix},
+	{"[Grp] Show S01E07 [1080p]", "E07", 65, CaptureEpisode, 0, 14, FormEPrefix},
+	{"[MGS] - Series Title - Episode 02v2 - [D8B6C90D]", "Episode 02", 69, CaptureAbsolute, 0, 23, FormWord},
+	{"[Dae-P9] Anime Series - 05 - S01E05 - Marrying by Contesting (BD 1080p HEVC FLAC AAC) [Dual Audio] [5BCD56B8]", "05", 73, CaptureAbsolute, 0, 24, FormDash},
+	{"[Dae-P9] Anime Series - 05 - S01E05 - Marrying by Contesting (BD 1080p HEVC FLAC AAC) [Dual Audio] [5BCD56B8]", "S01", 73, CaptureSeason, 0, 29, FormSPrefix},
+	{"[K-F] Series Title 214 10x14", "10x14", 73, CaptureEpisode, 0, 23, FormX},
+	{"[Grp] Show S01 E02 E03 [1080p]", "S01", 77, CaptureSeason, 0, 11, FormSPrefix},
+	{"[Grp] Show S01 E02 E03 [1080p]", "E02", 77, CaptureEpisode, 0, 15, FormEPrefix},
+	{"[RlsGrp] Series Title (2010) - S01E01-02 - 001-002 - Episode Title HDTV-720p v2", "001", 77, CaptureAbsolute, 0, 43, FormDash},
+	{"[K-F] Series Title S10E14 214", "S10", 81, CaptureSeason, 0, 19, FormSPrefix},
+	{"[K-F] Series Title 10x14 214", "10x14", 81, CaptureEpisode, 0, 19, FormX},
+	{"[MTBB] Series Title - S02E02 - 027 - Episode Title [WEBDL-1080p v2][x264][AAC]", "027", 81, CaptureAbsolute, 0, 31, FormDash},
+	{"[Grp] Show - 01~13 [1080p]", "01", 85, CaptureAbsolute, 0, 13, FormDash},
+	{"[Grp] Show - 01~13 [1080p]", "~13", 85, CaptureAbsolute, 1, 15, FormTilde},
+	{"[DameDesuYo] Another Anime With Special Naming (Season 2) - 33 (1280x720 10bit EAC3) [42A12A76].mkv", "Season 2", 89, CaptureSeason, 0, 48, FormWord},
+	{"[DameDesuYo] Another Anime With Special Naming (Season 2) - 33 (1280x720 10bit EAC3) [42A12A76].mkv", "33", 89, CaptureAbsolute, 0, 60, FormDash},
+	{"[G] Show - 01.mkv", "01", 93, CaptureAbsolute, 0, 11, FormDash},
+	{"[Grp] Show S01-S03 [1080p]", "S01", 97, CaptureSeason, 0, 11, FormSPrefix},
+	{"[Grp] Show S01-S03 [1080p]", "S03", 97, CaptureSeason, 1, 15, FormSPrefix},
+	{"[Grp] Show S01 Part 2 [1080p]", "S01", 101, CaptureSeason, 0, 11, FormSPrefix},
+	{"[Grp] Show S01 Part 2 [1080p]", "Part 2", 101, CaptureSeasonPart, 0, 15, FormWord},
+	{"[G] Show - 01.mkv", "01", 105, CaptureAbsolute, 0, 11, FormDash},
+	{"[Judas] Some Anime Show 091-123 [1080p][HEVC x265 10bit][Dual-Audio][Multi-Subs]", "123", 113, CaptureAbsolute, 1, 28, FormDash},
+	{"[G] Show - 01.mkv", "01", 117, CaptureAbsolute, 0, 11, FormDash},
+	{"[Grp] Show S03 - 05 [1080p]", "05", 121, CaptureAbsolute, 1, 17, FormDash},
+	{"[0]0X00 (S0", "S0", 125, CaptureSeason, 0, 9, FormSPrefix},
+	{"[G] Show - 01.mkv", "01", 129, CaptureAbsolute, 0, 11, FormDash},
+	{"[MGS] - Series Title - Episode 02v2 - [D8B6C90D]", "Episode 02", 157, CaptureAbsolute, 0, 23, FormWord},
+	{"Show - 101.5 [Grp]", "101.5", 161, CaptureAbsolute, 0, 7, FormDash},
+	{"Some Show - 001 [6AFFEF6B]", "001", 169, CaptureAbsolute, 0, 12, FormDash},
+	{"Some Show - 001 [6AFFEF6B]", "001", 173, CaptureAbsolute, 0, 12, FormDash},
+	{"中文.Show.S01E05E06.720p", "S01", 201, CaptureSeason, 0, 12, FormSPrefix},
+	{"中文.Show.S01E05E06.720p", "E05", 201, CaptureEpisode, 0, 15, FormEPrefix},
+	{"中文.Show.S01E05E06.720p", "E06", 201, CaptureEpisode, 1, 18, FormEPrefix},
+	{"6662 S1-S4", "S1", 221, CaptureSeason, 0, 5, FormSPrefix},
+	{"6662 S1-S4", "S4", 221, CaptureSeason, 1, 8, FormSPrefix},
+	{"[Grp] Show-1001-1004 [1080p]", "1001", 229, CaptureAbsolute, 0, 11, FormDash},
+	{"[Grp] Show-1001-1004 [1080p]", "1004", 229, CaptureAbsolute, 1, 16, FormDash},
+	{"Series.S010E16.720p.HDTV.X264-DIMENSION", "S010", 267, CaptureSeason, 0, 7, FormSPrefix},
+	{"Series.S010E16.720p.HDTV.X264-DIMENSION", "E16", 267, CaptureEpisode, 0, 11, FormEPrefix},
+	{"Series.S010E16-E17.720p.HDTV.X264-DIMENSION", "E17", 267, CaptureEpisode, 1, 15, FormEPrefix},
+	{"Show (S01E05) 720p", "S01", 283, CaptureSeason, 0, 6, FormSPrefix},
+	{"Show (S01E05) 720p", "E05", 283, CaptureEpisode, 0, 9, FormEPrefix},
+	{"Show (S1#05) / Other (S2E01)", "S2", 299, CaptureSeason, 0, 22, FormSPrefix},
+	{"Show (S1#05) / Other (S2E01)", "E01", 299, CaptureEpisode, 0, 24, FormEPrefix},
+	{"Series.S29E161-E165.PDTV.x264-FQM", "E165", 382, CaptureAbsolute, 0, 15, FormEPrefix},
+	{"Show EP01-12", "EP01", 418, CaptureAbsolute, 0, 5, FormEPrefix},
+	{"Show EP01-12", "12", 418, CaptureAbsolute, 1, 10, FormDash},
+	{"Show EP01-12", "EP01", 422, CaptureAbsolute, 0, 5, FormEPrefix},
+	{"Show Episode 07 1080p", "Episode 07", 426, CaptureAbsolute, 0, 5, FormWord},
+	{"Show - 01-12", "12", 430, CaptureAbsolute, 1, 10, FormDash},
+	{"Show Episode 07 1080p", "Episode 07", 434, CaptureAbsolute, 0, 5, FormWord},
+	{"Show [07] [1080p]", "[07", 438, CaptureAbsolute, 0, 5, FormBracket},
+	{"Series falls - Temporada 1 [HDTV][Cap.111_120]", "Temporada 1", 442, CaptureSeason, 0, 15, FormWord},
+	{"x - 07", "07", 446, CaptureAbsolute, 0, 4, FormDash},
+	{"x - 07", "07", 450, CaptureAbsolute, 0, 4, FormDash},
+	{"Series.S010E16.720p.HDTV.X264-DIMENSION", "S010", 466, CaptureSeason, 0, 7, FormSPrefix},
+	{"Series.S010E16.720p.HDTV.X264-DIMENSION", "E16", 466, CaptureEpisode, 0, 11, FormEPrefix},
+	{"Series.S010E16E17.720p.HDTV.X264-DIMENSION", "E17", 466, CaptureEpisode, 1, 14, FormEPrefix},
+}
+
+// markerPins is each set's pins. A v4 pin also pins v5's copy of its rule
+// when v5 keeps the rule as written, at the copy's line.
+var markerPins = map[Set][]markerPin{
+	SetSonarrV4: markerPinsV4,
+	SetSonarrV5: append(keptPins(markerPinsV4), markerPinsV5...),
+}
+
+// keptPins is each v4 pin whose rule v5 keeps with the same pattern and
+// options, moved to the line of v5's copy.
+func keptPins(pins []markerPin) []markerPin {
+	var out []markerPin
+	for _, p := range pins {
+		i := slices.IndexFunc(sonarrV4Table.reportTitle, func(r pattern) bool { return r.line == p.line })
+		if i < 0 {
+			continue
+		}
+		v4 := sonarrV4Table.reportTitle[i]
+		if j := slices.IndexFunc(sonarrV5Table.reportTitle, func(r pattern) bool { return r.expr == v4.expr && r.opts == v4.opts }); j >= 0 {
+			p.line = sonarrV5Table.reportTitle[j].line
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 // TestReadMarkers pins each number's marker and form on its rule's reading.
 func TestReadMarkers(t *testing.T) {
-	for _, tc := range markerPins {
-		t.Run(tc.marker, func(t *testing.T) {
-			rds := Read(t.Context(), SetSonarrV4, tc.name).Readings
-			if diff := tc.differs(rds); diff != "" {
-				t.Error(diff)
+	for set, pins := range markerPins {
+		t.Run(set.String(), func(t *testing.T) {
+			for _, tc := range pins {
+				t.Run(tc.marker, func(t *testing.T) {
+					if diff := tc.differs(Read(t.Context(), set, tc.name).Readings); diff != "" {
+						t.Error(diff)
+					}
+				})
 			}
 		})
 	}
@@ -698,17 +886,21 @@ func (p markerPin) differs(rds []Reading) string {
 // reads otherwise with that site cut from its rule. Sites of one group are
 // cut one at a time.
 func TestMarkerSites(t *testing.T) {
-	v := unboundedRules(SetSonarrV4)
-	for i, re := range v.reportTitle {
-		for s := range re.sites {
-			cut, r := *v, *re
-			r.sites = slices.Delete(slices.Clone(re.sites), s, s+1)
-			cut.reportTitle = slices.Clone(v.reportTitle)
-			cut.reportTitle[i] = &r
-			if !slices.ContainsFunc(markerPins, func(p markerPin) bool { return p.line == re.line && p.differs(readWith(t, &cut, p.name)) != "" }) {
-				t.Errorf("rule line %d: no pin decided by site %d (%s)", re.line, s, re.sites[s].group)
+	for set, pins := range markerPins {
+		t.Run(set.String(), func(t *testing.T) {
+			v := unboundedRules(set)
+			for i, re := range v.reportTitle {
+				for s := range re.sites {
+					cut, r := *v, *re
+					r.sites = slices.Delete(slices.Clone(re.sites), s, s+1)
+					cut.reportTitle = slices.Clone(v.reportTitle)
+					cut.reportTitle[i] = &r
+					if !slices.ContainsFunc(pins, func(p markerPin) bool { return p.line == re.line && p.differs(readWith(t, &cut, p.name)) != "" }) {
+						t.Errorf("rule line %d: no pin decided by site %d (%s)", re.line, s, re.sites[s].group)
+					}
+				}
 			}
-		}
+		})
 	}
 }
 
@@ -763,31 +955,35 @@ func TestReadTitleRewrittenEmpty(t *testing.T) {
 	t.Error("no reading from rule line 295")
 }
 
-// TestReadCultureRunes: a season pack whose release tokens hold a rune
-// Sonarr's culture compare ignores, or reads as a letter of "special", is
-// refused; one with certified runes reads.
+// TestReadCultureRunes: on both lines, a season pack whose release tokens
+// hold a rune Sonarr's culture compare ignores, or reads as a letter of
+// "special", is refused; one with certified runes reads.
 func TestReadCultureRunes(t *testing.T) {
-	for _, r := range []string{"\u061c", "\u0640", "\u180e", "\u200b"} {
-		got := Read(t.Context(), SetSonarrV4, "Show.S01.Spe"+r+"cial.720p.HDTV.x264-Grp")
-		if got.Outcome != OutcomeRefused || got.Refusal != ReasonRune {
-			t.Errorf("U+%04X: outcome %v %v, want refused rune", []rune(r)[0], got.Outcome, got.Refusal)
-		}
-	}
-	for _, name := range []string{"Show.S01.Specia\u1ddd.720p.HDTV.x264-Grp", "Show.S01.Special\ufe0f.720p.HDTV.x264-Grp"} {
-		if got := Read(t.Context(), SetSonarrV4, name); got.Outcome != OutcomeRefused || got.Refusal != ReasonRune {
-			t.Errorf("%q: outcome %v %v, want refused rune", name, got.Outcome, got.Refusal)
-		}
-	}
-	if got := Read(t.Context(), SetSonarrV4, "Show.S01.720p.HDTV.x264-Grp\t\u1de4pecial"); got.Outcome != OutcomeRefused || got.Refusal != ReasonRune {
-		t.Errorf("a combining s after a tab: outcome %v %v, want refused rune", got.Outcome, got.Refusal)
-	}
-	_, rd := mustChoose(t, SetSonarrV4, "Show.S01.Special.720p.HDTV.x264-Grp")
-	if !rd.Info.Special || rd.Info.FullSeason {
-		t.Errorf("special %v full season %v, want a special", rd.Info.Special, rd.Info.FullSeason)
-	}
-	_, rd = mustChoose(t, SetSonarrV4, "[Grp] \u9032\u6483\u306e\u5de8\u4eba S01 [1080p]")
-	if !rd.Info.FullSeason {
-		t.Errorf("full season %v, want a season pack", rd.Info.FullSeason)
+	for _, set := range []Set{SetSonarrV4, SetSonarrV5} {
+		t.Run(set.String(), func(t *testing.T) {
+			for _, r := range []string{"\u061c", "\u0640", "\u180e", "\u200b"} {
+				got := Read(t.Context(), set, "Show.S01.Spe"+r+"cial.720p.HDTV.x264-Grp")
+				if got.Outcome != OutcomeRefused || got.Refusal != ReasonRune {
+					t.Errorf("U+%04X: outcome %v %v, want refused rune", []rune(r)[0], got.Outcome, got.Refusal)
+				}
+			}
+			for _, name := range []string{"Show.S01.Specia\u1ddd.720p.HDTV.x264-Grp", "Show.S01.Special\ufe0f.720p.HDTV.x264-Grp"} {
+				if got := Read(t.Context(), set, name); got.Outcome != OutcomeRefused || got.Refusal != ReasonRune {
+					t.Errorf("%q: outcome %v %v, want refused rune", name, got.Outcome, got.Refusal)
+				}
+			}
+			if got := Read(t.Context(), set, "Show.S01.720p.HDTV.x264-Grp\t\u1de4pecial"); got.Outcome != OutcomeRefused || got.Refusal != ReasonRune {
+				t.Errorf("a combining s after a tab: outcome %v %v, want refused rune", got.Outcome, got.Refusal)
+			}
+			_, rd := mustChoose(t, set, "Show.S01.Special.720p.HDTV.x264-Grp")
+			if !rd.Info.Special || rd.Info.FullSeason {
+				t.Errorf("special %v full season %v, want a special", rd.Info.Special, rd.Info.FullSeason)
+			}
+			_, rd = mustChoose(t, set, "[Grp] \u9032\u6483\u306e\u5de8\u4eba S01 [1080p]")
+			if !rd.Info.FullSeason {
+				t.Errorf("full season %v, want a season pack", rd.Info.FullSeason)
+			}
+		})
 	}
 }
 

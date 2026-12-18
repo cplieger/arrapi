@@ -321,7 +321,13 @@ func tablePatterns(tbl *table) []pattern {
 }
 
 // allPatterns is every pattern of every set.
-func allPatterns() []pattern { return tablePatterns(&sonarrV4Table) }
+func allPatterns() []pattern {
+	var out []pattern
+	for _, spec := range specs {
+		out = append(out, tablePatterns(spec.tbl)...)
+	}
+	return out
+}
 
 // TestTablesCompile compiles every pattern and template of every set, so a
 // template naming a group its pattern lacks fails here and not at a read.

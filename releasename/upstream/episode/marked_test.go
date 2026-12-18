@@ -19,7 +19,7 @@ import (
 // donor group the same captures in order. The titles are the simple titles
 // of every oracle name, span seed and marker pin, and of each with its last
 // rune cut and with a 0 after its first digit, which move the rules' numeric
-// boundaries; each marked rule matches its pins' titles (TestReadMarkers'
+// boundaries; each marked rule matches its pins' titles (TestMarkerSites'
 // census). It runs with no match timeout, in shards that keep a race build's
 // run short; TestMarkedMatchesInBudget repeats it with the production one.
 func TestMarkedMatches(t *testing.T) {
@@ -52,8 +52,10 @@ func markedMatches(t *testing.T, timeout time.Duration, shards int) {
 func markedNames(t *testing.T, spec tableSpec) []string {
 	t.Helper()
 	names := slices.Clone(spanSeeds)
-	for _, pin := range markerPins {
-		names = append(names, pin.name)
+	for _, pins := range markerPins {
+		for _, pin := range pins {
+			names = append(names, pin.name)
+		}
 	}
 	for _, f := range spec.oracle {
 		for _, row := range readOracle(t, spec.set, f) {
