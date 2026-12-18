@@ -73,9 +73,11 @@ func TestTitleKeyRefusals(t *testing.T) {
 	if _, err := TitleKey(Set(0), "Show"); err == nil {
 		t.Error("a set the package does not carry gave a key")
 	}
-	_, err := titleKeyOf(unbounded[SetSonarrV5], "Show", time.Nanosecond)
-	if re, ok := errors.AsType[*RefusalError](err); !ok || re.Reason != ReasonBudget {
-		t.Errorf("a budget that runs out at once: %v, want a refusal for budget", err)
+	for _, title := range []string{"Show", "2016"} { // "2016" returns before any regex
+		_, err := titleKeyOf(unbounded[SetSonarrV5], title, time.Nanosecond)
+		if re, ok := errors.AsType[*RefusalError](err); !ok || re.Reason != ReasonBudget {
+			t.Errorf("%q, a budget that runs out at once: %v, want a refusal for budget", title, err)
+		}
 	}
 }
 

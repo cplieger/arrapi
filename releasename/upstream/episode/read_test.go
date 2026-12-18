@@ -368,11 +368,14 @@ func TestReadRefusals(t *testing.T) {
 }
 
 // TestReadSetBudget gives the set a budget that runs out at once and no match
-// timeout, so only the set deadline can refuse.
+// timeout, so only the set deadline can refuse: during an engine call, and
+// after a read that made none ("!!!" stops before any regex).
 func TestReadSetBudget(t *testing.T) {
-	got := readSet(t.Context(), SetSonarrV4, unbounded[SetSonarrV4], "Show.S01E01.720p", time.Nanosecond)
-	if got.Outcome != OutcomeRefused || got.Refusal != ReasonBudget {
-		t.Errorf("outcome %v %v, want refused budget", got.Outcome, got.Refusal)
+	for _, name := range []string{"Show.S01E01.720p", "!!!"} {
+		got := readSet(t.Context(), SetSonarrV4, unbounded[SetSonarrV4], name, time.Nanosecond)
+		if got.Outcome != OutcomeRefused || got.Refusal != ReasonBudget {
+			t.Errorf("%q: outcome %v %v, want refused budget", name, got.Outcome, got.Refusal)
+		}
 	}
 }
 

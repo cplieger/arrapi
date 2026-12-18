@@ -210,7 +210,7 @@ func TestRenderDictionaries(t *testing.T) {
 	}{
 		"folded as a map":     {folded, IntMap},
 		"ordinal as keys":     {months, Strings},
-		"chars as an int map": {chars, IntMap},
+		"chars as an int map": {Decl{Strings: []string{"a"}, Values: []string{"1"}, Dict: true, Chars: true}, IntMap},
 		"chars as keys":       {chars, Strings},
 		"strings as runes":    {months, RuneMap},
 		"a name as the value": {Decl{Strings: []string{"jan"}, Values: []string{"One"}, Dict: true}, IntMap},
