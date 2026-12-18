@@ -247,33 +247,22 @@ type tok struct {
 // writes no marker rune but -, so a rune \W took never decides. A slot holds
 // a letter or writes a marker rune or dash, else it could decide nothing.
 func checkSlot(toks []tok) (string, error) {
-	var groups []bool // per group open in the slot: an assertion
+	var groups slotGroups
 	var spells []rune
 	letter := false
 	for k, t := range toks {
-		inLook := slices.Contains(groups, true)
-		switch {
-		case t.open:
-			if !inLook && !t.look && t.text != "(?:" && t.text != "(" && t.text != "(?>" {
-				return "", fmt.Errorf("holds the group %s", t.text)
-			}
-			groups = append(groups, t.look)
-		case t.text == ")":
-			if len(groups) == 0 {
-				return "", errors.New("closes a group it did not open")
-			}
-			groups = groups[:len(groups)-1]
-		case inLook, t.quant:
-		case t.text == "|" && len(groups) == 0:
-			return "", errors.New("holds an alternation at its own level")
-		case t.text == "|":
-		default:
-			if err := t.slotAtom(toks, k); err != nil {
-				return "", err
-			}
-			spells = append(spells, t.writes...)
-			letter = letter || t.letters()
+		consuming, err := groups.step(t)
+		if err != nil {
+			return "", err
 		}
+		if !consuming {
+			continue
+		}
+		if err := t.slotAtom(toks, k); err != nil {
+			return "", err
+		}
+		spells = append(spells, t.writes...)
+		letter = letter || t.letters()
 	}
 	switch {
 	case len(groups) != 0:
@@ -283,6 +272,35 @@ func checkSlot(toks []tok) (string, error) {
 	}
 	slices.Sort(spells)
 	return string(slices.Compact(spells)), nil
+}
+
+// slotGroups is the groups open in a slot: per group, whether it is an
+// assertion.
+type slotGroups []bool
+
+// step takes a slot's next token and reports whether it is a consuming atom
+// to check: not a group edge, an alternation, a quantifier, or a token
+// inside an assertion.
+func (g *slotGroups) step(t tok) (bool, error) {
+	inLook := slices.Contains(*g, true)
+	switch {
+	case t.open:
+		if !inLook && !t.look && t.text != "(?:" && t.text != "(" && t.text != "(?>" {
+			return false, fmt.Errorf("holds the group %s", t.text)
+		}
+		*g = append(*g, t.look)
+	case t.text == ")":
+		if len(*g) == 0 {
+			return false, errors.New("closes a group it did not open")
+		}
+		*g = (*g)[:len(*g)-1]
+	case t.text == "|" && len(*g) == 0:
+		return false, errors.New("holds an alternation at its own level")
+	case inLook, t.quant, t.text == "|":
+	default:
+		return true, nil
+	}
+	return false, nil
 }
 
 // slotAtom checks one consuming token of a slot, toks[k].
@@ -432,21 +450,19 @@ func scanTok(s string, i int) (tok, error) {
 	switch {
 	case r == '\\':
 		n, err := escapeSize(s[i:])
-		if err != nil {
-			return t, err
-		}
 		t.text = s[i : i+n]
 		if n == 2 && strings.ContainsRune(`-[#~`, rune(t.text[1])) {
 			t.writes = []rune{rune(t.text[1])}
 		}
+		return t, err
 	case r == '[':
 		n, err := classSize(s[i:])
-		if err != nil {
-			return t, err
-		}
 		t.text = s[i : i+n]
 		t.negated = strings.HasPrefix(t.text, "[^")
-		t.writes = classWrites(t.text)
+		if err == nil {
+			t.writes = classWrites(t.text)
+		}
+		return t, err
 	case r == '(':
 		opening, err := groupOpening(s[i:])
 		if err != nil {

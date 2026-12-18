@@ -28,8 +28,8 @@ type pattern struct {
 	expr    string
 	marked  string   // a report pattern with its marker slots as groups _m<N> (testdata/markers.txt); compiled in place of expr
 	repl    string   // the replacement template, when replace is set
-	spells  []string // per slot N, the marker runes ('-', '[', '#', '~') it writes as literals
 	sites   string   // each numeric group occurrence with a slot before it: "group:slot,slot ..." nearest slot first
+	spells  []string // per slot N, the marker runes ('-', '[', '#', '~') it writes as literals
 	line    int      // donor line of the pattern literal
 	opts    regexp2.RegexOptions
 	replace bool
@@ -128,13 +128,13 @@ func mustCompileAll(ps []pattern, timeout time.Duration) []*regex {
 // parseSites reads a pattern's sites: "group:slot,slot", space-separated.
 func parseSites(s string, slots int) ([]site, error) {
 	var out []site
-	for _, f := range strings.Fields(s) {
+	for f := range strings.FieldsSeq(s) {
 		group, chain, ok := strings.Cut(f, ":")
 		if !ok {
 			return nil, fmt.Errorf("site %q", f)
 		}
 		st := site{group: group}
-		for _, c := range strings.Split(chain, ",") {
+		for c := range strings.SplitSeq(chain, ",") {
 			n, err := strconv.Atoi(c)
 			if err != nil || n < 0 || n >= slots {
 				return nil, fmt.Errorf("site %q", f)

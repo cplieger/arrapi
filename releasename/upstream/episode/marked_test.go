@@ -5,6 +5,7 @@ package episode
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -40,38 +41,55 @@ func TestMarkedMatches(t *testing.T) {
 			names = append(names, n[:k+1]+"0"+n[k+1:])
 		}
 	}
-	matched := make([]bool, len(donors))
-	for _, name := range names {
-		if _, refused := guard(name); refused {
-			continue
+	// Parallel shards keep a race build's run short.
+	const shards = 4
+	matched := make([][]bool, shards)
+	t.Run("shards", func(t *testing.T) {
+		for sh := range shards {
+			t.Run(strconv.Itoa(sh), func(t *testing.T) {
+				t.Parallel()
+				matched[sh] = make([]bool, len(donors))
+				for k := sh; k < len(names); k += shards {
+					compareMarked(t, v, donors, names[k], matched[sh])
+				}
+			})
 		}
-		c := newClock(t.Context(), 0)
-		ts, ok, err := v.titles(c, name)
-		if err != nil {
-			t.Fatalf("%q: %v", name, err)
-		}
-		if !ok {
-			continue
-		}
-		for i, donor := range donors {
-			want, err := c.matches(donor, ts.simple)
-			if err != nil {
-				t.Fatalf("%q, rule line %d: donor %v", name, donor.line, err)
-			}
-			got, err := c.matches(v.reportTitle[i], ts.simple)
-			if err != nil {
-				t.Fatalf("%q, rule line %d: marked %v", name, donor.line, err)
-			}
-			if diff := matchDiff(donor.re, want, got); diff != "" {
-				t.Errorf("%q, rule line %d: %s", name, donor.line, diff)
-			}
-			matched[i] = matched[i] || len(want) > 0
-		}
-	}
+	})
 	for i, p := range sonarrV4Table.reportTitle {
-		if p.marked != "" && !matched[i] {
+		if p.marked != "" && !slices.ContainsFunc(matched, func(m []bool) bool { return m[i] }) {
 			t.Errorf("rule line %d: no title matches it; add a witness", p.line)
 		}
+	}
+}
+
+// compareMarked runs every donor rule and its marked copy over name's simple
+// title and records which rules matched.
+func compareMarked(t *testing.T, v *v4Rules, donors []*regex, name string, matched []bool) {
+	t.Helper()
+	if _, refused := guard(name); refused {
+		return
+	}
+	c := newClock(t.Context(), 0)
+	ts, ok, err := v.titles(c, name)
+	if err != nil {
+		t.Fatalf("%q: %v", name, err)
+	}
+	if !ok {
+		return
+	}
+	for i, donor := range donors {
+		want, err := c.matches(donor, ts.simple)
+		if err != nil {
+			t.Fatalf("%q, rule line %d: donor %v", name, donor.line, err)
+		}
+		got, err := c.matches(v.reportTitle[i], ts.simple)
+		if err != nil {
+			t.Fatalf("%q, rule line %d: marked %v", name, donor.line, err)
+		}
+		if diff := matchDiff(donor.re, want, got); diff != "" {
+			t.Errorf("%q, rule line %d: %s", name, donor.line, diff)
+		}
+		matched[i] = matched[i] || len(want) > 0
 	}
 }
 
