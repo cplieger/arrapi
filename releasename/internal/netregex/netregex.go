@@ -248,9 +248,9 @@ func (re *Regexp) Find(s string, from int) []int {
 	return in.find(from)
 }
 
-// FindAll is .NET's Matches(s, from): the first search starts at byte from,
-// the text before it still in view, and each next one where the last match
-// ended, one rune further after an empty one.
+// FindAll is regexp2's Matches from byte from, a rune start: the text before
+// it stays in view, and each next search starts where the last match ended,
+// one rune further after an empty one (.NET steps one UTF-16 unit).
 func (re *Regexp) FindAll(s string, from int) [][]int {
 	if !re.pre.MatchString(s) {
 		return nil

@@ -184,12 +184,12 @@ func TestFindSeesTheTextBefore(t *testing.T) {
 			t.Errorf("Find(%q, %d) starts at %d, want %d", c.s, c.from, got, c.want)
 		}
 	}
-	empty, err := Compile(`\bb|x?`, Options{})
+	empty, err := Compile(`(?<=a)b|x?`, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := empty.FindAll("ab b", 1), [][]int{{1, 1}, {2, 2}, {3, 4}, {4, 4}}; !slices.EqualFunc(got, want, slices.Equal) {
-		t.Errorf("FindAll(%q, 1) = %v, want %v", "ab b", got, want)
+	if got, want := empty.FindAll("ab é", 1), [][]int{{1, 2}, {2, 2}, {3, 3}, {5, 5}}; !slices.EqualFunc(got, want, slices.Equal) {
+		t.Errorf("FindAll(%q, 1) = %v, want %v", "ab é", got, want)
 	}
 }
 

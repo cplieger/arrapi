@@ -45,11 +45,20 @@ func Parse(name string, k releasename.Kind) releasename.Parsed {
 	// group lists spell underscores (Koten_Gars).
 	spaced := strings.TrimSpace(strings.ReplaceAll(name, "_", " "))
 	p := releasename.Parsed{Source: t.source(spaced), Group: t.group(name)}
-	for _, e := range tables().editions(spaced) {
+	for _, e := range tables().editions(spaced, groupStart(spaced, p.Group)) {
 		p.Cut |= table.CutOf(e)
 	}
 	p.Service = t.service(spaced, p.Group, p.Source)
 	return p
+}
+
+// groupStart is where the release group starts in s, or len(s) when none: an
+// edition word that is the group (x264-UNCUT) sets no cut.
+func groupStart(s, group string) int {
+	if i := strings.LastIndex(s, strings.ReplaceAll(group, "_", " ")); group != "" && i >= 0 {
+		return i
+	}
+	return len(s)
 }
 
 func clamp(name string) string {
@@ -205,16 +214,20 @@ func compileFormat(f *table.Format) format {
 }
 
 // editions are the movie grammar's EditionRegex matches in s from its second
-// rune. The first is upstream's ParseEdition (ReportEditionRegex puts ^.+?
-// before EditionRegex); the cut reads them all, since a presentation word
-// (IMAX, Remastered) can come before a cut label.
-func (t *parseTables) editions(s string) []string {
+// rune that start before byte end. For a name on one line the first is
+// upstream's ParseEdition (ReportEditionRegex puts ^.+? before EditionRegex);
+// the cut reads them all, since a presentation word (IMAX, Remastered) can
+// come before a cut label.
+func (t *parseTables) editions(s string, end int) []string {
 	if s == "" {
 		return nil
 	}
 	_, w := utf8.DecodeRuneInString(s)
 	var out []string
 	for _, m := range t.edition.FindAll(s, w) {
+		if m[0] >= end {
+			break
+		}
 		e, _ := table.Group(t.edition, s, m, "edition")
 		out = append(out, strings.ReplaceAll(e, ".", " "))
 	}
