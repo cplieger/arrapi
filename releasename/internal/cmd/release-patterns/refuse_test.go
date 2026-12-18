@@ -78,12 +78,9 @@ const fixtureParser = `namespace Arr
 }
 `
 
-// crewPattern is CrewRegex's pattern, which the fixture's override was
-// written from, and crewSHA256 its sha256.
-const (
-	crewPattern = `-(?<crew>\w+)-\k<crew>$`
-	crewSHA256  = "c4f7e4680f714707aafcadd1126ff2c97ed255aa1bc5da40169d647d6b3cbcde"
-)
+// crewSHA256 is the sha256 of CrewRegex's pattern, -(?<crew>\w+)-\k<crew>$, which
+// the fixture's override was written from.
+const crewSHA256 = "c4f7e4680f714707aafcadd1126ff2c97ed255aa1bc5da40169d647d6b3cbcde"
 
 const fixtureEnum = `namespace Arr
 {

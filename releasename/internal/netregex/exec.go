@@ -21,7 +21,10 @@ type input struct {
 	ahead  [][]int8 // lookahead k at each position: 0 unknown, 1 holds, 2 fails
 	behind [][]bool // lookbehind k: whether a body match ends at each position
 	ms     []*machine
-	steps  int // queue insertions, the unit of the package doc's bound
+	// steps counts queue insertions, the unit of the package doc's bound.
+	//
+	//deadset:ignore DS1301 -- TestWorstCaseAtTheClamp reads it to pin that bound.
+	steps int
 }
 
 func (re *Regexp) get(s string) *input {
