@@ -260,10 +260,10 @@ var (
 
 type tokKind uint8
 
-// The token kinds; the zero token, which a reader gets past the last one,
-// is tokEOF and matches nothing.
+// The token kinds. The zero kind is the kind of the token a reader gets past
+// the last one, so that token matches no kind a reader asks for.
 const (
-	tokEOF tokKind = iota
+	_ tokKind = iota
 	tokIdent
 	tokString
 	tokInterp // an interpolated string, as written; no imported text is one
