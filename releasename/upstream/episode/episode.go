@@ -318,10 +318,15 @@ func TitleKey(set Set, title string) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("episode: no set %d", set)
 	}
+	return titleKeyOf(port, title, setBudget)
+}
+
+// titleKeyOf is TitleKey with the port and the budget given.
+func titleKeyOf(port porter, title string, budget time.Duration) (string, error) {
 	if reason, refused := guard(title); refused {
 		return "", &RefusalError{Reason: reason}
 	}
-	c := newClock(context.Background(), setBudget)
+	c := newClock(context.Background(), budget)
 	key, err := port.titleKey(c, title)
 	if err == nil {
 		err = c.check()

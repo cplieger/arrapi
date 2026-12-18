@@ -8,6 +8,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestTitleKey pins each line's CleanSeriesTitle on series text: the percent
@@ -48,7 +49,8 @@ func TestTitleKeyOfReadings(t *testing.T) {
 	}
 }
 
-// TestTitleKeyRefusals: TitleKey refuses what Read refuses, with the reason.
+// TestTitleKeyRefusals: TitleKey refuses what Read refuses, with the reason,
+// and a title its budget runs out on.
 func TestTitleKeyRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		name, title string
@@ -70,6 +72,10 @@ func TestTitleKeyRefusals(t *testing.T) {
 	}
 	if _, err := TitleKey(Set(0), "Show"); err == nil {
 		t.Error("a set the package does not carry gave a key")
+	}
+	_, err := titleKeyOf(unbounded[SetSonarrV5], "Show", time.Nanosecond)
+	if re, ok := errors.AsType[*RefusalError](err); !ok || re.Reason != ReasonBudget {
+		t.Errorf("a budget that runs out at once: %v, want a refusal for budget", err)
 	}
 }
 
