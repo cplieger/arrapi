@@ -82,6 +82,8 @@ func (l *lexer) next() error {
 		return l.literal(kindString, 1, regular)
 	case c == '\'':
 		return l.literal(kindChar, 1, char)
+	case c == '#' && conditional(rest[1:]):
+		return errors.New("conditional compilation is not read")
 	case isIdentStart(c), c >= '0' && c <= '9':
 		l.word()
 	default:
@@ -138,6 +140,21 @@ func (l *lexer) word() {
 	}
 	l.emit(k, l.s[l.i:j])
 	l.i = j
+}
+
+// conditional reports whether the directive after a "#" is #if, #elif,
+// #else or #endif, whose inactive branch the reader cannot tell apart.
+func conditional(s string) bool {
+	s = strings.TrimLeft(s, " \t")
+	n := 0
+	for n < len(s) && isIdentStart(s[n]) {
+		n++
+	}
+	switch s[:n] {
+	case "if", "elif", "else", "endif":
+		return true
+	}
+	return false
 }
 
 func isIdentStart(c byte) bool {
