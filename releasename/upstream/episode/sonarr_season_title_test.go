@@ -41,6 +41,15 @@ func TestReadSeasonTitle(t *testing.T) {
 	}
 }
 
+// TestReadSeasonTitleKey: the season title's TitleKey is v5's CleanSeriesTitle
+// of its title, the Diacritical.Net fold included.
+func TestReadSeasonTitleKey(t *testing.T) {
+	_, rd := mustChoose(t, SetSonarrV5, "[Grp] Æon Flux")
+	if rd.Rule != -1 || rd.Title.Value != "Æon Flux" || rd.TitleKey != "aeonflux" {
+		t.Errorf("rule %d title %q key %q, want the season title Æon Flux keyed aeonflux", rd.Rule, rd.Title.Value, rd.TitleKey)
+	}
+}
+
 // TestReadSeasonTitleNull pins ParseSeasonTitle's nulls, and its
 // ParseQuality throw on a version digit .NET cannot convert, which fails the
 // endpoint: each reads as no reading.

@@ -13,6 +13,11 @@
 // ReadReason, never guessed: over MaxNameLen bytes, invalid UTF-8, a rune the
 // engines read differently, or a call over its time budget.
 //
+// Each set reads as its Sonarr line does on an en-US host, the culture its
+// recorded answers come from: Sonarr's culture-sensitive steps (the file
+// extension compare, the search for "Special") can read some names
+// otherwise on a host with another culture.
+//
 // The package is licensed GPL-3.0-or-later; the files holding Sonarr's
 // patterns or a port of its code also carry Sonarr's GPL-3.0-only grant.
 package episode

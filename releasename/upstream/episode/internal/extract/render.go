@@ -75,7 +75,6 @@ func Render(t *Table) ([]byte, error) {
 	return format.Source(b.Bytes())
 }
 
-// fieldLit renders one declaration in its field's shape.
 func (t *Table) fieldLit(shape Shape, d *Decl) (string, error) {
 	if !d.fits(shape) {
 		return "", fmt.Errorf("does not fit shape %d", shape)

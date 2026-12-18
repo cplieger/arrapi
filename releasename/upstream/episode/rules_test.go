@@ -70,67 +70,78 @@ var sonarrFields = []extract.Field{
 	{Go: "mediaExtensions", File: "MediaFileExtensions.cs", Decl: "FileExtensions", Shape: extract.Strings},
 }
 
+// lineSpec is what one Sonarr line's table spec takes.
+type lineSpec struct {
+	tbl     *table
+	moved   map[string]string // declaration -> the file it moved to
+	line    string            // v4, v5
+	licence []string          // the header's SPDX lines
+	files   []string          // the header lines naming the donor files
+	own     []extract.Field   // the fields only this line fills
+}
+
 // sonarrSpec is a line's spec: its header (the licence lines, then the lines
-// naming its donor files), its fields where it declares them (moved:
-// declaration to file), then the fields only it fills.
-func sonarrSpec(tbl *table, line string, licence, files []string, moved map[string]string, own ...extract.Field) tableSpec {
+// naming its donor files and the dated notice of the marked copies), its
+// fields where it declares them, then the fields only it fills.
+func sonarrSpec(l lineSpec) tableSpec {
 	fields := slices.Clone(sonarrFields)
 	for i := range fields {
-		if f, ok := moved[fields[i].Decl]; ok {
+		if f, ok := l.moved[fields[i].Decl]; ok {
 			fields[i].File = f
 		}
 	}
 	return tableSpec{
-		tbl:    tbl,
-		set:    "sonarr-" + line,
-		goFile: "sonarr_" + line + "_rules.go",
-		goVar:  "sonarr" + strings.ToUpper(line) + "Table",
-		goSet:  "SetSonarr" + strings.ToUpper(line),
-		header: slices.Concat(licence, []string{
+		tbl:    l.tbl,
+		set:    "sonarr-" + l.line,
+		goFile: "sonarr_" + l.line + "_rules.go",
+		goVar:  "sonarr" + strings.ToUpper(l.line) + "Table",
+		goSet:  "SetSonarr" + strings.ToUpper(l.line),
+		header: slices.Concat(l.licence, []string{
 			"",
 			"The patterns, replacement templates and fixed arrays below are copied as",
-		}, files, []string{
-			"by the extraction in internal/extract. Each report pattern's marked copy",
-			"wraps the marker slots of testdata/markers.txt as groups _m<N>.",
+		}, l.files, []string{
+			"by the extraction in internal/extract. Modified by cplieger on 18 Dec 2026:",
+			"each report pattern also has a marked copy, which wraps the marker slots of",
+			"testdata/markers.txt as groups _m<N>.",
 		}),
-		oracle: []string{"sonarr-" + line + ".tsv", "sonarr2-" + line + ".tsv"},
-		fields: append(fields, own...),
+		oracle: []string{"sonarr-" + l.line + ".tsv", "sonarr2-" + l.line + ".tsv"},
+		fields: append(fields, l.own...),
 	}
 }
 
 var specs = []tableSpec{
-	sonarrSpec(&sonarrV4Table, "v4", []string{
+	sonarrSpec(lineSpec{tbl: &sonarrV4Table, line: "v4", licence: []string{
 		"SPDX-License-Identifier: GPL-3.0-or-later AND GPL-3.0-only",
 		"SPDX-FileCopyrightText: 2026 cplieger",
 		"SPDX-FileCopyrightText: Sonarr contributors",
-	}, []string{
+	}, files: []string{
 		"written from Sonarr's Parser.cs, QualityParser.cs and MediaFileExtensions.cs",
 		"(testdata/sonarr-v4, manifest.json)",
-	}, nil),
-	sonarrSpec(&sonarrV5Table, "v5", []string{
+	}}),
+	sonarrSpec(lineSpec{tbl: &sonarrV5Table, line: "v5", licence: []string{
 		"SPDX-License-Identifier: GPL-3.0-or-later AND GPL-3.0-only AND MIT",
 		"SPDX-FileCopyrightText: 2026 cplieger",
 		"SPDX-FileCopyrightText: Sonarr contributors",
 		"SPDX-FileCopyrightText: 2019 Anthony Halliday",
-	}, []string{
+	}, files: []string{
 		"written from Sonarr's Parser.cs, ParserCommon.cs, FileExtensions.cs,",
 		"QualityParser.cs, MediaFileExtensions.cs and AdditionalDiacriticsProvider.cs",
 		"(testdata/sonarr-v5, manifest.json) and Diacritical.Net's",
 		"DefaultDiacriticProvider.cs (testdata/sonarr-v5/diacritical, manifest.json, MIT)",
-	}, map[string]string{
+	}, moved: map[string]string{
 		"PreSubstitutionRegex":    "ParserCommon.cs",
 		"WebsitePrefixRegex":      "ParserCommon.cs",
 		"WebsitePostfixRegex":     "ParserCommon.cs",
 		"CleanTorrentSuffixRegex": "ParserCommon.cs",
 		"FileExtensionRegex":      "FileExtensions.cs",
-	},
-		extract.Field{Go: "shortMonths", File: "Parser.cs", Decl: "ShortMonths", Shape: extract.IntMap},
-		extract.Field{Go: "animeSpecialMarker", File: "Parser.cs", Decl: "AnimeSpecialMarkerRegex", Shape: extract.One},
-		extract.Field{Go: "animeSeasonReleaseMetadata", File: "Parser.cs", Decl: "AnimeSeasonReleaseMetadataRegex", Shape: extract.One},
-		extract.Field{Go: "duplicateSpaces", File: "Parser.cs", Decl: "DuplicateSpacesRegex", Shape: extract.One},
-		extract.Field{Go: "diacritics", File: "diacritical/DefaultDiacriticProvider.cs", Decl: "Provide", Shape: extract.RuneMap},
-		extract.Field{Go: "additionalDiacritics", File: "AdditionalDiacriticsProvider.cs", Decl: "Provide", Shape: extract.RuneMap},
-	),
+	}, own: []extract.Field{
+		{Go: "shortMonths", File: "Parser.cs", Decl: "ShortMonths", Shape: extract.IntMap},
+		{Go: "animeSpecialMarker", File: "Parser.cs", Decl: "AnimeSpecialMarkerRegex", Shape: extract.One},
+		{Go: "animeSeasonReleaseMetadata", File: "Parser.cs", Decl: "AnimeSeasonReleaseMetadataRegex", Shape: extract.One},
+		{Go: "duplicateSpaces", File: "Parser.cs", Decl: "DuplicateSpacesRegex", Shape: extract.One},
+		{Go: "diacritics", File: "diacritical/DefaultDiacriticProvider.cs", Decl: "Provide", Shape: extract.RuneMap},
+		{Go: "additionalDiacritics", File: "AdditionalDiacriticsProvider.cs", Decl: "Provide", Shape: extract.RuneMap},
+	}}),
 }
 
 // manifest records each donor file of a folder at its repository's commit.

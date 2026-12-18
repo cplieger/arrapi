@@ -148,6 +148,8 @@ const (
 	groupSeasonPart   = "seasonpart"
 	groupPart         = "part"
 	groupEpisodeCount = "episodecount"
+	groupAirMonth     = "airmonth"
+	groupAirDay       = "airday"
 )
 
 // groupCaptures maps each reported group name to its Capture, in the order
@@ -167,8 +169,8 @@ var groupCaptures = []struct {
 	{"special", CaptureSpecial, false},
 	{"extras", CaptureExtras, false},
 	{"airyear", CaptureAirYear, true},
-	{"airmonth", CaptureAirMonth, true},
-	{"airday", CaptureAirDay, true},
+	{groupAirMonth, CaptureAirMonth, true},
+	{groupAirDay, CaptureAirDay, true},
 	{"airdate", CaptureAirDate, false},
 	{"ambiguousairmonth", CaptureAmbiguousAirMonth, true},
 	{"ambiguousairday", CaptureAmbiguousAirDay, true},
@@ -296,6 +298,11 @@ func readSet(ctx context.Context, set Set, port porter, name string, budget time
 		out.Outcome, out.Refusal = OutcomeRefused, reason
 		return out
 	}
+	if ctx.Err() != nil {
+		out.Outcome, out.Refusal = OutcomeRefused, ReasonCanceled
+		return out
+	}
+	port.ready()
 	c := newClock(ctx, budget)
 	r, err := port.read(c, name)
 	if err == nil {
@@ -311,8 +318,9 @@ func readSet(ctx context.Context, set Set, port porter, name string, budget time
 
 // TitleKey is set's CleanSeriesTitle of series text the caller holds, such
 // as its own show title, to compare with a Reading's TitleKey on the same set.
-// It refuses what Read refuses, with a *RefusalError; a set this package does
-// not carry is an error too.
+// It refuses with a *RefusalError what Read's upfront guards refuse (length,
+// UTF-8, a rune the engines read differently) and a call over the set's time
+// budget; a set this package does not carry is an error too.
 func TitleKey(set Set, title string) (string, error) {
 	port, ok := ports[set]
 	if !ok {
@@ -321,11 +329,11 @@ func TitleKey(set Set, title string) (string, error) {
 	return titleKeyOf(port, title, setBudget)
 }
 
-// titleKeyOf is TitleKey with the port and the budget given.
 func titleKeyOf(port porter, title string, budget time.Duration) (string, error) {
 	if reason, refused := guard(title); refused {
 		return "", &RefusalError{Reason: reason}
 	}
+	port.ready()
 	c := newClock(context.Background(), budget)
 	key, err := port.titleKey(c, title)
 	if err == nil {
@@ -344,9 +352,11 @@ type RefusalError struct {
 
 func (e *RefusalError) Error() string { return "episode: title refused: " + e.Reason.String() }
 
-// porter is one set's port.
+// porter is one set's port. ready compiles its rules, so a budget measures
+// only the call's own work.
 type porter interface {
 	commit() string
+	ready()
 	read(c *clock, name string) (SetReading, error)
 	titleKey(c *clock, title string) (string, error)
 }

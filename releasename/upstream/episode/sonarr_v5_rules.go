@@ -10,8 +10,9 @@
 // QualityParser.cs, MediaFileExtensions.cs and AdditionalDiacriticsProvider.cs
 // (testdata/sonarr-v5, manifest.json) and Diacritical.Net's
 // DefaultDiacriticProvider.cs (testdata/sonarr-v5/diacritical, manifest.json, MIT)
-// by the extraction in internal/extract. Each report pattern's marked copy
-// wraps the marker slots of testdata/markers.txt as groups _m<N>.
+// by the extraction in internal/extract. Modified by cplieger on 18 Dec 2026:
+// each report pattern also has a marked copy, which wraps the marker slots of
+// testdata/markers.txt as groups _m<N>.
 
 package episode
 

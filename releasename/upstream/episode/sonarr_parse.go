@@ -21,7 +21,6 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-// sonarr is a Sonarr line's port, built by newSonarr.
 type sonarr struct {
 	tbl      *table
 	compiled func() *rules
@@ -34,6 +33,8 @@ func newSonarr(t *table, timeout time.Duration) sonarr {
 }
 
 func (p sonarr) commit() string { return p.tbl.commit }
+
+func (p sonarr) ready() { p.compiled() }
 
 func (p sonarr) titleKey(c *clock, title string) (string, error) {
 	return p.compiled().cleanSeriesTitle(c, title)
@@ -199,8 +200,8 @@ func (v *rules) simplify(c *clock, releaseTitle text) (text, error) {
 	if err != nil || !ok {
 		return simple, err
 	}
-	year, month := groupText(simple, m, "airyear").len(), groupText(simple, m, "airmonth").len()
-	if groupString(m, "airmonth") == "00" && groupString(m, "airday") == "00" {
+	year, month := groupText(simple, m, "airyear").len(), groupText(simple, m, groupAirMonth).len()
+	if groupString(m, groupAirMonth) == "00" && groupString(m, groupAirDay) == "00" {
 		return simple, nil
 	}
 	airdate := groupText(simple, m, "airdate")
@@ -591,7 +592,7 @@ func (v *rules) decodeDaily(d *decode, m0 match, year int) error {
 	if err != nil {
 		return err
 	}
-	for _, g := range []string{"airyear", "airmonth", "airday"} {
+	for _, g := range []string{"airyear", groupAirMonth, groupAirDay} {
 		d.last = max(d.last, endIndex(m0, g))
 	}
 	d.info.AirDate, d.info.Daily = date, true
@@ -637,7 +638,7 @@ func (v *rules) airDate(m0 match, year int) (string, error) {
 func (v *rules) monthDay(m0 match) (month, day int, err error) {
 	switch {
 	case success(m0, "ambiguousairmonth") && success(m0, "ambiguousairday"):
-		month, day, err = monthDayInts(m0, "ambiguousairmonth", "ambiguousairday")
+		month, day, err = monthDayInts(m0, dateGroups{month: "ambiguousairmonth", day: "ambiguousairday"})
 		if err == nil && day <= 12 && month <= 12 {
 			err = errInvalidDate
 		}
@@ -649,7 +650,7 @@ func (v *rules) monthDay(m0 match) (month, day int, err error) {
 			return 0, 0, err
 		}
 	default:
-		if month, day, err = monthDayInts(m0, "airmonth", "airday"); err != nil {
+		if month, day, err = monthDayInts(m0, dateGroups{month: groupAirMonth, day: groupAirDay}); err != nil {
 			return 0, 0, err
 		}
 	}
@@ -667,16 +668,20 @@ func (v *rules) shortMonthDay(m0 match) (month, day int, err error) {
 	if !ok {
 		return 0, 0, errInvalidDate
 	}
-	day, err = convertToInt32(groupString(m0, "airday"))
+	day, err = convertToInt32(groupString(m0, groupAirDay))
 	return month, day, err
 }
 
-// monthDayInts converts a month group, then a day group, with Convert.ToInt32.
-func monthDayInts(m0 match, monthGroup, dayGroup string) (month, day int, err error) {
-	if month, err = convertToInt32(groupString(m0, monthGroup)); err != nil {
+// dateGroups names a daily rule's month and day groups.
+type dateGroups struct{ month, day string }
+
+// monthDayInts converts the month group, then the day group, with
+// Convert.ToInt32.
+func monthDayInts(m0 match, g dateGroups) (month, day int, err error) {
+	if month, err = convertToInt32(groupString(m0, g.month)); err != nil {
 		return 0, 0, err
 	}
-	day, err = convertToInt32(groupString(m0, dayGroup))
+	day, err = convertToInt32(groupString(m0, g.day))
 	return month, day, err
 }
 

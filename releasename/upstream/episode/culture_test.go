@@ -14,6 +14,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -163,6 +164,9 @@ func TestCultureRecord(t *testing.T) {
 	if !known || sc.Text() != "#version "+build || !strings.HasPrefix(*cultureHeader, "Sonarr "+build+" ") {
 		t.Fatalf("answers of %q: set %s records Sonarr %q, and the header must name it", sc.Text(), set, build)
 	}
+	if !recordsRun(*cultureHeader, readManifest(t, set).Commit) {
+		t.Fatal("the header must name the set's donor commit, the .NET build and the ICU version")
+	}
 	names := cultureNames()
 	got := make([]byte, 0, len(names))
 	for i := 0; sc.Scan(); i++ {
@@ -210,6 +214,32 @@ func TestCultureRecord(t *testing.T) {
 	}
 }
 
+// recordsRun reports whether a recording's header names the build it ran:
+// the set's donor commit, the .NET build and the ICU version, so a recording
+// from another commit or runtime of the same Sonarr version certifies
+// nothing.
+func recordsRun(header, commit string) bool {
+	return strings.Contains(header, "Sonarr source commit "+commit+",") && runtimeVersions.MatchString(header)
+}
+
+var runtimeVersions = regexp.MustCompile(`\.NET \d+\.\d+\.\d+\b.*\bICU \d+\b`)
+
+// TestCultureRecordsRun: a recording certifies only for the donor commit it
+// names, with its .NET and ICU stated.
+func TestCultureRecordsRun(t *testing.T) {
+	v4, v5 := readManifest(t, "sonarr-v4").Commit, readManifest(t, "sonarr-v5").Commit
+	header := "# Sonarr 5.0.0.3119 GET /api/v5/parse; Sonarr source commit " + v5 + ", .NET 10.0.15; ICU 76 loaded"
+	if !recordsRun(header, v5) {
+		t.Error("the v5 header does not record its run")
+	}
+	if recordsRun(header, v4) {
+		t.Error("a v5 recording certifies v4's commit")
+	}
+	if recordsRun(strings.Replace(header, "ICU 76", "ICU", 1), v5) || recordsRun(strings.Replace(header, ".NET 10.0.15", "", 1), v5) {
+		t.Error("a header without the ICU version or the .NET build records the run")
+	}
+}
+
 // readCulture reads a set's culture.tsv into the answers per candidate.
 func readCulture(t *testing.T, set string) map[rune]string {
 	t.Helper()
@@ -217,8 +247,9 @@ func readCulture(t *testing.T, set string) map[rune]string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.HasPrefix(b, []byte("# Sonarr "+cultureSets[set]+" ")) {
-		t.Fatalf("%s culture.tsv is not a recording of Sonarr %s", set, cultureSets[set])
+	header, _, _ := strings.Cut(string(b), "\n")
+	if !strings.HasPrefix(header, "# Sonarr "+cultureSets[set]+" ") || !recordsRun(header, readManifest(t, set).Commit) {
+		t.Fatalf("%s culture.tsv is not a recording of Sonarr %s at the donor commit, with its .NET and ICU", set, cultureSets[set])
 	}
 	out := map[rune]string{}
 	for i, l := range strings.Split(strings.TrimSuffix(string(b), "\n"), "\n") {

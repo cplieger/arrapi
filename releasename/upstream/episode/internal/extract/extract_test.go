@@ -81,8 +81,11 @@ func sameRegex(a, b Regex) bool {
 		(a.Replacement == nil) == (b.Replacement == nil) && (a.Replacement == nil || *a.Replacement == *b.Replacement)
 }
 
-// TestParseRefuses: a declaration of a read type the table cannot express
-// is an error, never skipped.
+// provide opens the one provider form Parse reads, up to its entries.
+const provide = `public IDictionary<char, string> Provide() { return new Dictionary<char, string> `
+
+// TestParseRefuses: a declaration of a read type the table cannot express,
+// and a Provide of any other form, is an error, never skipped.
 func TestParseRefuses(t *testing.T) {
 	for name, src := range map[string]string{
 		"pattern variable":  `static readonly Regex R = new Regex(Pattern);`,
@@ -102,14 +105,19 @@ func TestParseRefuses(t *testing.T) {
 		"entry without ,":   `static readonly Dictionary<string, int> R = new () { { "a" } };`,
 		"key added twice":   `static readonly Dictionary<string, int> R = new () { { "a", 1 }, { "a", 2 } };`,
 		"folded key twice":  `static readonly Dictionary<string, int> R = new (StringComparer.OrdinalIgnoreCase) { { "a", 1 }, { "A", 2 } };`,
-		"char key twice":    `Provide() { return new Dictionary<char, string> { {'a', "b"}, {'a', "c"} }; }`,
-		"string char key":   `Provide() { return new Dictionary<char, string> { {"a", "b"} }; }`,
-		"value not literal": `Provide() { return new Dictionary<char, string> { {'a', B} }; }`,
-		"value and more":    `Provide() { return new Dictionary<char, string> { {'a', "b" + "c"} }; }`,
-		"other key type":    `Provide() { return new Dictionary<string, string> { {"a", "b"} }; }`,
-		"rune past the BMP": `Provide() { return new Dictionary<char, string> { {'😀', "b"} }; }`,
-		"surrogate escape":  `Provide() { return new Dictionary<char, string> { {'\uD800', "b"} }; }`,
-		"two chars":         `Provide() { return new Dictionary<char, string> { {'ab', "b"} }; }`,
+		"char key twice":    provide + `{ {'a', "b"}, {'a', "c"} }; }`,
+		"string char key":   provide + `{ {"a", "b"} }; }`,
+		"value not literal": provide + `{ {'a', B} }; }`,
+		"value and more":    provide + `{ {'a', "b" + "c"} }; }`,
+		"rune past the BMP": provide + `{ {'😀', "b"} }; }`,
+		"surrogate escape":  provide + `{ {'\uD800', "b"} }; }`,
+		"two chars":         provide + `{ {'ab', "b"} }; }`,
+		"other key type":    `public IDictionary<char, string> Provide() { return new Dictionary<string, string> { {"a", "b"} }; }`,
+		"other return type": `public Dictionary<char, string> Provide() { return new Dictionary<char, string> { {'a', "b"} }; }`,
+		"not public":        `IDictionary<char, string> Provide() { return new Dictionary<char, string> { {'a', "b"} }; }`,
+		"expression body":   `public IDictionary<char, string> Provide() => new Dictionary<char, string> { {'a', "b"} };`,
+		"more after return": provide + `{ {'a', "b"} }; Log(); }`,
+		"a second Provide":  provide + `{ {'a', "b"} }; } IDictionary<char, string> IDiacriticProvider.Provide() => new Dictionary<char, string>();`,
 	} {
 		if _, err := Parse([]byte(src)); err == nil {
 			t.Errorf("%s: Parse accepted %s", name, src)
@@ -219,6 +227,15 @@ func TestRenderDictionaries(t *testing.T) {
 		if _, err := render(tc.d, tc.shape); err == nil {
 			t.Errorf("%s: Render accepted it", name)
 		}
+	}
+	parsed, err := Parse([]byte(`static readonly Dictionary<string, int> R = new() { { "jan", "1" }, { "feb", '2' } };`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := parsed["R"]; !slices.Equal(d.Values, []string{`"1"`, "'2'"}) {
+		t.Errorf("literal values %q, want them in their quotes", d.Values)
+	} else if _, err := render(d, IntMap); err == nil {
+		t.Error("an int map of string and char literals: Render accepted it")
 	}
 }
 

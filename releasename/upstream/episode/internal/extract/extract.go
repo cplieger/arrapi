@@ -9,16 +9,18 @@
 // `new Regex(...)`, `new RegexReplace(...)`, target-typed `new (...)`, an array
 // of those or of string literals, or a dictionary initializer (ordinal or
 // OrdinalIgnoreCase) whose keys are string literals; and a diacritic
-// provider's `Provide() { return new Dictionary<char, string> { ... }; }`,
-// whose entries are a char and a string literal, as the declaration Provide.
-// Anything else in such a declaration is an error, so a donor change the
-// table cannot express fails the regeneration test.
+// provider's `public IDictionary<char, string> Provide() { return new
+// Dictionary<char, string> { ... }; }`, whose entries are a char and a string
+// literal, as the declaration Provide. Anything else in such a declaration,
+// or a Provide of any other form, is an error, so a donor change the table
+// cannot express fails the regeneration test.
 package extract
 
 import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -60,17 +62,17 @@ func Parse(src []byte) (map[string]Decl, error) {
 	}
 	out := map[string]Decl{}
 	for i := 0; i+1 < len(toks); i++ {
-		name, init, ok := declaration(toks, i)
-		if !ok {
-			name, init, ok = provider(toks, i)
+		name, init, provides, err := opening(toks, i)
+		if err != nil {
+			return nil, err
 		}
-		if !ok {
+		if init == 0 {
 			continue
 		}
 		p := &parser{toks: toks, pos: init}
 		d, err := p.initializer()
-		if err == nil && !p.at(kindPunct, ";") {
-			err = fmt.Errorf("want ; after the initializer, got %q", p.peek().text)
+		if err == nil {
+			err = p.end(provides)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("line %d, %s: %w", name.line, name.text, err)
@@ -83,6 +85,23 @@ func Parse(src []byte) (map[string]Decl, error) {
 		i = p.pos
 	}
 	return out, nil
+}
+
+// opening reads what toks[i] opens: a read declaration or a provider, with
+// the name token and the initializer's first index; init is 0 for neither. A
+// Provide call or declaration of any other form than providerForm is an
+// error.
+func opening(toks []token, i int) (name token, init int, provides bool, err error) {
+	if name, init, ok := declaration(toks, i); ok {
+		return name, init, false, nil
+	}
+	if !toks[i].is(kindIdent, "Provide") || !toks[i+1].is(kindPunct, "(") {
+		return token{}, 0, false, nil
+	}
+	if init, ok := provider(toks, i); ok {
+		return toks[i], init, true, nil
+	}
+	return token{}, 0, false, fmt.Errorf("line %d: a Provide that is not `%s ... }`", toks[i].line, providerForm)
 }
 
 // declaration reports whether toks[i:] opens `static readonly <type> <name> =`
@@ -105,19 +124,40 @@ func declaration(toks []token, i int) (token, int, bool) {
 	return name, j + 1, true
 }
 
-// provider reports whether toks[i:] opens `Provide() { return`, with the
-// method name token and the initializer's first index.
-func provider(toks []token, i int) (token, int, bool) {
-	open := []token{{kind: kindIdent, text: "Provide"}, {kind: kindPunct, text: "("}, {kind: kindPunct, text: ")"}, {kind: kindPunct, text: "{"}, {kind: kindIdent, text: "return"}}
-	if i+len(open) >= len(toks) {
-		return token{}, 0, false
+// providerForm is the one Provide the table reads, up to its initializer.
+const providerForm = "public IDictionary<char, string> Provide() { return"
+
+// providerOpen is providerForm's tokens; Provide is at providerName.
+var providerOpen = []token{
+	{kind: kindIdent, text: "public"},
+	{kind: kindIdent, text: "IDictionary"},
+	{kind: kindPunct, text: "<"},
+	{kind: kindIdent, text: "char"},
+	{kind: kindPunct, text: ","},
+	{kind: kindIdent, text: typeString},
+	{kind: kindPunct, text: ">"},
+	{kind: kindIdent, text: "Provide"},
+	{kind: kindPunct, text: "("},
+	{kind: kindPunct, text: ")"},
+	{kind: kindPunct, text: "{"},
+	{kind: kindIdent, text: "return"},
+}
+
+const providerName = 7
+
+// provider reports whether the Provide at toks[i] opens providerForm, with
+// the initializer's first index.
+func provider(toks []token, i int) (int, bool) {
+	start := i - providerName
+	if start < 0 || start+len(providerOpen) > len(toks) {
+		return 0, false
 	}
-	for k, t := range open {
-		if !toks[i+k].is(t.kind, t.text) {
-			return token{}, 0, false
+	for k, t := range providerOpen {
+		if !toks[start+k].is(t.kind, t.text) {
+			return 0, false
 		}
 	}
-	return toks[i], i + len(open), true
+	return start + len(providerOpen), true
 }
 
 type parser struct {
@@ -139,6 +179,18 @@ func (p *parser) expect(k kind, text string) error {
 		return fmt.Errorf("line %d: want %q, got %q", p.peek().line, text, p.peek().text)
 	}
 	p.pos++
+	return nil
+}
+
+// end checks what follows an initializer: its ;, and for a provider the }
+// closing its method right after it.
+func (p *parser) end(provides bool) error {
+	if !p.at(kindPunct, ";") {
+		return fmt.Errorf("want ; after the initializer, got %q", p.peek().text)
+	}
+	if provides && (p.pos+1 >= len(p.toks) || !p.toks[p.pos+1].is(kindPunct, "}")) {
+		return errors.New("the provider does more than return its dictionary")
+	}
 	return nil
 }
 
@@ -276,7 +328,7 @@ func (p *parser) arrayItem(d *Decl) error {
 
 // dictionaryBody reads { { key, value }, ... }: each key one literal of the
 // key kind, each value one string literal when literal is set, else its
-// tokens as written.
+// tokens as written (entryValue).
 func (p *parser) dictionaryBody(key kind, literal bool) (keys, values []string, err error) {
 	if err := p.expect(kindPunct, "{"); err != nil {
 		return nil, nil, err
@@ -308,7 +360,8 @@ func (p *parser) dictionaryBody(key kind, literal bool) (keys, values []string, 
 }
 
 // entryValue reads a dictionary entry's value up to its closing }: one string
-// literal when literal is set, else its tokens as written.
+// literal when literal is set, else its tokens as written, a string or char
+// literal in its quotes, so an int map refuses "1" and '1'.
 func (p *parser) entryValue(literal bool) (string, error) {
 	if literal {
 		v := p.peek()
@@ -326,7 +379,14 @@ func (p *parser) entryValue(literal bool) (string, error) {
 		if p.peek().kind == kindEOF {
 			return "", errors.New("unterminated dictionary entry")
 		}
-		value.WriteString(p.peek().text)
+		switch t := p.peek(); t.kind {
+		case kindString:
+			value.WriteString(strconv.Quote(t.text))
+		case kindChar:
+			value.WriteString("'" + t.text + "'")
+		default:
+			value.WriteString(t.text)
+		}
 		p.pos++
 	}
 	return value.String(), nil

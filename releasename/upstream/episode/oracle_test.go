@@ -25,6 +25,8 @@ type oracleRow struct {
 	line  int
 }
 
+// readOracle reads an oracle file: comment lines, then the column header,
+// then one row per title, a title that starts with # included.
 func readOracle(t *testing.T, set, file string) []oracleRow {
 	t.Helper()
 	f, err := os.Open(filepath.Join("testdata", set, file))
@@ -40,11 +42,10 @@ func readOracle(t *testing.T, set, file string) []oracleRow {
 	for sc.Scan() {
 		line++
 		text := sc.Text()
-		switch {
-		case strings.HasPrefix(text, "#"):
-			continue
-		case cols == nil:
-			cols = strings.Split(text, "\t")
+		if cols == nil {
+			if !strings.HasPrefix(text, "#") {
+				cols = strings.Split(text, "\t")
+			}
 			continue
 		}
 		vals := strings.Split(text, "\t")
@@ -148,8 +149,8 @@ func seasonNumbers(rs []Range) string {
 }
 
 // oracleFields compares a chosen reading with the oracle row's fields: both
-// lines' fields, then v4's SeasonNumber or v5's SeasonNumbers and
-// IsSeasonTitle.
+// lines' fields, then v4's SeasonNumber or v5's SeasonNumbers, IsSeasonTitle
+// and IsSplitEpisode, which only the v5 recording holds.
 func oracleFields(set Set, rd Reading) map[string]string {
 	in := rd.Info
 	out := map[string]string{
@@ -175,6 +176,7 @@ func oracleFields(set Set, rd Reading) map[string]string {
 	} else {
 		out["seasonNumbers"] = seasonNumbers(in.Seasons)
 		out["isSeasonTitle"] = boolCell(in.SeasonTitle)
+		out["isSplitEpisode"] = boolCell(in.SplitEpisode)
 	}
 	return out
 }

@@ -15,7 +15,9 @@ import (
 // rewrite on both, then v4's RemoveAccent (FormD, the nonspacing marks
 // dropped), which keeps a letter with no decomposition, and v5's
 // RemoveDiacritics, which maps it through Diacritical.Net's provider (æ, đ,
-// ł, ß) and Sonarr's own (ð, þ).
+// ł, ß) and Sonarr's own (ð, þ). The fold runs after ToLowerInvariant, so a
+// lower-case letter it maps to a capital keeps the capital (ɢ to G,
+// DefaultDiacriticProvider.cs:360).
 func TestTitleKey(t *testing.T) {
 	for _, tc := range []struct{ title, v4, v5 string }{
 		{"3% (2016)", "3percent2016", "3percent2016"},
@@ -25,6 +27,7 @@ func TestTitleKey(t *testing.T) {
 		{"Straße", "straße", "strasse"},
 		{"Ðoom", "ðoom", "doom"},
 		{"Þór", "þor", "thor"},
+		{"vɢ", "vɢ", "vG"},
 	} {
 		t.Run(tc.title, func(t *testing.T) {
 			for set, want := range map[Set]string{SetSonarrV4: tc.v4, SetSonarrV5: tc.v5} {
