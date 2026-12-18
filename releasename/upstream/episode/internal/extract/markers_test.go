@@ -65,6 +65,12 @@ func TestMark(t *testing.T) {
 			sites:   []Site{{"season", []int{0}}},
 			spells:  []string{""},
 		},
+		{ // a chain steps over the opening of a group of two branches, never its end
+			in:      `«x»(?:(?<episode>\d)|y)(?:a|b)«E»(?<season>\d)`,
+			pattern: `(?<_m0>x)(?:(?<episode>\d)|y)(?:a|b)(?<_m1>E)(?<season>\d)`,
+			sites:   []Site{{"episode", []int{0}}, {"season", []int{1}}},
+			spells:  []string{"", ""},
+		},
 	} {
 		got, err := Mark(tc.in, testNumbers)
 		if err != nil {
@@ -79,60 +85,94 @@ func TestMark(t *testing.T) {
 
 func TestMarkRefuses(t *testing.T) {
 	for in, want := range map[string]string{
-		`(?:«a)b»(?<episode>\d)`:                 "closes a group it did not open",
-		`«(?:a»b)(?<episode>\d)`:                 "leaves a group open",
-		`«a|b»(?<episode>\d)`:                    "alternation",
-		`«ab»?(?<episode>\d)`:                    "quantifier follows",
-		`a«?b»(?<episode>\d)`:                    "starts with a quantifier",
-		`«a«b»»(?<episode>\d)`:                   "unpaired «",
-		`«a(?<episode>\d)`:                       "unclosed",
-		`a»(?<episode>\d)`:                       "unpaired »",
-		`^[«-»]«E»(?<episode>\d)`:                "a slot edge inside [-]",
-		`^a{1«2}»(?<episode>\d)`:                 "a slot edge inside {12}",
-		`^\u4E«00»(?<episode>\d)`:                `a slot edge inside \u4E00`,
-		`«.»(?<episode>\d)`:                      "holds .",
-		`«\d»(?<episode>\d)`:                     `holds \d`,
-		`«\w»(?<episode>\d)`:                     `holds \w`,
-		`«\b»(?<episode>\d)`:                     `holds \b`,
-		`«[^-]»(?<episode>\d)`:                   "holds [^-]",
-		`«[\d-]»(?<episode>\d)`:                  `holds [\d-]`,
-		`«[0-9-]»(?<episode>\d)`:                 "holds [0-9-]",
-		`«[A-z]»(?<episode>\d)`:                  "holds [A-z]",
-		`«[\(-a]»(?<episode>\d)`:                 `holds [\(-a]`,
-		`«\u4E00»(?<episode>\d)`:                 `holds \u4E00`,
-		`«第»(?<episode>\d)`:                      "holds 第",
-		`(?<s>-)«\k<s>»(?<episode>\d)`:           `holds \k<s>`,
-		`«(?<sub>x)»(?<episode>\d)`:              "holds the group (?<sub>",
-		`«(?:\W|e)»(?<episode>\d)`:               `holds a \W with no letter`,
-		`«(?:Part|)\W-?»(?<episode>\d)`:          `holds a \W with no letter`,
-		`«(?:|Part)\W-?»(?<episode>\d)`:          `holds a \W with no letter`,
-		`«\W[e.]»(?<episode>\d)`:                 `holds a \W with no letter`,
-		`«\We{0,1}»(?<episode>\d)`:               `holds a \W with no letter`,
-		`«[#\W]»(?<episode>\d)`:                  "can take a marker rune it writes",
-		`«[_. ]»(?<episode>\d)`:                  "holds no letter and writes no marker rune or dash",
-		`«x»y(?<episode>\d)`:                     "in no site's chain",
-		`(?:«x»)?(?<episode>\d)`:                 "in no site's chain", // a quantified ) ends a chain
-		`«x»(?<!a)(?<episode>\d)`:                "in no site's chain",
-		`«x»(?<title>a)(?<episode>\d)`:           "in no site's chain",
-		`(?=«E»(?<episode>\d))«E»(?<episode>\d)`: "numeric group episode inside an assertion",
-		`(?<_m0>x)«y»(?<episode>\d)`:             "starts with _",
-		`(a)\1«x»(?<episode>\d)`:                 `numbered backreference \1`,
-		`(?<tag>a)«x»(?<episode>\d)\k<2>`:        `numbered backreference \k<2>`,
-		`(?<2>a)«x»(?<episode>\d)`:               "unsupported (? construct",
-		`^\x4E«E»(?<episode>\d)`:                 `unsupported escape \x`,
-		`«\p{L}»(?<episode>\d)`:                  `unsupported escape \p`,
-		`[\b]«x»(?<episode>\d)`:                  `unsupported escape \b`,
-		`^[a-z-[b]]«E»(?<episode>\d)`:            "a [ inside a class",
-		`[a-\s]«x»(?<episode>\d)`:                "a shorthand class in a range",
-		`(?i)«x»(?<episode>\d)`:                  "unsupported (? construct",
-		`(?#note)«x»(?<episode>\d)`:              "unsupported (? construct",
-		`(?<n-m>a)«x»(?<episode>\d)`:             "unsupported (? construct",
-		`(?:a)(?-i:b)«x»(?<episode>\d)`:          "unsupported (? construct",
-		`(?:a)(?(x)b|c)«x»(?<episode>\d)`:        "unsupported (? construct",
+		`(?:«a)b»(?<episode>\d)`:                     "crosses a group edge",
+		`«(?:a»b)(?<episode>\d)`:                     "crosses a group edge",
+		`(?<=«S»)(?<season>\d)`:                      "sits inside an assertion",
+		`(?!«x»)(?<season>\d)`:                       "sits inside an assertion",
+		`(?:«S»|x)(?<season>\d)`:                     "in no site's chain",
+		`(?:x|«S»)(?<season>\d)`:                     "in no site's chain", // the walk never depends on branch order
+		`a)«x»(?<episode>\d)`:                        "a ) that closes no group",
+		`(a«x»(?<episode>\d)`:                        "an unclosed group",
+		`«a|b»(?<episode>\d)`:                        "alternation",
+		`«ab»?(?<episode>\d)`:                        "quantifier follows",
+		`a«?b»(?<episode>\d)`:                        "starts with a quantifier",
+		`«a«b»»(?<episode>\d)`:                       "unpaired «",
+		`«a(?<episode>\d)`:                           "unclosed",
+		`a»(?<episode>\d)`:                           "unpaired »",
+		`^[«-»]«E»(?<episode>\d)`:                    "a slot edge inside [-]",
+		`^a{1«2}»(?<episode>\d)`:                     "a slot edge inside {12}",
+		`^\u4E«00»(?<episode>\d)`:                    `a slot edge inside \u4E00`,
+		`«.»(?<episode>\d)`:                          "holds .",
+		`«\d»(?<episode>\d)`:                         `holds \d`,
+		`«\w»(?<episode>\d)`:                         `holds \w`,
+		`«\b»(?<episode>\d)`:                         `holds \b`,
+		`«[^-]»(?<episode>\d)`:                       "holds [^-]",
+		`«[\d-]»(?<episode>\d)`:                      `holds [\d-]`,
+		`«[0-9-]»(?<episode>\d)`:                     "holds [0-9-]",
+		`«[A-z]»(?<episode>\d)`:                      "holds [A-z]",
+		`«[\(-a]»(?<episode>\d)`:                     `holds [\(-a]`,
+		`«\u4E00»(?<episode>\d)`:                     `holds \u4E00`,
+		`«第»(?<episode>\d)`:                          "holds 第",
+		`(?<s>-)«\k<s>»(?<episode>\d)`:               `holds \k<s>`,
+		`«(?<sub>x)»(?<episode>\d)`:                  "holds the group (?<sub>",
+		`«(?:\W|e)»(?<episode>\d)`:                   `holds a \W with no letter`,
+		`«(?:Part|)\W-?»(?<episode>\d)`:              `holds a \W with no letter`,
+		`«(?:|Part)\W-?»(?<episode>\d)`:              `holds a \W with no letter`,
+		`«\W[e.]»(?<episode>\d)`:                     `holds a \W with no letter`,
+		`«\We{0,1}»(?<episode>\d)`:                   `holds a \W with no letter`,
+		`«[#\W]»(?<episode>\d)`:                      `holds \W and writes a marker rune`,
+		`«#?[\W]»(?<episode>\d)`:                     `holds \W and writes a marker rune`,
+		`«(?:\#|\We)»(?<episode>\d)`:                 `holds \W and writes a marker rune`,
+		`«[\---a]»(?<episode>\d)`:                    `holds [\---a]`, // \- alone, then the range --a
+		`«[_. ]»(?<episode>\d)`:                      "holds no letter and writes no marker rune or dash",
+		`«x»y(?<episode>\d)`:                         "in no site's chain",
+		`(?:«x»)?(?<episode>\d)`:                     "in no site's chain", // a quantified ) ends a chain
+		`«x»(?<!a)(?<episode>\d)`:                    "in no site's chain",
+		`«x»(?<title>a)(?<episode>\d)`:               "in no site's chain",
+		`(?=(?<episode>\d))«E»(?<episode>\d)`:        "numeric group episode inside an assertion",
+		`«E»(?<episode>(?<episode>\d)\d)`:            "numeric group episode inside a group of its name",
+		`(?<_m0>x)«y»(?<episode>\d)`:                 "starts with _",
+		`(a)\1«x»(?<episode>\d)`:                     `numbered backreference \1`,
+		`(?<tag>a)«x»(?<episode>\d)\k<2>`:            `numbered backreference \k<2>`,
+		`(?<2>a)«x»(?<episode>\d)`:                   "unsupported (? construct",
+		`^\x4E«E»(?<episode>\d)`:                     `unsupported escape \x`,
+		`«\p{L}»(?<episode>\d)`:                      `unsupported escape \p`,
+		`[\b]«x»(?<episode>\d)`:                      `unsupported escape \b`,
+		`^[a-z-[b]]«E»(?<episode>\d)`:                "a [ inside a class",
+		`[a-\s]«x»(?<episode>\d)`:                    `a shorthand class or \- ends a range`,
+		`[!-\-]«x»(?<episode>\d)`:                    `a shorthand class or \- ends a range`,
+		"[a-\U0001F600]«x»(?<episode>\\d)":           "outside the BMP",
+		`\uD83D«x»(?<episode>\d)`:                    "a surrogate escape",
+		`«e{1,0}»(?<episode>\d)`:                     "a reversed count",
+		`«e{2147483648}»(?<episode>\d)`:              "a count past Int32",
+		`a{1,99999999999999999999}«x»(?<episode>\d)`: "a count past Int32",
+		`(?i)«x»(?<episode>\d)`:                      "unsupported (? construct",
+		`(?#note)«x»(?<episode>\d)`:                  "unsupported (? construct",
+		`(?<n-m>a)«x»(?<episode>\d)`:                 "unsupported (? construct",
+		`(?:a)(?-i:b)«x»(?<episode>\d)`:              "unsupported (? construct",
+		`(?:a)(?(x)b|c)«x»(?<episode>\d)`:            "unsupported (? construct",
 	} {
 		_, err := Mark(in, testNumbers)
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: err %v, want %q", in, err, want)
+		}
+	}
+}
+
+// TestScanClass pins the members of classes as .NET's ScanCharClass reads
+// them.
+func TestScanClass(t *testing.T) {
+	for in, want := range map[string][]member{
+		`[\---a]`:    {{lo: '-', hi: '-'}, {lo: '-', hi: 'a'}}, // an escaped - starts no range
+		`[\--a]`:     {{lo: '-', hi: '-'}, {lo: '-', hi: '-'}, {lo: 'a', hi: 'a'}},
+		`[\u0000-a]`: {{lo: 0, hi: 'a'}},
+		`[\d-a]`:     {{short: 'd'}, {lo: '-', hi: '-'}, {lo: 'a', hi: 'a'}},
+		`[]-a]`:      {{lo: ']', hi: 'a'}},
+		`[^]a-]`:     {{lo: ']', hi: ']'}, {lo: 'a', hi: 'a'}, {lo: '-', hi: '-'}},
+	} {
+		got, err := scanClass(in, 0)
+		if err != nil || got.text != in || !reflect.DeepEqual(got.class, want) {
+			t.Errorf("%s: %q %v %v, want %v", in, got.text, got.class, err, want)
 		}
 	}
 }
