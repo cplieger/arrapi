@@ -3,12 +3,14 @@ package sonarr
 import (
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -310,36 +312,65 @@ func TestCheckNotArrAPI(t *testing.T) {
 	})
 }
 
-// A probe answer that breaks off while its body is read is a connection fault: Check
-// reads it as CheckURL with the safe transport text, after one attempt.
 func TestCheckBodyReadFailure(t *testing.T) {
-	for _, route := range []string{"GET /api", "GET /api/v3/system/status"} {
-		path := strings.TrimPrefix(route, "GET ")
+	for _, probe := range []struct{ name, route string }{
+		{"API announcement", "GET /api"},
+		{"system status", "GET /api/v3/system/status"},
+	} {
+		path := strings.TrimPrefix(probe.route, "GET ")
 		for _, tc := range []struct {
-			read error
-			name string
-			want string
+			read       error
+			name, want string
 		}{
 			{io.ErrUnexpectedEOF, "cut", "arrapi: request " + path + ": unexpected EOF"},
 			{errors.New("read failed near " + testKeyText), "a read error that renders the key", "arrapi: request " + path + ": read failed near [redacted]"},
 		} {
-			t.Run(path+"/"+tc.name, func(t *testing.T) {
+			t.Run(probe.name+" "+tc.name, func(t *testing.T) {
 				f := newFake().sonarr4(v4)
-				rt := failingBody{f: f, route: route, err: tc.read}
+				rt := failingBody{f: f, route: probe.route, err: tc.read}
 				_, err := Check(t.Context(), fakeBase, testKey, WithLogger(slog.New(slog.DiscardHandler)), WithHTTPClient(&http.Client{Transport: rt}))
-				wantCheck(t, err, arrapi.CheckURL)
+				ce, ok := errors.AsType[*arrapi.CheckError](err)
+				if !ok {
+					t.Fatalf("err = %v, want *arrapi.CheckError", err)
+				}
+				if ce.Reason != arrapi.CheckURL {
+					t.Errorf("Reason = %d, want CheckURL (%d)", ce.Reason, arrapi.CheckURL)
+				}
 				if !errors.Is(err, tc.read) {
 					t.Errorf("errors.Is(err, the read error) = false: %v", err)
 				}
 				if err.Error() != tc.want {
 					t.Errorf("Error() = %q, want %q", err.Error(), tc.want)
 				}
-				if n := count(f, route); n != 1 {
-					t.Errorf("%s sent %d times, want 1", route, n)
+				if leak := chainText(err, testKeyText); leak != "" {
+					t.Errorf("an error in the chain renders the key: %q", leak)
 				}
+				wantRequests(t, f, detectV4[:slices.Index(detectV4, probe.route)+1]...)
 			})
 		}
 	}
+}
+
+// chainText is the text of the first error in err's tree, err itself included, that
+// holds s, or "".
+func chainText(err error, s string) string {
+	if err == nil {
+		return ""
+	}
+	if strings.Contains(err.Error(), s) {
+		return err.Error()
+	}
+	switch u := err.(type) {
+	case interface{ Unwrap() error }:
+		return chainText(u.Unwrap(), s)
+	case interface{ Unwrap() []error }:
+		for _, e := range u.Unwrap() {
+			if text := chainText(e, s); text != "" {
+				return text
+			}
+		}
+	}
+	return ""
 }
 
 // A media type is matched in ASCII only: mime.ParseMediaType would lowercase the
@@ -353,39 +384,40 @@ func TestCheckNotArrAPIForANonASCIIJSONMediaType(t *testing.T) {
 }
 
 func TestCheckServer(t *testing.T) {
-	shown := func(*arrapi.DecodeError) bool { return true }
 	for _, tc := range []struct {
-		premise             func(*arrapi.DecodeError) bool
 		name, key, ct, body string
+		shownType           string // the DecodeError's ContentType
+		syntaxShown         bool   // whether its Err is the *json.SyntaxError
 	}{
-		{shown, "cut JSON", testKeyText, "application/json; charset=utf-8", `{"appName":"Son`},
-		{shown, "cut problem JSON", testKeyText, "application/problem+json", `{"a`},
-		{
-			func(de *arrapi.DecodeError) bool { return !strings.Contains(de.ContentType, "json") },
-			"a key the media type holds", "json", "application/json", `{"appName":"Son`,
-		},
-		{
-			func(de *arrapi.DecodeError) bool { return de.Err == nil },
-			"a key the syntax error holds", "end", "application/json", `{"appName":"Son`,
-		},
+		{"cut JSON", testKeyText, "application/json; charset=utf-8", `{"appName":"Son`, "application/json", true},
+		{"cut problem JSON", testKeyText, "application/problem+json", `{"a`, "application/problem+json", true},
+		{"a key the media type holds", "json", "application/json", `{"appName":"Son`, "application/[redacted]", true},
+		{"a key the syntax error holds", "end", "application/json", `{"appName":"Son`, "application/json", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFake().sonarr4(v4)
 			f.on("GET /api/v3/system/status", typed(v4, tc.ct, tc.body))
 			_, err := checkVia(t, f, fakeBase, masked.NewSecret(tc.key))
-			wantCheck(t, err, arrapi.CheckServer)
-			wantUnsupported(t, err, arrapi.ReasonDamagedAnswer)
-			de, ok := errors.AsType[*arrapi.DecodeError](err)
-			if !ok {
-				t.Fatalf("errors.As(*DecodeError) = false: %v", err)
+			ce, ok := errors.AsType[*arrapi.CheckError](err)
+			de, deOK := errors.AsType[*arrapi.DecodeError](err)
+			ue, ueOK := errors.AsType[*arrapi.UnsupportedAPIError](err)
+			if !ok || !deOK || !ueOK {
+				t.Fatalf("err = %v, want a *CheckError holding an *UnsupportedAPIError and a *DecodeError", err)
 			}
-			if !tc.premise(de) {
-				t.Fatalf("the presented error does not show the row's premise: ContentType %q, Err %#v", de.ContentType, de.Err)
+			if ce.Reason != arrapi.CheckServer || ue.Reason != arrapi.ReasonDamagedAnswer {
+				t.Errorf("Reason = %d and %d, want CheckServer (%d) and ReasonDamagedAnswer (%d)", ce.Reason, ue.Reason, arrapi.CheckServer, arrapi.ReasonDamagedAnswer)
+			}
+			if de.ContentType != tc.shownType {
+				t.Errorf("DecodeError.ContentType = %q, want %q", de.ContentType, tc.shownType)
+			}
+			if _, syntax := de.Err.(*json.SyntaxError); syntax != tc.syntaxShown {
+				t.Errorf("DecodeError.Err = %#v, want a *json.SyntaxError: %v", de.Err, tc.syntaxShown)
 			}
 			const want = "arrapi: /api/v3/system/status answered with JSON that is cut or malformed, not a whole Sonarr status: the server or a proxy in front of it failed"
 			if err.Error() != want {
 				t.Errorf("Error() = %q, want %q", err.Error(), want)
 			}
+			wantRequests(t, f, detectV4...)
 		})
 	}
 	for _, code := range []int{500, 502, 429} {
