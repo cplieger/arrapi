@@ -108,7 +108,7 @@ public enum Source { UNKNOWN = 0, CAM, DVD = 5, TV }
 		}
 	})
 	t.Run("an interpolated string is one token, holes and all", func(t *testing.T) {
-		src := `string M() => $"tt{id.Replace("tt", "").PadLeft(7, '0')}{{x}}"; HashSet<string> L = new() { ".mkv" };`
+		src := `string M() => $"tt{id.Replace("tt", "").PadLeft(7, '0')}{{x}}{new[] { "}" }.Length}"; HashSet<string> L = new() { ".mkv" };`
 		s, err := extractSymbol([]byte(src), "L", "list")
 		if err != nil || !slices.Equal(s.values, []string{".mkv"}) {
 			t.Errorf("got %+v, %v", s, err)
