@@ -511,16 +511,27 @@ func regexEscape(s string, inClass bool) (text string, lit rune, err error) {
 		text, err = backreference(s)
 		return text, 0, err
 	case c == 'u':
-		if len(s) < 6 || strings.Trim(s[2:6], "0123456789abcdefABCDEF") != "" {
-			return s[:2], 0, errors.New(`\u takes four hex digits`)
-		}
-		n, _ := strconv.ParseUint(s[2:6], 16, 16)
-		return s[:6], rune(n), nil
-	case c < utf8.RuneSelf && c > ' ' && c != '_' && !isNameRune(rune(c)) && c != 0x7f:
+		return unicodeEscape(s)
+	case punctuation(c):
 		return s[:2], rune(c), nil
 	}
 	_, n := utf8.DecodeRuneInString(s[1:])
 	return s[:1+n], 0, fmt.Errorf("unsupported escape %s", s[:1+n])
+}
+
+// unicodeEscape reads the \uXXXX at s[0].
+func unicodeEscape(s string) (string, rune, error) {
+	if len(s) < 6 || strings.Trim(s[2:6], "0123456789abcdefABCDEF") != "" {
+		return s[:2], 0, errors.New(`\u takes four hex digits`)
+	}
+	n, _ := strconv.ParseUint(s[2:6], 16, 16)
+	return s[:6], rune(n), nil
+}
+
+// punctuation reports an ASCII punctuation byte other than _: the runes a
+// backslash makes literal.
+func punctuation(c byte) bool {
+	return c > ' ' && c < 0x7f && c != '_' && !isNameRune(rune(c))
 }
 
 // backreference reads the \k<name> at s[0]; a number for a name is a
