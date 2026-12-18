@@ -34,7 +34,7 @@ func TestMarkedMatches(t *testing.T) {
 // in shards parallel subtests and reports which rules matched.
 func markedMatches(t *testing.T, timeout time.Duration, shards int) []bool {
 	t.Helper()
-	v := newV4Rules(timeout)
+	v := newRules(&sonarrV4Table, timeout)
 	donors := make([]*regex, len(sonarrV4Table.reportTitle))
 	for i := range sonarrV4Table.reportTitle {
 		p := &sonarrV4Table.reportTitle[i]
@@ -80,7 +80,7 @@ func markedMatches(t *testing.T, timeout time.Duration, shards int) []bool {
 
 // compareMarked runs every donor rule and its marked copy over name's simple
 // title and records which rules matched.
-func compareMarked(t *testing.T, v *v4Rules, donors []*regex, name string, matched []bool) {
+func compareMarked(t *testing.T, v *rules, donors []*regex, name string, matched []bool) {
 	t.Helper()
 	if _, refused := guard(name); refused {
 		return

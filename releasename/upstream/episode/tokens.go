@@ -66,7 +66,7 @@ func textOf(t text) Text {
 
 // tokens lists every reported capture of every match, match by match, in the
 // order groupCaptures names the groups.
-func (v *v4Rules) tokens(t text, re *regex, ms []match) []Token {
+func (v *rules) tokens(t text, re *regex, ms []match) []Token {
 	var out []Token
 	for _, m := range ms {
 		var seasons []numberMark
@@ -101,7 +101,7 @@ func (re *regex) numberMark(t text, m match, c Capture, g string, i int, seasons
 
 // number is how the decode reads one numeric capture: ParseNumber for an
 // episode, ParseDecimal for an absolute number, int.TryParse for the rest.
-func (v *v4Rules) number(c Capture, raw string) Number {
+func (v *rules) number(c Capture, raw string) Number {
 	switch c {
 	case CaptureEpisode:
 		n, err := v.parseNumber(raw)

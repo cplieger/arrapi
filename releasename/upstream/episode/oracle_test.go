@@ -220,4 +220,4 @@ func TestOracleSonarrV4(t *testing.T) {
 
 // unboundedV4 is the v4 port with no match timeout: run with no set budget,
 // a read's verdict does not depend on the host's speed.
-var unboundedV4 = sonarrV4{rules: sync.OnceValue(func() *v4Rules { return newV4Rules(regexp2.DefaultMatchTimeout) })}
+var unboundedV4 = sonarr{tbl: &sonarrV4Table, compiled: sync.OnceValue(func() *rules { return newRules(&sonarrV4Table, regexp2.DefaultMatchTimeout) })}

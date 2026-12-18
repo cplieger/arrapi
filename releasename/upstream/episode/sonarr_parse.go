@@ -19,15 +19,19 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-// sonarrV4 is the v4 port over one compiled rule set.
-type sonarrV4 struct{ rules func() *v4Rules }
+// sonarr is a Sonarr line's port: its generated table and the rules
+// compiled from it.
+type sonarr struct {
+	tbl      *table
+	compiled func() *rules
+}
 
-func (sonarrV4) commit() string { return sonarrV4Table.commit }
+func (p sonarr) commit() string { return p.tbl.commit }
 
 // now is DateTime.Now, Sonarr's clock for the daily cutoff.
 var now = time.Now
 
-type v4Rules struct {
+type rules struct {
 	extensions map[string]bool
 
 	preSubstitution, reportTitle, rejectHashed, seasonFolder []*regex
@@ -40,11 +44,10 @@ type v4Rules struct {
 	numbers []string
 }
 
-var v4 = sync.OnceValue(func() *v4Rules { return newV4Rules(matchTimeout) })
+var v4 = sync.OnceValue(func() *rules { return newRules(&sonarrV4Table, matchTimeout) })
 
-func newV4Rules(timeout time.Duration) *v4Rules {
-	t := &sonarrV4Table
-	r := &v4Rules{
+func newRules(t *table, timeout time.Duration) *rules {
+	r := &rules{
 		preSubstitution:      mustCompileAll(t.preSubstitution, timeout),
 		reportTitle:          mustCompileAll(t.reportTitle, timeout),
 		rejectHashed:         mustCompileAll(t.rejectHashed, timeout),
@@ -72,8 +75,8 @@ func newV4Rules(timeout time.Duration) *v4Rules {
 }
 
 // read is ParseTitle: the rewrite steps, then every rule's decode.
-func (p sonarrV4) read(c *clock, name string) (SetReading, error) {
-	v := p.rules()
+func (p sonarr) read(c *clock, name string) (SetReading, error) {
+	v := p.compiled()
 	ts, ok, err := v.titles(c, name)
 	if err != nil || !ok {
 		return SetReading{Outcome: OutcomeNoReading}, err
@@ -83,7 +86,7 @@ func (p sonarrV4) read(c *clock, name string) (SetReading, error) {
 
 // titles runs ParseTitle's rewrite steps; ok false is Sonarr's null before
 // any rule runs.
-func (v *v4Rules) titles(c *clock, name string) (ts *titles, ok bool, err error) {
+func (v *rules) titles(c *clock, name string) (ts *titles, ok bool, err error) {
 	title := newText(name)
 	if ok, err = v.validateBeforeParsing(c, title); err != nil || !ok {
 		return nil, false, err
@@ -119,7 +122,7 @@ func (v *v4Rules) titles(c *clock, name string) (ts *titles, ok bool, err error)
 
 // reverseTitle is ParseTitle's reversed-name step: the name without its
 // extension reversed, then the original text from that length on.
-func (v *v4Rules) reverseTitle(c *clock, title text) (text, error) {
+func (v *rules) reverseTitle(c *clock, title text) (text, error) {
 	wo, err := v.removeFileExtension(c, title)
 	if err != nil {
 		return text{}, err
@@ -130,7 +133,7 @@ func (v *v4Rules) reverseTitle(c *clock, title text) (text, error) {
 	return b.text()
 }
 
-func (v *v4Rules) simplify(c *clock, releaseTitle text) (text, error) {
+func (v *rules) simplify(c *clock, releaseTitle text) (text, error) {
 	simple, _, err := c.replace(v.simpleTitle, releaseTitle)
 	for _, re := range []*regex{v.websitePrefix, v.websitePostfix, v.cleanTorrentSuffix} {
 		if err != nil {
@@ -179,7 +182,7 @@ func (v *v4Rules) simplify(c *clock, releaseTitle text) (text, error) {
 	})
 }
 
-func (v *v4Rules) validateBeforeParsing(c *clock, title text) (bool, error) {
+func (v *rules) validateBeforeParsing(c *clock, title text) (bool, error) {
 	lower := strings.ToLower(title.String())
 	if strings.Contains(lower, "password") && strings.Contains(lower, "yenc") {
 		return false, nil
@@ -201,7 +204,7 @@ func (v *v4Rules) validateBeforeParsing(c *clock, title text) (bool, error) {
 	return true, nil
 }
 
-func (v *v4Rules) removeFileExtension(c *clock, t text) (text, error) {
+func (v *rules) removeFileExtension(c *clock, t text) (text, error) {
 	out, _, err := c.replaceFunc(v.fileExtension, t, func(b *builder, m match) {
 		if !v.extensions[strings.ToLower(m.m.String())] {
 			keep(t)(b, m)
@@ -223,7 +226,7 @@ type decoded struct {
 	accepted      bool
 }
 
-func (v *v4Rules) readRules(c *clock, ts *titles) (SetReading, error) {
+func (v *rules) readRules(c *clock, ts *titles) (SetReading, error) {
 	out := SetReading{Outcome: OutcomeNoReading}
 	choosing := true
 	for i, re := range v.reportTitle {
@@ -255,7 +258,7 @@ func (v *v4Rules) readRules(c *clock, ts *titles) (SetReading, error) {
 // choice is still open. Sonarr returns the first accepted decode, and any
 // throw ends its parse, so either ends the choice; an accepted decode is
 // chosen when its post-steps do not throw.
-func (v *v4Rules) choose(c *clock, r *Reading, d *decoded, ts *titles, m0 match) (bool, error) {
+func (v *rules) choose(c *clock, r *Reading, d *decoded, ts *titles, m0 match) (bool, error) {
 	switch {
 	case d.err != nil:
 		return false, nil
@@ -269,7 +272,7 @@ func (v *v4Rules) choose(c *clock, r *Reading, d *decoded, ts *titles, m0 match)
 
 // reading runs rule i and decodes its matches into its Reading; no matches
 // is no Reading.
-func (v *v4Rules) reading(c *clock, i int, re *regex, ts *titles) (Reading, decoded, []match, error) {
+func (v *rules) reading(c *clock, i int, re *regex, ts *titles) (Reading, decoded, []match, error) {
 	ms, err := c.matches(re, ts.simple)
 	if err != nil || len(ms) == 0 {
 		return Reading{}, decoded{}, nil, err
@@ -299,7 +302,7 @@ func (v *v4Rules) reading(c *clock, i int, re *regex, ts *titles) (Reading, deco
 // postSteps runs what ParseTitle does after an accepted decode: the Special
 // override, ParseQuality's conversions, the subgroup and the hash. It reports
 // false when a step throws, which ends Sonarr's parse with no result.
-func (v *v4Rules) postSteps(c *clock, info *Info, releaseTokens text, ts *titles, m0 match, seriesTitle string) (bool, error) {
+func (v *rules) postSteps(c *clock, info *Info, releaseTokens text, ts *titles, m0 match, seriesTitle string) (bool, error) {
 	if info.FullSeason {
 		special, err := containsIgnoreCase(releaseTokens, "special")
 		if err != nil {
@@ -322,7 +325,7 @@ func (v *v4Rules) postSteps(c *clock, info *Info, releaseTokens text, ts *titles
 }
 
 // seriesName is ParseMatchCollection's first two lines.
-func (v *v4Rules) seriesName(c *clock, simple text, m0 match) (text, error) {
+func (v *rules) seriesName(c *clock, simple text, m0 match) (text, error) {
 	name := replaceRunes(replaceRunes(groupText(simple, m0, "title"), '.', ' '), '_', ' ')
 	name, _, err := c.replaceFunc(v.requestInfo, name, func(*builder, match) {})
 	if err != nil {
@@ -347,7 +350,7 @@ const (
 	stepNull             // ParseMatchCollection returns null
 )
 
-func (v *v4Rules) parseMatchCollection(c *clock, ms []match, ts *titles, seriesName text) (decoded, error) {
+func (v *rules) parseMatchCollection(c *clock, ms []match, ts *titles, seriesName text) (decoded, error) {
 	m0 := ms[0]
 	airYear, _ := tryParseInt32(groupString(m0, "airyear"))
 	d := decode{last: endIndex(m0, "title")}
@@ -388,7 +391,7 @@ func ended(st step, err error) (decoded, bool, error) {
 }
 
 // decodeNumbers is the season and episode branch (airYear < 1900).
-func (v *v4Rules) decodeNumbers(d *decode, ms []match) (step, error) {
+func (v *rules) decodeNumbers(d *decode, ms []match) (step, error) {
 	m0 := ms[0]
 	for _, m := range ms {
 		if st, err := v.decodeMatch(d, m, m0); st != stepOn || err != nil {
@@ -399,7 +402,7 @@ func (v *v4Rules) decodeNumbers(d *decode, ms []match) (step, error) {
 	return stepOn, nil
 }
 
-func (v *v4Rules) decodeMatch(d *decode, m, m0 match) (step, error) {
+func (v *rules) decodeMatch(d *decode, m, m0 match) (step, error) {
 	ep, abs := captures(m, groupEpisode), captures(m, groupAbsolute)
 	if st, err := v.decodeEpisodes(d, m, ep); st != stepOn || err != nil {
 		return st, err
@@ -439,7 +442,7 @@ func decodeSeasons(d *decode, m0 match) {
 	}
 }
 
-func (v *v4Rules) decodeEpisodes(d *decode, m match, ep []regexp2.Capture) (step, error) {
+func (v *rules) decodeEpisodes(d *decode, m match, ep []regexp2.Capture) (step, error) {
 	if len(ep) == 0 {
 		return stepOn, nil
 	}
@@ -519,7 +522,7 @@ func decodeSeason(d *decode, m0 match) error {
 }
 
 // decodeDaily is the daily branch (airYear >= 1900).
-func (v *v4Rules) decodeDaily(d *decode, m0 match, year int) error {
+func (v *rules) decodeDaily(d *decode, m0 match, year int) error {
 	date, err := airDate(m0, year)
 	if err != nil {
 		return err
@@ -587,7 +590,7 @@ func monthDay(m0 match) (month, day int, err error) {
 
 // seriesTitleInfo is GetSeriesTitleInfo as far as it can throw: the year
 // conversion. Its title fields reach no reading.
-func (v *v4Rules) seriesTitleInfo(c *clock, title text) error {
+func (v *rules) seriesTitleInfo(c *clock, title text) error {
 	m, ok, err := c.first(v.yearInTitle, title)
 	if err != nil || !ok {
 		return err
@@ -597,7 +600,7 @@ func (v *v4Rules) seriesTitleInfo(c *clock, title text) error {
 }
 
 // parseNumber is ParseNumber.
-func (v *v4Rules) parseNumber(value string) (int, error) {
+func (v *rules) parseNumber(value string) (int, error) {
 	normalized, err := convertToNumerals(normalizeKC(value))
 	if err != nil {
 		return 0, err
@@ -626,7 +629,7 @@ func parseDecimal(value string) (decimalValue, error) {
 
 // cleanSeriesTitle is CleanSeriesTitle with v4's RemoveAccent. PercentRegex
 // is a plain Regex, so its replacement is the call site's "percent".
-func (v *v4Rules) cleanSeriesTitle(c *clock, title string) (string, error) {
+func (v *rules) cleanSeriesTitle(c *clock, title string) (string, error) {
 	if isNullOrWhiteSpace(title) || tryParseInt64(title) {
 		return title, nil
 	}
