@@ -39,21 +39,13 @@ func holdsType[T error](err error) bool {
 	return ok
 }
 
-// TestErrorSurfaceReachesNoHTTPClientType pins the promise docs/request-behavior.md
-// makes: an httpclient type appears in WithObserver's parameter alone, so no error
-// arrapi returns reaches one through errors.As. The three named checks cover the
-// exported error types httpclient v2 declares, a cause it boxed out of the printable
-// chain included, since a boxed cause answers errors.As alone; the walk over the tree
-// covers any other exported httpclient type standing in the printable chain, so an
-// exported type a later release adds and boxes needs its own named check in this file
-// and in radarr/errorsurface_test.go, which carries the same list over radarr's paths.
-//
-// Two residents of the tree are deliberately out of scope. httpclient's marks, which
-// carry the transient, attempt-timeout and cause classification arrapi reads, are
-// unexported, so no errors.As can name them. And an error a caller's own CheckRedirect
-// returns is passed back as the caller's own value, which
-// TestCallerPolicyStillRefusesMore pins, so a caller handing arrapi an
-// *httpclient.RedirectRefusedError gets it back.
+// TestErrorSurfaceReachesNoHTTPClientType: no error arrapi returns reaches an exported
+// httpclient type through errors.As (docs/request-behavior.md). The named checks cover
+// httpclient v2's error types, boxed causes included, which only errors.As finds; the
+// tree walk covers any other type in the printable chain, so a type a later release
+// adds and boxes needs a named check here and in radarr's copy. Out of scope:
+// httpclient's unexported marks, and a caller's own CheckRedirect error, handed back as
+// the caller's value (TestCallerPolicyStillRefusesMore).
 func TestErrorSurfaceReachesNoHTTPClientType(t *testing.T) {
 	for name, tc := range map[string]struct {
 		run  func(*testing.T) error
