@@ -24,8 +24,9 @@ var spanSeeds = []string{
 
 // FuzzRead_spans: Read never panics; every given span lies inside the name
 // on rune boundaries and slices to its working text after the reader's
-// one-to-one substitutions; a given marker ends where its number does; an
-// absent span holds no text; at most one reading is chosen.
+// one-to-one substitutions; every number has a form and a marker, and a
+// given marker ends where its number does, with a prefix exactly when its
+// form has one; an absent span holds no text; at most one reading is chosen.
 func FuzzRead_spans(f *testing.F) {
 	for _, s := range spanSeeds {
 		f.Add(s)
@@ -64,11 +65,8 @@ func FuzzRead_spans(f *testing.F) {
 			check("hash", rd.Info.ReleaseHash.Span, rd.Info.ReleaseHash.Value, brackets)
 			for _, tok := range rd.Captures {
 				check("capture", tok.Span, tok.Raw, brackets)
-				if tok.Marker.Origin == OriginGiven {
-					inName("marker", tok.Marker)
-					if tok.Span.Origin == OriginGiven && (tok.Marker.End != tok.Span.End || tok.Marker.Start > tok.Span.Start) {
-						t.Fatalf("marker %+v does not end with its number %+v", tok.Marker, tok.Span)
-					}
+				if numeric[tok.Capture] {
+					checkMarker(t, name, tok)
 				}
 			}
 		}
@@ -76,6 +74,35 @@ func FuzzRead_spans(f *testing.F) {
 			t.Fatalf("%d chosen readings, outcome %v", chosenCount, got.Outcome)
 		}
 	})
+}
+
+// numeric is the set of number captures.
+var numeric = func() map[Capture]bool {
+	out := map[Capture]bool{}
+	for _, gc := range groupCaptures {
+		out[gc.capture] = gc.number
+	}
+	return out
+}()
+
+func checkMarker(t *testing.T, name string, tok Token) {
+	t.Helper()
+	if tok.Form == 0 || tok.Marker.Origin == OriginNone {
+		t.Fatalf("number %q: form %v, marker %+v", tok.Raw, tok.Form, tok.Marker)
+	}
+	if tok.Marker.Origin != OriginGiven {
+		return
+	}
+	if tok.Marker.Start < 0 || tok.Marker.Start > tok.Marker.End || tok.Marker.End > len(name) || !utf8.ValidString(name[tok.Marker.Start:tok.Marker.End]) {
+		t.Fatalf("marker span %+v outside %q", tok.Marker, name)
+	}
+	if tok.Span.Origin != OriginGiven {
+		return
+	}
+	bare := tok.Form == FormDash || tok.Form == FormBare || tok.Form == FormOther
+	if tok.Marker.End != tok.Span.End || tok.Marker.Start > tok.Span.Start || bare != (tok.Marker.Start == tok.Span.Start) {
+		t.Fatalf("marker %+v form %v for number %+v", tok.Marker, tok.Form, tok.Span)
+	}
 }
 
 // TestSpanSeeds: every seed reads, so the fuzz target's checks run on them.

@@ -5,7 +5,10 @@ package episode
 
 import (
 	"errors"
+	"slices"
+	"strings"
 	"testing"
+	"unicode"
 )
 
 // TestContainsIgnoreCase pins the culture compare: the ASCII answer where
@@ -37,6 +40,12 @@ func TestContainsIgnoreCase(t *testing.T) {
 		{in: "Show Special\u0301", refuse: true},     // a mark on the last letter
 		{in: "Show \u9032Special", refuse: true},     // a match touching another rune
 		{in: "Show Special\t", refuse: true},
+		{in: "Show \u1de4pecial"},       // a combining s joins the space before it
+		{in: "Show \u9032\u1de4pecial"}, // or the letter before it
+		{in: "Show \u9032\u0301 Special", want: true},
+		{in: "Show\t\u1de4pecial", refuse: true}, // after a control it starts its own grapheme
+		{in: "Show \u2028\u1de4pecial", refuse: true},
+		{in: "\u1de4pecial", refuse: true},
 	} {
 		got, err := containsIgnoreCase(newText(tc.in), "special")
 		switch {
@@ -48,17 +57,95 @@ func TestContainsIgnoreCase(t *testing.T) {
 	}
 }
 
-// TestTailWord: a marker word may sit before at most one non-word rune, the
-// one separator the rules allow, never before a run of them.
-func TestTailWord(t *testing.T) {
-	for lead, want := range map[string]string{
-		"Part.": "Part", "Part:": "Part", "Part": "Part", ".Season ": "Season",
-		"Part - ": "", " - ": "", "x": "x", "] S": "S", "EE": "EE",
-	} {
-		rs := []rune(lead + "2")
-		l, w := tailWord(rs, 0, len(rs)-1)
-		if got := string(rs[l:w]); got != want {
-			t.Errorf("%q: word %q, want %q", lead, got, want)
+// TestMarkerWords holds markerWords to the report rules: every word a rule
+// writes (outside group names, escapes and classes) is a marker word or one
+// of notMarkers, and every marker word but the [ex]{1,2} runs is in a rule.
+func TestMarkerWords(t *testing.T) {
+	// notMarkers are the rules' words that mark no number before it: a
+	// release flag, a word after the number (05 Bolum), the number itself
+	// (Part One), or a lookahead letter.
+	notMarkers := []string{
+		"b", "blm", "l", "m", "complete", "extras", "mkv", "ova", "ovd", "special", "sp", "subpack",
+		"v", "i", "p", "en", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+	}
+	runs := []string{"ee", "xe", "xx", "ex"}
+	seen := map[string]bool{}
+	for _, p := range sonarrV4Table.reportTitle {
+		for _, w := range patternWords(p.expr) {
+			w = strings.ToLower(w)
+			seen[w] = true
+			if _, ok := markerWords[w]; !ok && !slices.Contains(notMarkers, w) {
+				t.Errorf("rule line %d writes %q: add it to markerWords or notMarkers", p.line, w)
+			}
 		}
 	}
+	for w := range markerWords {
+		if !seen[w] && !slices.Contains(runs, w) {
+			t.Errorf("marker word %q is in no report rule", w)
+		}
+	}
+	for _, w := range notMarkers {
+		if !seen[w] {
+			t.Errorf("not-marker %q is in no report rule", w)
+		}
+	}
+}
+
+// patternWords lists the letter runs a .NET pattern writes as literals.
+func patternWords(expr string) []string {
+	rs := []rune(expr)
+	var out []string
+	for i := 0; i < len(rs); {
+		switch {
+		case rs[i] == '\\':
+			i += escapeLen(rs[i:])
+		case rs[i] == '[':
+			i += classLen(rs[i:])
+		case strings.HasPrefix(string(rs[i:]), "(?<") && i+3 < len(rs) && rs[i+3] != '=' && rs[i+3] != '!':
+			i += strings.IndexRune(string(rs[i:]), '>') + 1
+		case unicode.IsLetter(rs[i]):
+			j := i
+			for j < len(rs) && unicode.IsLetter(rs[j]) {
+				j++
+			}
+			out = append(out, string(rs[i:j]))
+			i = j
+		default:
+			i++
+		}
+	}
+	return out
+}
+
+// escapeLen is the length of the escape at rs[0]: \k<name>, \p{Name},
+// \uXXXX, or a backslash and one rune.
+func escapeLen(rs []rune) int {
+	s := string(rs)
+	switch {
+	case strings.HasPrefix(s, `\k<`):
+		return len([]rune(s[:strings.IndexRune(s, '>')+1]))
+	case strings.HasPrefix(s, `\p{`), strings.HasPrefix(s, `\P{`):
+		return len([]rune(s[:strings.IndexRune(s, '}')+1]))
+	case strings.HasPrefix(s, `\u`):
+		return 6
+	}
+	return 2
+}
+
+// classLen is the length of the character class at rs[0], brackets included.
+func classLen(rs []rune) int {
+	j := 1
+	if j < len(rs) && rs[j] == '^' {
+		j++
+	}
+	if j < len(rs) && rs[j] == ']' {
+		j++
+	}
+	for j < len(rs) && rs[j] != ']' {
+		if rs[j] == '\\' {
+			j++
+		}
+		j++
+	}
+	return j + 1
 }

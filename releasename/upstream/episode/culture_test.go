@@ -103,10 +103,12 @@ func TestCultureProbes(t *testing.T) {
 
 // answer is one parse answer: t when Sonarr turned the season pack into a
 // special, f when it kept it, x when the name did not reach the compare as
-// asked (no season pack, or other release tokens).
+// asked (no season pack, or other release tokens). An answer for another
+// name is an error.
 func answer(line []byte, name string) (byte, error) {
 	var a struct {
-		Info *struct {
+		Title string `json:"title"`
+		Info  *struct {
 			FullSeason    bool   `json:"fullSeason"`
 			Special       bool   `json:"special"`
 			ReleaseTokens string `json:"releaseTokens"`
@@ -114,6 +116,9 @@ func answer(line []byte, name string) (byte, error) {
 	}
 	if err := json.Unmarshal(line, &a); err != nil {
 		return 0, err
+	}
+	if a.Title != name {
+		return 0, fmt.Errorf("answer for %q, asked %q", a.Title, name)
 	}
 	switch tail := strings.TrimPrefix(name, cultureFrame); {
 	case a.Info == nil || !strings.HasSuffix(a.Info.ReleaseTokens, tail):
@@ -150,8 +155,12 @@ func TestCultureRecord(t *testing.T) {
 	}
 	sc := bufio.NewScanner(rd)
 	sc.Buffer(make([]byte, 0, 1<<16), 1<<24)
-	if !sc.Scan() || !bytes.HasPrefix(sc.Bytes(), []byte("#version ")) {
-		t.Fatal("answers do not start with #version")
+	if !sc.Scan() {
+		t.Fatal("no answers")
+	}
+	version, ok := strings.CutPrefix(sc.Text(), "#version ")
+	if !ok || !strings.HasPrefix(version, strings.TrimPrefix(set, "sonarr-v")+".") || !strings.Contains(*cultureHeader, "Sonarr "+version+" ") {
+		t.Fatalf("answers of %q: the set %s and the header must name that Sonarr version", sc.Text(), set)
 	}
 	names := cultureNames()
 	got := make([]byte, 0, len(names))
@@ -297,6 +306,9 @@ func TestCultureTable(t *testing.T) {
 	got, err := renderCulture(computeCulture(t))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if t.Failed() {
+		return
 	}
 	if *update {
 		if err := os.WriteFile("culture_table.go", got, 0o644); err != nil {

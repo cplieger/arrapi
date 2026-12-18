@@ -358,39 +358,66 @@ func TestReadUnknownSet(t *testing.T) {
 	}
 }
 
-// TestReadMarkers pins first and repeated markers: an x-form marker starts at
-// the season only when it abuts it, and a marker never reaches into the
-// previous capture.
+// TestReadMarkers pins each number's marker on the chosen reading: the last
+// token of its lead with the filler after it, never reaching into the
+// previous capture. Names are oracle rows (S01.E.01, 01 ~ 12) or follow the
+// report rule line that chooses them.
 func TestReadMarkers(t *testing.T) {
 	for _, tc := range []struct {
-		name, raw, marker string
-		at                int // the raw's occurrence, 0 for the first
-		form              Form
+		name    string
+		marker  string
+		capture Capture
+		nth     int // the capture's occurrence among the reading's captures of its kind
+		at      int // the marker's byte offset in name
+		form    Form
 	}{
-		{"2x04x05.720p.BluRay-FUTV", "04", "2x04", 0, FormX},
-		{"2x04x05.720p.BluRay-FUTV", "05", "x05", 0, FormX},
-		{"Show.1x05x06.720p.HDTV-Grp", "05", "1x05", 0, FormX},
-		{"Show.1x05x06.720p.HDTV-Grp", "06", "x06", 0, FormX},
-		{"[Grp] The Part - 05 [1080p]", "05", "05", 0, FormDash},
-		{"Show.S02EE05.720p.HDTV-Grp", "05", "EE05", 0, FormEPrefix},
-		{"Show.Name.Part:2.720p.HDTV.x264-Grp", "2", "Part:2", 0, FormWord},
-		{"[REQ] S01E05 720p HDTV x264-Grp", "01", "S01", 0, FormSPrefix},
+		{"2x04x05.720p.BluRay-FUTV", "2x04", CaptureEpisode, 0, 0, FormX},
+		{"2x04x05.720p.BluRay-FUTV", "x05", CaptureEpisode, 1, 4, FormX},
+		{"Show.1x05x06.720p.HDTV-Grp", "1x05", CaptureEpisode, 0, 5, FormX},
+		{"Show.1x05x06.720p.HDTV-Grp", "x06", CaptureEpisode, 1, 9, FormX},
+		{"Show.1xx05.720p.HDTV-Grp", "1xx05", CaptureEpisode, 0, 5, FormX},
+		{"Show.S01xE05.720p.HDTV-Grp", "xE05", CaptureEpisode, 0, 8, FormEPrefix},
+		{"Show.S02EE05.720p.HDTV-Grp", "EE05", CaptureEpisode, 0, 8, FormEPrefix},
+		{"Series.Title.S01.E.01.English.AC3.DL.1080p.BluRay-Sonarr", "S01", CaptureSeason, 0, 13, FormSPrefix},
+		{"Series.Title.S01.E.01.English.AC3.DL.1080p.BluRay-Sonarr", "E.01", CaptureEpisode, 0, 17, FormEPrefix},
+		{"Show.S01E05-E06.720p.HDTV-Grp", "E06", CaptureEpisode, 1, 12, FormEPrefix},
+		{"Show.S01E05-06.720p.HDTV-Grp", "06", CaptureEpisode, 1, 12, FormDash},
+		{"Show (S01E05) 720p", "S01", CaptureSeason, 0, 6, FormSPrefix},
+		{"[REQ] S01E05 720p HDTV x264-Grp", "S01", CaptureSeason, 0, 6, FormSPrefix},
+		{"[Grp] Show - 01 ~ 12 [1080p]", "01", CaptureAbsolute, 0, 13, FormDash},
+		{"[Grp] Show - 01 ~ 12 [1080p]", "~ 12", CaptureAbsolute, 1, 16, FormTilde},
+		{"[Grp] The Part - 05 [1080p]", "05", CaptureAbsolute, 0, 17, FormDash},
+		{"[Grp] Show #05 [1080p]", "#05", CaptureAbsolute, 0, 11, FormHash},
+		{"Show [01-02] [1080p] [ABCDEF12]", "[01", CaptureAbsolute, 0, 5, FormBracket},
+		{"Show [01-02] [1080p] [ABCDEF12]", "02", CaptureAbsolute, 1, 9, FormDash},
+		{"Show.Name.Part:2.720p.HDTV.x264-Grp", "Part:2", CaptureEpisode, 0, 10, FormWord},
+		{"Show Name Episode . 12 720p", "Episode . 12", CaptureAbsolute, 0, 10, FormWord},
 	} {
-		t.Run(tc.name+"/"+tc.marker, func(t *testing.T) {
+		t.Run(tc.marker, func(t *testing.T) {
 			_, rd := mustChoose(t, tc.name)
-			at := strings.Index(tc.name, tc.marker)
-			want := Span{Origin: OriginGiven, Start: at, End: at + len(tc.marker)}
-			for _, tok := range rd.Captures {
-				if tok.Raw == tc.raw && tok.Marker.Origin != OriginNone {
-					if tok.Marker != want || tok.Form != tc.form {
-						t.Errorf("marker %+v form %v, want %+v %v", tok.Marker, tok.Form, want, tc.form)
-					}
-					return
-				}
+			tok, ok := nthToken(rd, tc.capture, tc.nth)
+			if !ok {
+				t.Fatalf("%q: no capture %d of kind %d", tc.name, tc.nth, tc.capture)
 			}
-			t.Errorf("no number %q", tc.raw)
+			want := Span{Origin: OriginGiven, Start: tc.at, End: tc.at + len(tc.marker)}
+			if tok.Marker != want || tok.Form != tc.form {
+				t.Errorf("%q: marker %+v form %v, want %+v %v", tc.name, tok.Marker, tok.Form, want, tc.form)
+			}
 		})
 	}
+}
+
+func nthToken(rd Reading, c Capture, n int) (Token, bool) {
+	for _, tok := range rd.Captures {
+		if tok.Capture != c {
+			continue
+		}
+		if n == 0 {
+			return tok, true
+		}
+		n--
+	}
+	return Token{}, false
 }
 
 // TestReadSubgroupTrailing: the first rule's subgroup is reported where it
@@ -432,6 +459,9 @@ func TestReadCultureRunes(t *testing.T) {
 			t.Errorf("%q: outcome %v %v, want refused rune", name, got.Outcome, got.Refusal)
 		}
 	}
+	if got := Read(t.Context(), SetSonarrV4, "Show.S01.720p.HDTV.x264-Grp\t\u1de4pecial"); got.Outcome != OutcomeRefused || got.Refusal != ReasonRune {
+		t.Errorf("a combining s after a tab: outcome %v %v, want refused rune", got.Outcome, got.Refusal)
+	}
 	_, rd := mustChoose(t, "Show.S01.Special.720p.HDTV.x264-Grp")
 	if !rd.Info.Special || rd.Info.FullSeason {
 		t.Errorf("special %v full season %v, want a special", rd.Info.Special, rd.Info.FullSeason)
@@ -458,16 +488,41 @@ func TestReplaceAllCap(t *testing.T) {
 	}
 }
 
-// TestMatchTimeoutCanceled: a caller deadline that passes during a match
-// that also times out reads as canceled, not as the budget.
+// lateCancel is a context that reads as canceled from its second Err on, so
+// the check after an engine call sees the cancel and the one before it does
+// not.
+type lateCancel struct {
+	context.Context
+	calls int
+}
+
+func (c *lateCancel) Err() error {
+	c.calls++
+	if c.calls > 1 {
+		return context.Canceled
+	}
+	return nil
+}
+
+// TestMatchTimeoutCanceled: a caller cancel seen after an engine call that
+// timed out reads as canceled, not as the budget, in matches and in first.
 func TestMatchTimeoutCanceled(t *testing.T) {
-	re, err := compile(pattern{expr: `^(a+)+$`}, 100*time.Millisecond)
+	re, err := compile(pattern{expr: `^(a+)+$`}, time.Millisecond)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), time.Millisecond)
-	defer cancel()
-	if _, err := newClock(ctx, 0).matches(re, newText(strings.Repeat("a", 40)+"!")); !errors.Is(err, errCanceled) {
-		t.Errorf("err %v, want errCanceled", err)
+	in := newText(strings.Repeat("a", 40) + "!")
+	for name, call := range map[string]func(*clock) error{
+		"matches": func(c *clock) error { _, err := c.matches(re, in); return err },
+		"first":   func(c *clock) error { _, _, err := c.first(re, in); return err },
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := call(newClock(t.Context(), 0)); !errors.Is(err, errBudget) {
+				t.Fatalf("no cancel: err %v, want the engine's timeout as errBudget", err)
+			}
+			if err := call(newClock(&lateCancel{Context: t.Context()}, 0)); !errors.Is(err, errCanceled) {
+				t.Errorf("late cancel: err %v, want errCanceled", err)
+			}
+		})
 	}
 }

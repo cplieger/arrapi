@@ -108,35 +108,47 @@ func (v *v4Rules) number(c Capture, raw string) Number {
 	return Number{Int: n, OK: ok}
 }
 
-// wordMarkers are the words the sets' rules read a number after, as in
-// Season 2, Part One, Se.01 afl.05, Cap.102 or 1 of 6.
-var wordMarkers = []string{
-	"season", "saison", "series", "stagione", "sezon", "temporada",
-	"episode", "episodio", "ep", "part", "vol", "se", "afl", "cap", "of",
+// markerWords maps each letter run the sets' report rules write before a
+// number to the form it gives the number. In [ex]{1,2}, e{1,2} and x{1,2}
+// runs the letter that abuts the number decides: 2xE05 is an E prefix, 2ex05
+// and 2xx05 are the x form. s marks a season only.
+var markerWords = map[string]Form{
+	"s": FormSPrefix,
+	"e": FormEPrefix, "ee": FormEPrefix, "xe": FormEPrefix, "ep": FormEPrefix,
+	"x": FormX, "xx": FormX, "ex": FormX,
+	"season": FormWord, "saison": FormWord, "series": FormWord, "stagione": FormWord, "temporada": FormWord,
+	"episode": FormWord, "episodio": FormWord, "part": FormWord, "vol": FormWord,
+	"se": FormWord, "afl": FormWord, "cap": FormWord, "of": FormWord,
 }
 
 // form reads how the number at runes [i, j) of match m is written, and its
-// marker span, from the tail of its lead: the match's runes after its last
-// reported capture that ends at or before i (or after the match start).
+// marker span, from its lead: the runes the rule matched after its last
+// reported capture that ends at or before i (or after the match start). The
+// marker is the lead's last token, one marker symbol or a letter run, with
+// the filler after it.
 func form(t text, m match, c Capture, i, j int) (Form, Span) {
 	lo, season := leadStart(m, i, j)
 	rs := t.runes
-	l, w := tailWord(rs, lo, i)
-	word := strings.ToLower(string(rs[l:w]))
-	if w < i {
-		if f, ok := symbolForm(rs[w]); ok {
-			return f, t.span(w, j)
+	k := i
+	for k > lo && isFiller(rs[k-1]) {
+		k--
+	}
+	if k > lo {
+		if f, ok := symbolForm(rs[k-1]); ok {
+			return f, t.span(k-1, j)
 		}
-	} else if f, ok := prefixForm(word, c); ok {
+	}
+	l := k
+	for l > lo && unicode.IsLetter(rs[l-1]) {
+		l--
+	}
+	if f, ok := wordForm(strings.ToLower(string(rs[l:k])), c); ok {
 		if f == FormX && l == lo && season.RuneLength > 0 {
 			return f, t.span(season.RuneIndex, j)
 		}
 		return f, t.span(l, j)
 	}
-	if slices.Contains(wordMarkers, word) {
-		return FormWord, t.span(l, j)
-	}
-	return separatorForm(rs, lo, i), t.span(i, j)
+	return fillerForm(rs[k:i], i), t.span(i, j)
 }
 
 // leadStart is where the lead of the number at runes [i, j) of m starts: the
@@ -159,34 +171,20 @@ func leadStart(m match, i, j int) (lo int, season regexp2.Capture) {
 	return lo, season
 }
 
-// tailWord is the letters [l, w) that end runes [lo, i), before at most one
-// non-word rune, the one separator the rules allow after a marker word.
-func tailWord(rs []rune, lo, i int) (l, w int) {
-	w = i
-	if w > lo && !unicode.IsLetter(rs[w-1]) && !unicode.IsDigit(rs[w-1]) {
-		w--
-	}
-	l = w
-	for l > lo && unicode.IsLetter(rs[l-1]) {
-		l--
-	}
-	return l, w
+// isFiller is a rune the rules allow between a marker and its number (the
+// separators, \W and \s): no letter, digit or marker symbol.
+func isFiller(r rune) bool {
+	_, symbol := symbolForm(r)
+	return !symbol && !unicode.IsLetter(r) && !unicode.IsDigit(r)
 }
 
-// prefixForm is the form after a letter prefix that abuts the number.
-func prefixForm(word string, c Capture) (Form, bool) {
-	switch {
-	case word == "s" && c == CaptureSeason:
-		return FormSPrefix, true
-	case word == "e", word == "ep", word == "ee":
-		return FormEPrefix, true
-	case word == "x":
-		return FormX, true
-	}
-	return 0, false
+// wordForm is the form a letter-run marker gives a number of capture c.
+func wordForm(word string, c Capture) (Form, bool) {
+	f, ok := markerWords[word]
+	return f, ok && (f != FormSPrefix || c == CaptureSeason)
 }
 
-// symbolForm is the form after a symbol that abuts the number.
+// symbolForm is the form after a marker symbol.
 func symbolForm(r rune) (Form, bool) {
 	switch r {
 	case '[':
@@ -199,39 +197,34 @@ func symbolForm(r rune) (Form, bool) {
 	return 0, false
 }
 
-// separatorForm is the form of a number after no marker, from the
-// separators right before it.
-func separatorForm(rs []rune, lo, i int) Form {
-	k := i
-	for k > lo && isSeparator(rs[k-1]) {
-		k--
-	}
+// fillerForm is the form of a number at rune i whose lead ends in filler and
+// no marker.
+func fillerForm(filler []rune, i int) Form {
 	switch {
-	case k < i && slices.Contains(rs[k:i], '-'):
+	case slices.Contains(filler, '-'):
 		return FormDash
-	case i == 0 || k < i:
+	case i == 0 || len(filler) > 0:
 		return FormBare
 	}
 	return FormOther
 }
 
-// isSeparator is one of the separators the rules allow between words.
-func isSeparator(r rune) bool { return strings.ContainsRune("-._ ", r) }
-
 // containsIgnoreCase is Sonarr's ContainsIgnoreCase (IndexOf with
 // InvariantCultureIgnoreCase) for a lower-case ASCII needle, answered with an
 // ASCII case-insensitive search. Sonarr's recorded answers (TestCultureTable)
 // show that search gives ICU's answer when every rune of t is printable ASCII
-// or in cultureRanges and no match touches any other rune; other text refuses
-// the name.
+// or in cultureRanges, no mark starts a grapheme and no match touches any
+// other rune; other text refuses the name.
 func containsIgnoreCase(t text, needle string) (bool, error) {
-	s := t.String()
-	for _, r := range s {
-		if !printable(r) && !inRanges(cultureRanges, r) {
+	rs := t.runes
+	for i, r := range rs {
+		switch {
+		case printable(r):
+		case !inRanges(cultureRanges, r), loneMark(rs, i):
 			return false, errRune
 		}
 	}
-	lower := asciiLower(s)
+	lower := asciiLower(t.String())
 	found := false
 	for at := 0; at < len(lower); {
 		i := strings.Index(lower[at:], needle)
@@ -245,6 +238,15 @@ func containsIgnoreCase(t text, needle string) (bool, error) {
 		found, at = true, i+1
 	}
 	return found, nil
+}
+
+// loneMark reports a mark at rs[i] that starts its own grapheme: at the start
+// of the text or after a control (UAX #29 GB4, GB5). The recordings ask every
+// mark where it joins the rune before it; Sonarr reads a combining s after a
+// tab, U+000B, U+0085 or U+2028 as an s.
+func loneMark(rs []rune, i int) bool {
+	return unicode.In(rs[i], unicode.M, unicode.Other_Grapheme_Extend) &&
+		(i == 0 || unicode.In(rs[i-1], unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp))
 }
 
 // printable reports a printable ASCII rune.

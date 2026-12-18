@@ -60,12 +60,11 @@ func (q *qualityRules) modifiers(c *clock, normalized string) error {
 	return err
 }
 
-// known is ParseQualityName(bracket).Quality != Unknown for the text inside
-// a bracket, which ends in no file extension, so the extension lookups never
-// decide it. Every branch returns a known quality except one: a remux at
-// 360p, 540p or 576p with no source match reaches the resolution branch,
-// where QualityFinder has no BlurayRaw quality at 480 (QualityParser.cs:486).
-// So the quality is known when any other branch's test holds.
+// known is ParseQualityName(bracket).Quality != Unknown for one whole match
+// of CleanQualityBracketsRegex, brackets included, which no file extension
+// ends. Every branch gives a known quality but one: a remux at 360p, 540p or
+// 576p with no source match, for which QualityFinder has no BlurayRaw quality
+// at 480 (QualityParser.cs:486).
 func (q *qualityRules) known(c *clock, bracket string) (bool, error) {
 	normalized := normalizedQualityName(bracket)
 	if err := q.modifiers(c, normalized); err != nil {

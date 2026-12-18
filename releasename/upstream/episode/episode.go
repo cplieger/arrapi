@@ -177,8 +177,8 @@ var unreportedGroups = map[string]string{"sep": "sep"}
 type Token struct {
 	Raw     string // the capture's working text
 	Number  Number // numeric captures only
-	Span    Span   // the capture in the name; rewritten when a rewrite changed its runes
-	Marker  Span   // numbers only: the prefix plus the number (S02, E05, 1x05, x06 after another episode, Part 2); the number alone for the dash, bare and other forms
+	Span    Span   // the capture in the name while its runes come from one interval of it (one-to-one substitutions such as 【 to [ keep it); rewritten otherwise
+	Marker  Span   // numbers only: the marker plus the number (S02, E.05, 1x05, x06 after another episode, Part - 2, [05, ~ 12); the number alone for the dash, bare and other forms
 	Capture Capture
 	Form    Form // numbers only
 }
@@ -203,7 +203,7 @@ const (
 	FormBracket                 // [05]
 	FormHash                    // #05
 	FormTilde                   // 01~12
-	FormBare                    // 05 after a separator
+	FormBare                    // 05 after filler, or at the start
 	FormOther                   // any other prefix, such as the p of S01P02
 )
 
