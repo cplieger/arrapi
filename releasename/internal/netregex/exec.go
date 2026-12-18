@@ -66,9 +66,9 @@ func (in *input) find(from int) []int {
 	return append([]int(nil), m.matchcap[:2*len(in.re.names)]...)
 }
 
-func (in *input) findAll() [][]int {
+func (in *input) findAll(from int) [][]int {
 	var all [][]int
-	for pos := 0; pos <= len(in.s); {
+	for pos := from; pos <= len(in.s); {
 		m := in.find(pos)
 		if m == nil {
 			break

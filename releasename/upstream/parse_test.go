@@ -364,7 +364,7 @@ func fixtureAnswer(name string, k releasename.Kind, a assertion) string {
 	case "group":
 		return "group " + p.Group
 	case "edition":
-		return "edition " + tables().edition(spacedName(name))
+		return "edition " + firstEdition(spacedName(name))
 	case "named source":
 		if p.Source == releasename.SourceUnknown {
 			return "source SourceUnknown"
@@ -410,6 +410,10 @@ func TestCutTokensEqual(t *testing.T) {
 		{"Movie.2012.Special.Edition.Remastered", "Movie 2012 Special Edition", releasename.CutSpecial},
 		{"Movie.2012.Uncut", "Movie 2012 UNCUT", releasename.CutUncut},
 		{"Movie.2012.IMAX", "Movie 2012 Remastered", 0},
+		{"Movie.2012.IMAX.Directors.Cut", "Movie 2012 IMAX Director's Cut", releasename.CutDirectors},
+		{"Movie.2012.Remastered.Extended.Cut", "Movie 2012 Remastered Extended Cut", releasename.CutExtended},
+		{"Apocalypse.Now.1979.Redux.Extended.Cut.1080p", "Apocalypse Now 1979 Redux Extended Cut", releasename.CutExtended},
+		{"Movie.2012.Open.Matte.Uncut.Fan.Edit", "Movie 2012 Open Matte Uncut Fan Edit", releasename.CutUncut | releasename.CutFanEdit},
 	}
 	for _, c := range cases {
 		t.Run(c.a, func(t *testing.T) {
@@ -421,24 +425,46 @@ func TestCutTokensEqual(t *testing.T) {
 	}
 }
 
-// TestEditionMatchesReportEditionRegex checks the edition step against
-// Radarr's ReportEditionRegex, ^.+? before EditionRegex, under regexp2.
-func TestEditionMatchesReportEditionRegex(t *testing.T) {
+func firstEdition(s string) string {
+	if e := tables().editions(s); len(e) > 0 {
+		return e[0]
+	}
+	return ""
+}
+
+// TestEditionsMatchDotNetMatches checks the editions step against regexp2:
+// the first against Radarr's ReportEditionRegex (^.+? before EditionRegex),
+// all of them against EditionRegex's matches from the second rune.
+func TestEditionsMatchDotNetMatches(t *testing.T) {
 	var upstream map[string]upstreamPattern
 	readJSON(t, "testdata/upstream.json", &upstream)
-	re := regexp2.MustCompile(`^.+?`+upstream["edition/movie"].Pattern, regexp2.IgnoreCase)
+	report := regexp2.MustCompile(`^.+?`+upstream["edition/movie"].Pattern, regexp2.IgnoreCase)
+	edition := regexp2.MustCompile(upstream["edition/movie"].Pattern, regexp2.IgnoreCase)
 	for _, name := range append(corpusNames(t), oracleNames...) {
 		s := spacedName(name)
-		want := ""
-		m, err := re.FindStringMatch(s)
+		first := ""
+		m, err := report.FindStringMatch(s)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if m != nil {
-			want = strings.ReplaceAll(m.GroupByName("edition").String(), ".", " ")
+			first = strings.ReplaceAll(m.GroupByName("edition").String(), ".", " ")
 		}
-		if got := tables().edition(s); got != want {
-			t.Errorf("%q: edition %q, ReportEditionRegex %q", s, got, want)
+		if got := firstEdition(s); got != first {
+			t.Errorf("%q: first edition %q, ReportEditionRegex %q", s, got, first)
+		}
+		var want []string
+		if s != "" {
+			_, w := utf8.DecodeRuneInString(s)
+			for m, err = edition.FindStringMatchStartingAt(s, w); m != nil && err == nil; m, err = edition.FindNextMatch(m) {
+				want = append(want, strings.ReplaceAll(m.GroupByName("edition").String(), ".", " "))
+			}
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := tables().editions(s); !slices.Equal(got, want) {
+			t.Errorf("%q: editions %q, EditionRegex's matches %q", s, got, want)
 		}
 	}
 }

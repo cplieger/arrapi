@@ -248,15 +248,16 @@ func (re *Regexp) Find(s string, from int) []int {
 	return in.find(from)
 }
 
-// FindAll is .NET's Matches: each search starts where the last match ended,
-// one rune further after an empty one.
-func (re *Regexp) FindAll(s string) [][]int {
+// FindAll is .NET's Matches(s, from): the first search starts at byte from,
+// the text before it still in view, and each next one where the last match
+// ended, one rune further after an empty one.
+func (re *Regexp) FindAll(s string, from int) [][]int {
 	if !re.pre.MatchString(s) {
 		return nil
 	}
 	in := re.get(s)
 	defer re.put(in)
-	return in.findAll()
+	return in.findAll(from)
 }
 
 // Replace is .NET's Replace with a literal replacement: no $ substitution.
@@ -266,7 +267,7 @@ func (re *Regexp) Replace(s, replacement string) string {
 	}
 	in := re.get(s)
 	defer re.put(in)
-	all := in.findAll()
+	all := in.findAll(0)
 	if len(all) == 0 {
 		return s
 	}
