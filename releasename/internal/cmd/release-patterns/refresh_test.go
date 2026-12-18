@@ -285,6 +285,36 @@ func TestRefreshTellsTheRecordFromTheImport(t *testing.T) {
 	})
 }
 
+// TestCompareStripsTheRecordFromTheTableOnly: a snapshot holding text in the
+// record's form is compared as it is.
+func TestCompareStripsTheRecordFromTheTableOnly(t *testing.T) {
+	record := func(date, commit string) string {
+		return "x\n" + recordHeader + date + " at:\n" + recordLine + "a/b " + commit + "\n\ny\n"
+	}
+	root := t.TempDir()
+	for _, name := range []string{generated, upstreamFile} {
+		p := rootPath(root, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(record(fixtureDate, fixtureRecorded)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	next := []byte(record(fixtureToday, fixtureHead))
+	changed, err := compare(root, []namedFile{{generated, next}, {upstreamFile, next}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved := map[string]bool{}
+	for _, f := range changed {
+		moved[f.name] = f.moved
+	}
+	if want := map[string]bool{generated: false, upstreamFile: true}; !maps.Equal(moved, want) {
+		t.Errorf("moved %v, want %v", moved, want)
+	}
+}
+
 // TestRefreshKeepsTheDateWhenNoCommitMoves: a table edited by hand is
 // proposed back as generated, at the commits and date it records.
 func TestRefreshKeepsTheDateWhenNoCommitMoves(t *testing.T) {
@@ -378,8 +408,9 @@ func TestRefreshProposesATestCaseChange(t *testing.T) {
 func TestRefreshRefuses(t *testing.T) {
 	t.Run("an out that exists", func(t *testing.T) {
 		m := newRefreshModule(t)
-		if err := m.refreshInto(t, t.TempDir()+string(filepath.Separator), ""); err == nil || !strings.HasSuffix(err.Error(), " exists") {
-			t.Errorf("got %v", err)
+		out := t.TempDir()
+		if err := m.refreshInto(t, out+string(filepath.Separator), ""); err == nil || err.Error() != out+" exists" {
+			t.Errorf("got %v, want %q", err, out+" exists")
 		}
 	})
 	for _, c := range []struct {

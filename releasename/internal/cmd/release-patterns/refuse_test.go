@@ -440,6 +440,7 @@ func TestImportRefusesDrift(t *testing.T) {
 			sonarr(f)["license"] = map[string]any{"path": "../LICENSE", "sha256": licenseSHA256}
 		}, `upstream sonarr: license: path "../LICENSE" is not a clean slash path to a file in the repository`},
 		{"a symbol path that is not clean", func(f *fixture) { setSymbol(f, 0, "path", "/src//x.cs") }, `source/episode: path "/src//x.cs" is not a clean slash path`},
+		{"a symbol path with a line break", func(f *fixture) { setSymbol(f, 0, "path", "src/x\n.cs") }, `source/episode: path "src/x\n.cs" is not a clean slash path`},
 		{"a licence file changed", func(f *fixture) {
 			f.files[fixtureRepo+"/"+licensePath] = otherLicense
 		}, "license/sonarr: LICENSE at " + fixtureRecorded + " has sha256 " + otherSHA256 + ", not the manifest's " + licenseSHA256},
