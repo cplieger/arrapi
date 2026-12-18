@@ -153,8 +153,8 @@ const (
 )
 
 // groupCaptures maps each reported group name to its Capture, in the order
-// Captures lists them; every other group a set's rules hold is in
-// unreportedGroups.
+// Captures lists them; TestReportedGroups lists every other group a set's
+// rules hold.
 var groupCaptures = []struct {
 	name    string
 	capture Capture
@@ -181,10 +181,6 @@ var groupCaptures = []struct {
 	{groupPart, CapturePart, true},
 	{groupEpisodeCount, CaptureEpisodeCount, true},
 }
-
-// unreportedGroups are groups a set's rules hold that are no fact: sep is the
-// date separator a backreference repeats.
-var unreportedGroups = map[string]bool{"sep": true}
 
 // Token is one capture of one match.
 type Token struct {

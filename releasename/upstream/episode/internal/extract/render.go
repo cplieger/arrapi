@@ -137,7 +137,7 @@ func (t *Table) patternsLit(marked bool, rs []Regex) (string, error) {
 	var b strings.Builder
 	b.WriteString("[]pattern{\n")
 	for _, r := range rs {
-		var m *Marked
+		var m *markedPattern
 		if marked {
 			var err error
 			if m, err = t.mark(r); err != nil {
@@ -155,7 +155,7 @@ func (t *Table) patternsLit(marked bool, rs []Regex) (string, error) {
 }
 
 // mark reads r's entry in the annotation file.
-func (t *Table) mark(r Regex) (*Marked, error) {
+func (t *Table) mark(r Regex) (*markedPattern, error) {
 	switch {
 	case r.Replacement != nil:
 		return nil, errors.New("a marked pattern has a replacement template")
@@ -166,11 +166,11 @@ func (t *Table) mark(r Regex) (*Marked, error) {
 	if !ok {
 		return nil, errors.New("no entry in the markers file: annotate this pattern")
 	}
-	m, err := Mark(annotated, t.Numbers)
+	m, err := markPattern(annotated, t.Numbers)
 	return &m, err
 }
 
-func patternLit(r Regex, m *Marked) (string, error) {
+func patternLit(r Regex, m *markedPattern) (string, error) {
 	opts, err := goOptions(r.Options)
 	if err != nil {
 		return "", err
@@ -207,7 +207,7 @@ func goOptions(names []string) (string, error) {
 	return strings.Join(out, " | "), nil
 }
 
-func sitesLit(ss []Site) string {
+func sitesLit(ss []site) string {
 	lits := make([]string, len(ss))
 	for i, s := range ss {
 		chain := make([]string, len(s.Chain))

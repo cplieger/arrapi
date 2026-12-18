@@ -15,83 +15,83 @@ var testNumbers = []string{"season", "episode", "absoluteepisode"}
 func TestMark(t *testing.T) {
 	for _, tc := range []struct {
 		in, pattern string
-		sites       []Site
+		sites       []site
 		spells      []string
 	}{
 		{ // a prefix, then a loop whose slot holds a quantified letter
 			in:      `^(?:\W*«S»(?<season>\d{1,2})(?:«e{1,2}»(?<episode>\d{2}))+){2,}`,
 			pattern: `^(?:\W*(?<_m0>S)(?<season>\d{1,2})(?:(?<_m1>e{1,2})(?<episode>\d{2}))+){2,}`,
-			sites:   []Site{{"season", []int{0}}, {"episode", []int{1}}},
+			sites:   []site{{"season", []int{0}}, {"episode", []int{1}}},
 			spells:  []string{"", ""},
 		},
 		{ // a slot before a loop joins the chain of the site inside it, across a ) and a (?:
 			in:      `(?:[-_. ]«\[»)(?:«(?:-?)»(?<absoluteepisode>\d{2}))+`,
 			pattern: `(?:[-_. ](?<_m0>\[))(?:(?<_m1>(?:-?))(?<absoluteepisode>\d{2}))+`,
-			sites:   []Site{{"absoluteepisode", []int{1, 0}}},
+			sites:   []site{{"absoluteepisode", []int{1, 0}}},
 			spells:  []string{"[", "-"},
 		},
 		{ // an assertion's content is not read
 			in:      `(?:\[«Cap»)(?:«(?<![(\d])[-_. ]+»(?<season>\d{1,2}))+`,
 			pattern: `(?:\[(?<_m0>Cap))(?:(?<_m1>(?<![(\d])[-_. ]+)(?<season>\d{1,2}))+`,
-			sites:   []Site{{"season", []int{1, 0}}},
+			sites:   []site{{"season", []int{1, 0}}},
 			spells:  []string{"", "-"},
 		},
 		{ // [^]], (?> and \k<sep> outside slots read as .NET reads them
 			in:      `(?<title>[^]]+?)(?<sep>-?)\k<sep>«x»(?<episode>\d)(?>[-._ ])`,
 			pattern: `(?<title>[^]]+?)(?<sep>-?)\k<sep>(?<_m0>x)(?<episode>\d)(?>[-._ ])`,
-			sites:   []Site{{"episode", []int{0}}},
+			sites:   []site{{"episode", []int{0}}},
 			spells:  []string{""},
 		},
 		{ // escaped marker runes are written
 			in:      `«\#\-»(?<episode>\d)`,
 			pattern: `(?<_m0>\#\-)(?<episode>\d)`,
-			sites:   []Site{{"episode", []int{0}}},
+			sites:   []site{{"episode", []int{0}}},
 			spells:  []string{"#-"},
 		},
 		{ // a class member is written, a range's - is not
 			in:      `«[a-c~]»(?<episode>\d)`,
 			pattern: `(?<_m0>[a-c~])(?<episode>\d)`,
-			sites:   []Site{{"episode", []int{0}}},
+			sites:   []site{{"episode", []int{0}}},
 			spells:  []string{"~"},
 		},
 		{ // a - after a shorthand class is a member
 			in:      `«[\s-_e]»(?<episode>\d)`,
 			pattern: `(?<_m0>[\s-_e])(?<episode>\d)`,
-			sites:   []Site{{"episode", []int{0}}},
+			sites:   []site{{"episode", []int{0}}},
 			spells:  []string{"-"},
 		},
 		{ // \W beside letters every branch consumes; {01} is no optional quantifier
 			in:      `«(?:(?:Part|Vol)\W?|\We{01}|[ex])»(?<season>\d)`,
 			pattern: `(?<_m0>(?:(?:Part|Vol)\W?|\We{01}|[ex]))(?<season>\d)`,
-			sites:   []Site{{"season", []int{0}}},
+			sites:   []site{{"season", []int{0}}},
 			spells:  []string{""},
 		},
 		{ // a rune \W took never decides: a bare \W's letter decides first, a \W class writes the slot's runes
 			in:      `«(?:\#|\We)»(?<episode>\d)«[#\W]»(?<season>\d)`,
 			pattern: `(?<_m0>(?:\#|\We))(?<episode>\d)(?<_m1>[#\W])(?<season>\d)`,
-			sites:   []Site{{"episode", []int{0}}, {"season", []int{1}}},
+			sites:   []site{{"episode", []int{0}}, {"season", []int{1}}},
 			spells:  []string{"#", "#"},
 		},
 		{ // a chain steps over the opening of a group of two branches, never its end
 			in:      `«x»(?:(?<episode>\d)|y)(?:a|b)«E»(?<season>\d)`,
 			pattern: `(?<_m0>x)(?:(?<episode>\d)|y)(?:a|b)(?<_m1>E)(?<season>\d)`,
-			sites:   []Site{{"episode", []int{0}}, {"season", []int{1}}},
+			sites:   []site{{"episode", []int{0}}, {"season", []int{1}}},
 			spells:  []string{"", ""},
 		},
 		{ // a later branch's chain goes on before its group, as the first branch's does
 			in:      `^«S»(?:(?<season>\d)Z|«-»(?<season>\d))$`,
 			pattern: `^(?<_m0>S)(?:(?<season>\d)Z|(?<_m1>-)(?<season>\d))$`,
-			sites:   []Site{{"season", []int{0}}, {"season", []int{1, 0}}},
+			sites:   []site{{"season", []int{0}}, {"season", []int{1, 0}}},
 			spells:  []string{"", "-"},
 		},
 		{ // a branch of the whole pattern starts at its start
 			in:      `«S»(?<season>\d)|«-»(?<episode>\d)`,
 			pattern: `(?<_m0>S)(?<season>\d)|(?<_m1>-)(?<episode>\d)`,
-			sites:   []Site{{"season", []int{0}}, {"episode", []int{1}}},
+			sites:   []site{{"season", []int{0}}, {"episode", []int{1}}},
 			spells:  []string{"", "-"},
 		},
 	} {
-		got, err := Mark(tc.in, testNumbers)
+		got, err := markPattern(tc.in, testNumbers)
 		if err != nil {
 			t.Errorf("%s: %v", tc.in, err)
 			continue
@@ -172,7 +172,7 @@ func TestMarkRefuses(t *testing.T) {
 		`(?:a)(?-i:b)«x»(?<episode>\d)`:              "unsupported (? construct",
 		`(?:a)(?(x)b|c)«x»(?<episode>\d)`:            "unsupported (? construct",
 	} {
-		_, err := Mark(in, testNumbers)
+		_, err := markPattern(in, testNumbers)
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: err %v, want %q", in, err, want)
 		}

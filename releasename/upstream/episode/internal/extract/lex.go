@@ -238,7 +238,7 @@ func regular(s string) (value string, consumed int, err error) {
 // returns the value and the bytes consumed, the closing quote included.
 func char(s string) (value string, consumed int, err error) {
 	var b strings.Builder
-	n := 0
+	var n int
 	if strings.HasPrefix(s, `\`) {
 		if n, err = escape(&b, s[1:]); err != nil {
 			return "", 0, err

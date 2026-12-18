@@ -21,16 +21,17 @@ const (
 	slotClose = '»'
 )
 
-// Marked is one report pattern with its marker slots made capture groups.
-type Marked struct {
+// markedPattern is one report pattern with its marker slots made capture
+// groups.
+type markedPattern struct {
 	Pattern string   // the donor pattern with each slot wrapped as (?<_m<N>>...)
-	Sites   []Site   // each numeric group occurrence with a slot before it, in pattern order
+	Sites   []site   // each numeric group occurrence with a slot before it, in pattern order
 	Spells  []string // per slot N, the marker runes it writes as literals: '-', '[', '#', '~'
 }
 
-// Site is one numeric group occurrence and its slot chain, nearest slot
+// site is one numeric group occurrence and its slot chain, nearest slot
 // first.
-type Site struct {
+type site struct {
 	Group string
 	Chain []int
 }
@@ -55,56 +56,56 @@ func ParseMarkers(src []byte) (map[string]string, error) {
 	return out, sc.Err()
 }
 
-// Mark turns an annotated pattern into its marked pattern and the slot
+// markPattern turns an annotated pattern into its marked pattern and the slot
 // chains of the numeric groups in numbers. It fails on a donor construct
 // scan refuses, on a slot edge inside a donor token, on a slot checkSlot
 // refuses or that is in no site's chain, and on a numeric group inside an
 // assertion or a group of its own name. The caller passes only patterns
 // compiled without IgnorePatternWhitespace.
-func Mark(annotated string, numbers []string) (Marked, error) {
+func markPattern(annotated string, numbers []string) (markedPattern, error) {
 	plain, edges, err := stripSlots(annotated)
 	if err != nil {
-		return Marked{}, err
+		return markedPattern{}, err
 	}
 	donor, err := scan(plain)
 	if err != nil {
-		return Marked{}, err
+		return markedPattern{}, err
 	}
 	toks, err := withSlots(donor, edges, len(plain))
 	if err != nil {
-		return Marked{}, err
+		return markedPattern{}, err
 	}
 	slots, err := structure(toks)
 	if err != nil {
-		return Marked{}, err
+		return markedPattern{}, err
 	}
 	out, err := wrapSlots(toks)
 	if err != nil {
-		return Marked{}, err
+		return markedPattern{}, err
 	}
 	out.Sites, err = sites(toks, numbers, slots)
 	return out, err
 }
 
 // wrapSlots writes the marked pattern and checks each slot.
-func wrapSlots(toks []tok) (Marked, error) {
-	var out Marked
+func wrapSlots(toks []tok) (markedPattern, error) {
+	var out markedPattern
 	var b strings.Builder
 	for k, t := range toks {
 		next := k+1 < len(toks) && toks[k+1].quant
 		switch t.text {
 		case string(slotOpen):
 			if next {
-				return Marked{}, fmt.Errorf("byte %d: slot starts with a quantifier", t.at)
+				return markedPattern{}, fmt.Errorf("byte %d: slot starts with a quantifier", t.at)
 			}
 			fmt.Fprintf(&b, "(?<_m%d>", t.slot)
 		case string(slotClose):
 			spells, err := checkSlot(toks, t.pair, k)
 			if err != nil {
-				return Marked{}, fmt.Errorf("slot %d: %w", t.slot, err)
+				return markedPattern{}, fmt.Errorf("slot %d: %w", t.slot, err)
 			}
 			if next {
-				return Marked{}, fmt.Errorf("slot %d: a quantifier follows it", t.slot)
+				return markedPattern{}, fmt.Errorf("slot %d: a quantifier follows it", t.slot)
 			}
 			out.Spells = append(out.Spells, spells)
 			b.WriteString(")")
@@ -213,9 +214,9 @@ func structure(toks []tok) (int, error) {
 // on a numeric group inside an assertion, whose capture can share its end
 // with another occurrence's, or inside a group of its own name, whose
 // captures share its start; and on a slot in no site's chain.
-func sites(toks []tok, numbers []string, slots int) ([]Site, error) {
+func sites(toks []tok, numbers []string, slots int) ([]site, error) {
 	used := make([]bool, slots)
-	var out []Site
+	var out []site
 	for k := range toks {
 		t := &toks[k]
 		name := t.groupName()
@@ -232,7 +233,7 @@ func sites(toks []tok, numbers []string, slots int) ([]Site, error) {
 			for _, n := range chain {
 				used[n] = true
 			}
-			out = append(out, Site{Group: name, Chain: chain})
+			out = append(out, site{Group: name, Chain: chain})
 		}
 	}
 	if i := slices.Index(used, false); i >= 0 {

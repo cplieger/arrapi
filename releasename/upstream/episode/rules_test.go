@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -270,7 +271,8 @@ func TestDonorManifest(t *testing.T) {
 }
 
 // checkManifest checks one donor folder: its commit, its repository, and
-// that it lists exactly the folder's donor files with their sha256.
+// that it lists exactly the folder's donor files with their sha256, each at
+// a repository path that names it.
 func checkManifest(t *testing.T, folder string) {
 	t.Helper()
 	m := readManifest(t, folder)
@@ -293,6 +295,9 @@ func checkManifest(t *testing.T, folder string) {
 		t.Errorf("%s: donor files %v, manifest lists %v", folder, donors, listed)
 	}
 	for n, f := range m.Files {
+		if path.Base(f.Path) != n {
+			t.Errorf("%s/%s: manifest path %q names another file", folder, n, f.Path)
+		}
 		b, err := os.ReadFile(filepath.Join("testdata", folder, n))
 		if err != nil {
 			t.Errorf("%s: %v", folder, err)
@@ -352,6 +357,10 @@ func TestTablesCompile(t *testing.T) {
 		}
 	}
 }
+
+// unreportedGroups are groups a set's rules hold that are no fact: sep is the
+// date separator a backreference repeats.
+var unreportedGroups = map[string]bool{"sep": true}
 
 // TestReportedGroups pins that every named group in a set's rules is either
 // a Capture or listed as unreported.
