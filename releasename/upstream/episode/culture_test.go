@@ -25,9 +25,10 @@ var (
 	cultureHeader  = flag.String("culture-header", "", "the recording facts, written as culture.tsv's first line")
 )
 
-// cultureSets are the sets whose recorded culture answers certify a rune;
-// a rune is certified only when every one of them reads it as plain text.
-var cultureSets = []string{"sonarr-v4", "sonarr-v5"}
+// cultureSets are the sets whose recorded culture answers certify a rune,
+// each with the Sonarr build its recording must come from; a rune is
+// certified only when every one of them reads it as plain text.
+var cultureSets = map[string]string{"sonarr-v4": "4.0.20.3014", "sonarr-v5": "5.0.0.3119"}
 
 const (
 	cultureNeedle = "special"
@@ -158,9 +159,9 @@ func TestCultureRecord(t *testing.T) {
 	if !sc.Scan() {
 		t.Fatal("no answers")
 	}
-	version, ok := strings.CutPrefix(sc.Text(), "#version ")
-	if !ok || !strings.HasPrefix(version, strings.TrimPrefix(set, "sonarr-v")+".") || !strings.Contains(*cultureHeader, "Sonarr "+version+" ") {
-		t.Fatalf("answers of %q: the set %s and the header must name that Sonarr version", sc.Text(), set)
+	build, known := cultureSets[set]
+	if !known || sc.Text() != "#version "+build || !strings.HasPrefix(*cultureHeader, "Sonarr "+build+" ") {
+		t.Fatalf("answers of %q: set %s records Sonarr %q, and the header must name it", sc.Text(), set, build)
 	}
 	names := cultureNames()
 	got := make([]byte, 0, len(names))
@@ -216,6 +217,9 @@ func readCulture(t *testing.T, set string) map[rune]string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !bytes.HasPrefix(b, []byte("# Sonarr "+cultureSets[set]+" ")) {
+		t.Fatalf("%s culture.tsv is not a recording of Sonarr %s", set, cultureSets[set])
+	}
 	out := map[rune]string{}
 	for i, l := range strings.Split(strings.TrimSuffix(string(b), "\n"), "\n") {
 		if strings.HasPrefix(l, "#") {
@@ -247,7 +251,7 @@ func readCulture(t *testing.T, set string) map[rune]string {
 // pack stays a season pack.
 func computeCulture(t *testing.T) []rune {
 	certified := map[rune]int{}
-	for _, set := range cultureSets {
+	for set := range cultureSets {
 		rec := readCulture(t, set)
 		for _, r := range cultureCandidates() {
 			got, ok := rec[r]

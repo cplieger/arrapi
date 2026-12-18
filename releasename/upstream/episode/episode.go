@@ -178,7 +178,7 @@ type Token struct {
 	Raw     string // the capture's working text
 	Number  Number // numeric captures only
 	Span    Span   // the capture in the name while its runes come from one interval of it (one-to-one substitutions such as 【 to [ keep it); rewritten otherwise
-	Marker  Span   // numbers only: the marker plus the number (S02, E.05, 1x05, x06 after another episode, Part - 2, [05, ~ 12); the number alone for the dash, bare and other forms
+	Marker  Span   // numbers only: the marker the rule read plus the number (S02, E.05, xE05, 1x05, x06 after another episode, Part#2, P02, [05, ~ 12); the number alone for the dash and bare forms
 	Capture Capture
 	Form    Form // numbers only
 }
@@ -190,7 +190,7 @@ type Number struct {
 	OK      bool // false: the decode does not read it as a number
 }
 
-// Form is how a number is written, read from the runes before it.
+// Form is how a number is written: what its rule read right before it.
 type Form uint8
 
 // The forms of a number.
@@ -199,12 +199,12 @@ const (
 	FormEPrefix                 // E05, EP05
 	FormWord                    // a word: Season 2, Episode 5, Part One, Vol.2
 	FormX                       // 1x05
-	FormDash                    // " - 05"
+	FormDash                    // after a dash or joining word the rule writes: " - 05", 01-12, "afl.3 en 4"
 	FormBracket                 // [05]
 	FormHash                    // #05
 	FormTilde                   // 01~12
-	FormBare                    // 05 after filler, or at the start
-	FormOther                   // any other prefix, such as the p of S01P02
+	FormBare                    // no marker: 05 after filler, at the start, or right after other text
+	FormOther                   // another one-letter prefix, such as the P of S01.P02
 )
 
 // Range is a first..last range as written, never expanded.

@@ -5,10 +5,7 @@ package episode
 
 import (
 	"errors"
-	"slices"
-	"strings"
 	"testing"
-	"unicode"
 )
 
 // TestContainsIgnoreCase pins the culture compare: the ASCII answer where
@@ -43,7 +40,7 @@ func TestContainsIgnoreCase(t *testing.T) {
 		{in: "Show \u1de4pecial"},       // a combining s joins the space before it
 		{in: "Show \u9032\u1de4pecial"}, // or the letter before it
 		{in: "Show \u9032\u0301 Special", want: true},
-		{in: "Show\t\u1de4pecial", refuse: true}, // after a control it starts its own grapheme
+		{in: "Show\t\u1de4pecial", refuse: true}, // after a control it joins nothing
 		{in: "Show \u2028\u1de4pecial", refuse: true},
 		{in: "\u1de4pecial", refuse: true},
 	} {
@@ -57,95 +54,43 @@ func TestContainsIgnoreCase(t *testing.T) {
 	}
 }
 
-// TestMarkerWords holds markerWords to the report rules: every word a rule
-// writes (outside group names, escapes and classes) is a marker word or one
-// of notMarkers, and every marker word but the [ex]{1,2} runs is in a rule.
-func TestMarkerWords(t *testing.T) {
-	// notMarkers are the rules' words that mark no number before it: a
-	// release flag, a word after the number (05 Bolum), the number itself
-	// (Part One), or a lookahead letter.
-	notMarkers := []string{
-		"b", "blm", "l", "m", "complete", "extras", "mkv", "ova", "ovd", "special", "sp", "subpack",
-		"v", "i", "p", "en", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+// TestDecide pins the decision over a number's slot captures, nearest
+// first: a letter run decides by the table, then a marker rune the slot
+// writes, then a dash it writes; a rune its slot does not write counts for
+// nothing. The number starts at rune 10.
+func TestDecide(t *testing.T) {
+	slot := func(text, spells string, at int) slotText {
+		return slotText{runes: []rune(text), spells: spells, at: at}
 	}
-	runs := []string{"ee", "xe", "xx", "ex"}
-	seen := map[string]bool{}
-	for _, p := range sonarrV4Table.reportTitle {
-		for _, w := range patternWords(p.expr) {
-			w = strings.ToLower(w)
-			seen[w] = true
-			if _, ok := markerWords[w]; !ok && !slices.Contains(notMarkers, w) {
-				t.Errorf("rule line %d writes %q: add it to markerWords or notMarkers", p.line, w)
-			}
+	for _, tc := range []struct {
+		name  string
+		caps  []slotText
+		form  Form
+		start int
+	}{
+		{"s", []slotText{slot("S", "", 9)}, FormSPrefix, 9},
+		{"e", []slotText{slot(".e", "", 8)}, FormEPrefix, 9},
+		{"ee", []slotText{slot("EE", "", 8)}, FormEPrefix, 8},
+		{"xe", []slotText{slot("xE", "", 8)}, FormEPrefix, 8},
+		{"ep", []slotText{slot("EP.", "", 7)}, FormEPrefix, 7},
+		{"last run", []slotText{slot("EP.EP", "", 5)}, FormEPrefix, 5},
+		{"x", []slotText{slot("x", "", 9)}, FormX, 9},
+		{"xx", []slotText{slot("xx", "", 8)}, FormX, 8},
+		{"ex", []slotText{slot("ex", "", 8)}, FormX, 8},
+		{"other letter", []slotText{slot("P", "", 9)}, FormOther, 9},
+		{"word", []slotText{slot("Part#", "#", 5)}, FormWord, 5},
+		{"joining word", []slotText{slot(" en ", "", 6)}, FormDash, 10},
+		{"outer letters", []slotText{slot(".", "-", 9), slot("Cap", "", 6)}, FormWord, 6},
+		{"letters before a symbol", []slotText{slot("#", "#", 9), slot("Episode ", "", 1)}, FormWord, 1},
+		{"symbol", []slotText{slot("-", "-", 9), slot(" [", "-[", 7)}, FormBracket, 8},
+		{"unwritten symbol", []slotText{slot(" #", "-", 8)}, FormBare, 10},
+		{"dash", []slotText{slot(" - ", "-", 7)}, FormDash, 10},
+		{"unwritten dash", []slotText{slot("-", "", 9)}, FormBare, 10},
+		{"filler", []slotText{slot(".", "-", 9)}, FormBare, 10},
+	} {
+		got := decide(tc.caps, 10)
+		if got.form != tc.form || got.start != tc.start {
+			t.Errorf("%s: form %v from %d, want %v from %d", tc.name, got.form, got.start, tc.form, tc.start)
 		}
 	}
-	for w := range markerWords {
-		if !seen[w] && !slices.Contains(runs, w) {
-			t.Errorf("marker word %q is in no report rule", w)
-		}
-	}
-	for _, w := range notMarkers {
-		if !seen[w] {
-			t.Errorf("not-marker %q is in no report rule", w)
-		}
-	}
-}
-
-// patternWords lists the letter runs a .NET pattern writes as literals.
-func patternWords(expr string) []string {
-	rs := []rune(expr)
-	var out []string
-	for i := 0; i < len(rs); {
-		switch {
-		case rs[i] == '\\':
-			i += escapeLen(rs[i:])
-		case rs[i] == '[':
-			i += classLen(rs[i:])
-		case strings.HasPrefix(string(rs[i:]), "(?<") && i+3 < len(rs) && rs[i+3] != '=' && rs[i+3] != '!':
-			i += strings.IndexRune(string(rs[i:]), '>') + 1
-		case unicode.IsLetter(rs[i]):
-			j := i
-			for j < len(rs) && unicode.IsLetter(rs[j]) {
-				j++
-			}
-			out = append(out, string(rs[i:j]))
-			i = j
-		default:
-			i++
-		}
-	}
-	return out
-}
-
-// escapeLen is the length of the escape at rs[0]: \k<name>, \p{Name},
-// \uXXXX, or a backslash and one rune.
-func escapeLen(rs []rune) int {
-	s := string(rs)
-	switch {
-	case strings.HasPrefix(s, `\k<`):
-		return len([]rune(s[:strings.IndexRune(s, '>')+1]))
-	case strings.HasPrefix(s, `\p{`), strings.HasPrefix(s, `\P{`):
-		return len([]rune(s[:strings.IndexRune(s, '}')+1]))
-	case strings.HasPrefix(s, `\u`):
-		return 6
-	}
-	return 2
-}
-
-// classLen is the length of the character class at rs[0], brackets included.
-func classLen(rs []rune) int {
-	j := 1
-	if j < len(rs) && rs[j] == '^' {
-		j++
-	}
-	if j < len(rs) && rs[j] == ']' {
-		j++
-	}
-	for j < len(rs) && rs[j] != ']' {
-		if rs[j] == '\\' {
-			j++
-		}
-		j++
-	}
-	return j + 1
 }

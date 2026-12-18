@@ -5,6 +5,7 @@ package extract
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"go/format"
 	"strconv"
@@ -16,9 +17,10 @@ type Shape uint8
 
 // The shapes a table field can take.
 const (
-	One     Shape = iota + 1 // one constructor: pattern{...}
-	Many                     // an array of constructors: []pattern{...}
-	Strings                  // a string array or dictionary keys: []string{...}
+	One        Shape = iota + 1 // one constructor: pattern{...}
+	Many                        // an array of constructors: []pattern{...}
+	ManyMarked                  // Many, each pattern with its marker slots from Table.Markers
+	Strings                     // a string array or dictionary keys: []string{...}
 )
 
 // Field maps one donor declaration to one field of the Go table.
@@ -31,11 +33,13 @@ type Field struct {
 
 // Table is everything Render writes for one rule set.
 type Table struct {
-	Decls  map[string]map[string]Decl // file name -> Parse result
-	Var    string                     // the Go variable name
-	Commit string                     // the donor commit
-	Header []string                   // comment lines above the package clause, after the generated marker
-	Fields []Field
+	Decls   map[string]map[string]Decl // file name -> Parse result
+	Var     string                     // the Go variable name
+	Commit  string                     // the donor commit
+	Markers map[string]string          // donor pattern -> annotated pattern (ParseMarkers)
+	Numbers []string                   // the numeric groups whose slots Mark reads
+	Header  []string                   // comment lines above the package clause, after the generated marker
+	Fields  []Field
 }
 
 // Render returns the gofmt-formatted Go source of the table. It refuses a
@@ -55,7 +59,7 @@ func Render(t *Table) ([]byte, error) {
 			return nil, fmt.Errorf("%s declares no %s", f.File, f.Decl)
 		}
 		fmt.Fprintf(&b, "\t// %s %s (line %d)\n", f.File, f.Decl, d.Line)
-		lit, err := fieldLit(f.Shape, d)
+		lit, err := t.fieldLit(f.Shape, d)
 		if err != nil {
 			return nil, fmt.Errorf("%s %s: %w", f.File, f.Decl, err)
 		}
@@ -66,37 +70,64 @@ func Render(t *Table) ([]byte, error) {
 }
 
 // fieldLit renders one declaration in its field's shape.
-func fieldLit(shape Shape, d Decl) (string, error) {
+func (t *Table) fieldLit(shape Shape, d Decl) (string, error) {
 	switch {
 	case shape == One && len(d.Regexes) == 1 && d.Strings == nil:
-		lit, err := patternLit(d.Regexes[0])
+		lit, err := patternLit(d.Regexes[0], nil)
 		return "pattern" + lit, err
-	case shape == Many && len(d.Regexes) > 0 && d.Strings == nil:
-		lits := make([]string, len(d.Regexes))
-		for i, r := range d.Regexes {
-			lit, err := patternLit(r)
-			if err != nil {
-				return "", fmt.Errorf("line %d: %w", r.Line, err)
-			}
-			lits[i] = "\t\t" + lit + ",\n"
-		}
-		return "[]pattern{\n" + strings.Join(lits, "") + "\t}", nil
+	case (shape == Many || shape == ManyMarked) && len(d.Regexes) > 0 && d.Strings == nil:
+		return t.patternsLit(shape == ManyMarked, d.Regexes)
 	case shape == Strings && d.Regexes == nil && len(d.Strings) > 0:
-		quoted := make([]string, len(d.Strings))
-		for i, s := range d.Strings {
-			quoted[i] = strconv.Quote(s)
-		}
-		return "[]string{" + strings.Join(quoted, ", ") + "}", nil
+		return stringsLit(d.Strings), nil
 	}
 	return "", fmt.Errorf("does not fit shape %d", shape)
 }
 
-func patternLit(r Regex) (string, error) {
+// patternsLit renders an array of constructors, each with its marker slots
+// when marked is set.
+func (t *Table) patternsLit(marked bool, rs []Regex) (string, error) {
+	var b strings.Builder
+	b.WriteString("[]pattern{\n")
+	for _, r := range rs {
+		var m *Marked
+		if marked {
+			var err error
+			if m, err = t.mark(r); err != nil {
+				return "", fmt.Errorf("line %d: %w", r.Line, err)
+			}
+		}
+		lit, err := patternLit(r, m)
+		if err != nil {
+			return "", fmt.Errorf("line %d: %w", r.Line, err)
+		}
+		b.WriteString("\t\t" + lit + ",\n")
+	}
+	b.WriteString("\t}")
+	return b.String(), nil
+}
+
+// mark reads r's entry in the annotation file.
+func (t *Table) mark(r Regex) (*Marked, error) {
+	if r.Replacement != nil {
+		return nil, errors.New("a marked pattern has a replacement template")
+	}
+	annotated, ok := t.Markers[r.Pattern]
+	if !ok {
+		return nil, errors.New("no entry in the markers file: annotate this pattern")
+	}
+	m, err := Mark(annotated, t.Numbers)
+	return &m, err
+}
+
+func patternLit(r Regex, m *Marked) (string, error) {
 	opts, err := goOptions(r.Options)
 	if err != nil {
 		return "", err
 	}
 	s := fmt.Sprintf("{line: %d, expr: %s", r.Line, goString(r.Pattern))
+	if m != nil && len(m.Spells) > 0 {
+		s += ", marked: " + goString(m.Pattern) + ", spells: " + stringsLit(m.Spells) + ", sites: " + strconv.Quote(m.Sites)
+	}
 	if opts != "" {
 		s += ", opts: " + opts
 	}
@@ -123,6 +154,14 @@ func goOptions(names []string) (string, error) {
 		}
 	}
 	return strings.Join(out, " | "), nil
+}
+
+func stringsLit(ss []string) string {
+	quoted := make([]string, len(ss))
+	for i, s := range ss {
+		quoted[i] = strconv.Quote(s)
+	}
+	return "[]string{" + strings.Join(quoted, ", ") + "}"
 }
 
 // goString prefers a raw string, which reads like the C# verbatim literal.

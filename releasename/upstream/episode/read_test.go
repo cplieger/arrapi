@@ -264,10 +264,33 @@ func TestReadSetBudget(t *testing.T) {
 	}
 }
 
+// TestReadLongNames reads long names near MaxNameLen, read and near misses,
+// with the production match timeout and set budget: none may run out of
+// time. The budgets are for the production build, so a race build skips it.
+func TestReadLongNames(t *testing.T) {
+	if raceDetector {
+		t.Skip("the race detector slows the engine past the production budgets")
+	}
+	for _, tc := range []struct {
+		name string
+		want Outcome
+	}{
+		{strings.Repeat("Show.Name.", 48) + "S01E05.720p", OutcomeRead},
+		{strings.Repeat("Show.Name.", 49) + "S01E", OutcomeNoReading},
+		{"[Grp] " + strings.Repeat("Show Name ", 48) + "- 05 [1080p]", OutcomeRead},
+		{"[Grp] " + strings.Repeat("Show Name ", 49) + "- 0", OutcomeNoReading},
+	} {
+		got := Read(t.Context(), SetSonarrV4, tc.name)
+		if got.Outcome != tc.want {
+			t.Errorf("%d bytes: outcome %v %v, want %v", len(tc.name), got.Outcome, got.Refusal, tc.want)
+		}
+	}
+}
+
 // TestMatchTimeout runs one engine call past its match timeout with no set
 // budget: the clock reports it as the budget.
 func TestMatchTimeout(t *testing.T) {
-	re, err := compile(pattern{expr: `^(a+)+$`}, time.Millisecond)
+	re, err := compile(&pattern{expr: `^(a+)+$`}, time.Millisecond)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -358,10 +381,10 @@ func TestReadUnknownSet(t *testing.T) {
 	}
 }
 
-// TestReadMarkers pins each number's marker on the chosen reading: the last
-// token of its lead with the filler after it, never reaching into the
-// previous capture. Names are oracle rows (S01.E.01, 01 ~ 12) or follow the
-// report rule line that chooses them.
+// TestReadMarkers pins each number's marker and form on the chosen reading,
+// as the rule's slots in testdata/markers.txt read them. Names are oracle
+// rows (S01.E.01, 01 ~ 12, afl.3 en 4) or follow the report rule line that
+// chooses them.
 func TestReadMarkers(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -392,6 +415,40 @@ func TestReadMarkers(t *testing.T) {
 		{"Show [01-02] [1080p] [ABCDEF12]", "02", CaptureAbsolute, 1, 9, FormDash},
 		{"Show.Name.Part:2.720p.HDTV.x264-Grp", "Part:2", CaptureEpisode, 0, 10, FormWord},
 		{"Show Name Episode . 12 720p", "Episode . 12", CaptureAbsolute, 0, 10, FormWord},
+		{"The Series (2020).2024-04-05.12.34.56", "2020", CaptureTitleYear, 0, 12, FormBare}, // line 67
+		{"The Series (2020).2024-04-05.12.34.56", "2024", CaptureAirYear, 0, 18, FormBare},
+		{"Show.2024.04.05.BonusS02E03", "S02", CaptureSeason, 0, 21, FormSPrefix}, // line 203
+		{"Show.2024.04.05.BonusS02E03", "E03", CaptureEpisode, 0, 24, FormEPrefix},
+		{"Show.Name.Part#2.720p.HDTV.x264-Grp", "Part#2", CaptureEpisode, 0, 10, FormWord}, // line 267: \W takes the #
+		{"Show / S1#05 [Group]", "05", CaptureEpisode, 0, 10, FormBare},                    // line 211: \W takes the #
+		{"Show / (S1[ 05) [Group]", "05", CaptureEpisode, 0, 12, FormBare},
+		{"Show / S1-05 [Group]", "05", CaptureEpisode, 0, 10, FormBare}, // \W takes the -, which no slot writes
+		{"Show / S1#05-06 of 10 [Group]", "06", CaptureEpisode, 1, 13, FormDash},
+		{"Show / S1#05-06 of 10 [Group]", "of 10", CaptureEpisodeCount, 0, 16, FormWord},
+		{"Show (S1#05) / Other (S2E01)", "05", CaptureEpisode, 0, 9, FormBare}, // line 299
+		{"Series T Se.3 afl.3 en 4", "Se.3", CaptureSeason, 0, 9, FormWord},    // line 402
+		{"Series T Se.3 afl.3 en 4", "afl.3", CaptureEpisode, 0, 14, FormWord},
+		{"Series T Se.3 afl.3 en 4", "4", CaptureEpisode, 1, 23, FormDash},
+		{"Show.S01ex05", "ex05", CaptureEpisode, 0, 8, FormX}, // line 223
+		{"Show.S01EE05.720p", "EE05", CaptureEpisode, 0, 8, FormEPrefix},
+		{"Show.S01xE05.720p", "xE05", CaptureEpisode, 0, 8, FormEPrefix},
+		{"Show.S01x05.720p.HDTV-Grp", "x05", CaptureEpisode, 0, 8, FormX},
+		{"Show.Name.S01e01-e02.720p", "e02", CaptureEpisode, 1, 17, FormEPrefix},
+		{"Show [HDTV][Cap.101-102]", "Cap.1", CaptureSeason, 0, 12, FormWord}, // line 357
+		{"Show [HDTV][Cap.101-102]", "1", CaptureSeason, 1, 20, FormDash},
+		{"Show.1x12345", "1", CaptureSeason, 0, 5, FormBare}, // line 311
+		{"Show.1x12345", "1x12345", CaptureEpisode, 0, 5, FormX},
+		{"Show.S01.P02.720p", "P02", CaptureSeasonPart, 0, 9, FormOther},           // line 243
+		{"Show Complete Series S01-03 720p", "03", CaptureSeason, 1, 25, FormDash}, // line 239
+		{"Show Complete Series S01-S03", "S03", CaptureSeason, 1, 25, FormSPrefix},
+		{"[Grp] Show - 01-02 [ABCDEF12]", "02", CaptureAbsolute, 1, 16, FormDash}, // line 131
+		{"Show.Part.One.HDTV", "Part.One", CaptureEpisode, 0, 5, FormWord},        // line 271
+		{"Show [Season 2]", "Season 2", CaptureSeason, 0, 6, FormWord},            // line 454
+		{"Show #123 720p", "123", CaptureAbsolute, 0, 6, FormBare},                // line 446: \W takes the #, which no slot writes
+		{"Show [01x05] [Group]", "01", CaptureSeason, 0, 6, FormBare},             // line 325: the [ encloses the pair
+		{"Show [01x05] [Group]", "01x05", CaptureEpisode, 0, 6, FormX},
+		{"Show [S01x05] [Group]", "S01", CaptureSeason, 0, 6, FormSPrefix},
+		{"Show [S01x05] [Group]", "x05", CaptureEpisode, 0, 9, FormX},
 	} {
 		t.Run(tc.marker, func(t *testing.T) {
 			_, rd := mustChoose(t, tc.name)
@@ -488,39 +545,50 @@ func TestReplaceAllCap(t *testing.T) {
 	}
 }
 
-// lateCancel is a context that reads as canceled from its second Err on, so
-// the check after an engine call sees the cancel and the one before it does
-// not.
-type lateCancel struct {
+// cancelAt is a context that reads as canceled from a given time on. The
+// engine calls below run past their match timeout, which is longer, so the
+// check before a call sees a live context and the check after it a canceled
+// one, however often either check reads Err.
+type cancelAt struct {
 	context.Context
-	calls int
+	at      time.Time
+	sawLive bool
 }
 
-func (c *lateCancel) Err() error {
-	c.calls++
-	if c.calls > 1 {
-		return context.Canceled
+func (c *cancelAt) Err() error {
+	if time.Now().Before(c.at) {
+		c.sawLive = true
+		return nil
 	}
-	return nil
+	return context.Canceled
 }
 
 // TestMatchTimeoutCanceled: a caller cancel seen after an engine call that
-// timed out reads as canceled, not as the budget, in matches and in first.
+// timed out reads as canceled, not as the budget: in first, in the first
+// call of matches, and in its call for the next match.
 func TestMatchTimeoutCanceled(t *testing.T) {
-	re, err := compile(pattern{expr: `^(a+)+$`}, time.Millisecond)
+	const timeout = 100 * time.Millisecond
+	re, err := compile(&pattern{expr: `b|(a+)+$`}, timeout)
 	if err != nil {
 		t.Fatal(err)
 	}
-	in := newText(strings.Repeat("a", 40) + "!")
+	stuck := newText(strings.Repeat("a", 40) + "!")
+	next := newText("b" + strings.Repeat("a", 40) + "!")
 	for name, call := range map[string]func(*clock) error{
-		"matches": func(c *clock) error { _, err := c.matches(re, in); return err },
-		"first":   func(c *clock) error { _, _, err := c.first(re, in); return err },
+		"first":         func(c *clock) error { _, _, err := c.first(re, stuck); return err },
+		"matches first": func(c *clock) error { _, err := c.matches(re, stuck); return err },
+		"matches next":  func(c *clock) error { _, err := c.matches(re, next); return err },
 	} {
 		t.Run(name, func(t *testing.T) {
 			if err := call(newClock(t.Context(), 0)); !errors.Is(err, errBudget) {
 				t.Fatalf("no cancel: err %v, want the engine's timeout as errBudget", err)
 			}
-			if err := call(newClock(&lateCancel{Context: t.Context()}, 0)); !errors.Is(err, errCanceled) {
+			ctx := &cancelAt{Context: t.Context(), at: time.Now().Add(timeout / 2)}
+			err := call(newClock(ctx, 0))
+			if !ctx.sawLive {
+				t.Fatal("the context was canceled before the engine call")
+			}
+			if !errors.Is(err, errCanceled) {
 				t.Errorf("late cancel: err %v, want errCanceled", err)
 			}
 		})

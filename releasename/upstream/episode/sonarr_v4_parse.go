@@ -49,18 +49,18 @@ func newV4Rules(timeout time.Duration) *v4Rules {
 		reportTitle:          mustCompileAll(t.reportTitle, timeout),
 		rejectHashed:         mustCompileAll(t.rejectHashed, timeout),
 		seasonFolder:         mustCompileAll(t.seasonFolder, timeout),
-		reversedTitle:        mustCompile(t.reversedTitle, timeout),
-		normalize:            mustCompile(t.normalize, timeout),
-		percent:              mustCompile(t.percent, timeout),
-		fileExtension:        mustCompile(t.fileExtension, timeout),
-		simpleTitle:          mustCompile(t.simpleTitle, timeout),
-		websitePrefix:        mustCompile(t.websitePrefix, timeout),
-		websitePostfix:       mustCompile(t.websitePostfix, timeout),
-		sixDigitAirDate:      mustCompile(t.sixDigitAirDate, timeout),
-		cleanTorrentSuffix:   mustCompile(t.cleanTorrentSuffix, timeout),
-		cleanQualityBrackets: mustCompile(t.cleanQualityBrackets, timeout),
-		yearInTitle:          mustCompile(t.yearInTitle, timeout),
-		requestInfo:          mustCompile(t.requestInfo, timeout),
+		reversedTitle:        mustCompile(&t.reversedTitle, timeout),
+		normalize:            mustCompile(&t.normalize, timeout),
+		percent:              mustCompile(&t.percent, timeout),
+		fileExtension:        mustCompile(&t.fileExtension, timeout),
+		simpleTitle:          mustCompile(&t.simpleTitle, timeout),
+		websitePrefix:        mustCompile(&t.websitePrefix, timeout),
+		websitePostfix:       mustCompile(&t.websitePostfix, timeout),
+		sixDigitAirDate:      mustCompile(&t.sixDigitAirDate, timeout),
+		cleanTorrentSuffix:   mustCompile(&t.cleanTorrentSuffix, timeout),
+		cleanQualityBrackets: mustCompile(&t.cleanQualityBrackets, timeout),
+		yearInTitle:          mustCompile(&t.yearInTitle, timeout),
+		requestInfo:          mustCompile(&t.requestInfo, timeout),
 		quality:              compileQuality(t, timeout),
 		numbers:              t.numbers,
 		extensions:           map[string]bool{".par2": true, ".nzb": true},
@@ -74,37 +74,47 @@ func newV4Rules(timeout time.Duration) *v4Rules {
 // read is ParseTitle: the rewrite steps, then every rule's decode.
 func (p sonarrV4) read(c *clock, name string) (SetReading, error) {
 	v := p.rules()
-	title := newText(name)
-	if ok, err := v.validateBeforeParsing(c, title); err != nil || !ok {
+	ts, ok, err := v.titles(c, name)
+	if err != nil || !ok {
 		return SetReading{Outcome: OutcomeNoReading}, err
+	}
+	return v.readRules(c, ts)
+}
+
+// titles runs ParseTitle's rewrite steps; ok false is Sonarr's null before
+// any rule runs.
+func (v *v4Rules) titles(c *clock, name string) (ts *titles, ok bool, err error) {
+	title := newText(name)
+	if ok, err = v.validateBeforeParsing(c, title); err != nil || !ok {
+		return nil, false, err
 	}
 	rev, err := c.isMatch(v.reversedTitle, title)
 	if err != nil {
-		return SetReading{}, err
+		return nil, false, err
 	}
 	if rev {
 		if title, err = v.reverseTitle(c, title); err != nil {
-			return SetReading{}, err
+			return nil, false, err
 		}
 	}
 	releaseTitle, err := v.removeFileExtension(c, title)
 	if err != nil {
-		return SetReading{}, err
+		return nil, false, err
 	}
 	releaseTitle = replaceRunes(replaceRunes(releaseTitle, '【', '['), '】', ']')
 	for _, re := range v.preSubstitution {
 		if releaseTitle, _, err = c.replace(re, releaseTitle); err != nil {
-			return SetReading{}, err
+			return nil, false, err
 		}
 	}
 	simple, err := v.simplify(c, releaseTitle)
 	if errors.Is(err, errThrow) {
-		return SetReading{Outcome: OutcomeNoReading}, nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return SetReading{}, err
+		return nil, false, err
 	}
-	return v.readRules(c, &titles{given: title, release: releaseTitle, simple: simple})
+	return &titles{given: title, release: releaseTitle, simple: simple}, true, nil
 }
 
 // reverseTitle is ParseTitle's reversed-name step: the name without its
@@ -277,7 +287,7 @@ func (v *v4Rules) reading(c *clock, i int, re *regex, ts *titles) (Reading, deco
 		return Reading{}, decoded{}, nil, err
 	}
 	r := Reading{
-		Rule: i, Line: re.line, Accepted: d.accepted, Captures: v.tokens(ts.simple, ms),
+		Rule: i, Line: re.line, Accepted: d.accepted, Captures: v.tokens(ts.simple, re, ms),
 		Title: textOf(seriesName), TitleKey: key,
 	}
 	if d.accepted {

@@ -66,25 +66,37 @@ func textOf(t text) Text {
 
 // tokens lists every reported capture of every match, match by match, in the
 // order groupCaptures names the groups.
-func (v *v4Rules) tokens(t text, ms []match) []Token {
+func (v *v4Rules) tokens(t text, re *regex, ms []match) []Token {
 	var out []Token
 	for _, m := range ms {
+		var seasons []numberMark
 		for _, gc := range groupCaptures {
 			for _, c := range captures(m, gc.name) {
-				tok := Token{
-					Capture: gc.capture,
-					Raw:     c.String(),
-					Span:    t.span(c.RuneIndex, c.RuneIndex+c.RuneLength),
-				}
+				i, j := c.RuneIndex, c.RuneIndex+c.RuneLength
+				tok := Token{Capture: gc.capture, Raw: c.String(), Span: t.span(i, j)}
 				if gc.number {
 					tok.Number = v.number(gc.capture, tok.Raw)
-					tok.Form, tok.Marker = form(t, m, gc.capture, c.RuneIndex, c.RuneIndex+c.RuneLength)
+					mk := re.numberMark(t, m, gc.capture, gc.name, i, seasons)
+					if gc.capture == CaptureSeason {
+						seasons = append(seasons, numberMark{form: mk.form, start: i, end: j})
+					}
+					tok.Form, tok.Marker = mk.form, t.span(mk.start, j)
 				}
 				out = append(out, tok)
 			}
 		}
 	}
 	return out
+}
+
+// numberMark reads the marker of the number at rune i of capture c (group
+// g); an x-form episode's marker starts at the bare season it follows.
+func (re *regex) numberMark(t text, m match, c Capture, g string, i int, seasons []numberMark) numberMark {
+	mk := re.marker(t, m, g, i)
+	if c == CaptureEpisode && mk.form == FormX {
+		mk = mk.afterSeason(seasons)
+	}
+	return mk
 }
 
 // number is how the decode reads one numeric capture: ParseNumber for an
@@ -108,113 +120,157 @@ func (v *v4Rules) number(c Capture, raw string) Number {
 	return Number{Int: n, OK: ok}
 }
 
-// markerWords maps each letter run the sets' report rules write before a
-// number to the form it gives the number. In [ex]{1,2}, e{1,2} and x{1,2}
-// runs the letter that abuts the number decides: 2xE05 is an E prefix, 2ex05
-// and 2xx05 are the x form. s marks a season only.
-var markerWords = map[string]Form{
-	"s": FormSPrefix,
-	"e": FormEPrefix, "ee": FormEPrefix, "xe": FormEPrefix, "ep": FormEPrefix,
-	"x": FormX, "xx": FormX, "ex": FormX,
-	"season": FormWord, "saison": FormWord, "series": FormWord, "stagione": FormWord, "temporada": FormWord,
-	"episode": FormWord, "episodio": FormWord, "part": FormWord, "vol": FormWord,
-	"se": FormWord, "afl": FormWord, "cap": FormWord, "of": FormWord,
+// numberMark is a number's form and where its marker starts, or, for a
+// season, where the season starts and ends.
+type numberMark struct {
+	form       Form
+	start, end int
 }
 
-// form reads how the number at runes [i, j) of match m is written, and its
-// marker span, from its lead: the runes the rule matched after its last
-// reported capture that ends at or before i (or after the match start). The
-// marker is the lead's last token, one marker symbol or a letter run, with
-// the filler after it.
-func form(t text, m match, c Capture, i, j int) (Form, Span) {
-	lo, season := leadStart(m, i, j)
-	rs := t.runes
-	k := i
-	for k > lo && isFiller(rs[k-1]) {
+// marker reads the form and marker start of the number at rune i of match m
+// (group g) from its rule's slots: the site of g whose nearest slot captured
+// up to i, then each further slot of its chain that captured up to where the
+// last one began. A slot outside a loop so joins only the loop's first
+// iteration. Of those captures, nearest first, the first holding a letter
+// decides; then the first holding a marker rune its slot writes ([, #, ~);
+// then a written dash. A number with none is bare.
+func (re *regex) marker(t text, m match, g string, i int) numberMark {
+	for _, s := range re.sites {
+		if s.group != g {
+			continue
+		}
+		var caps []slotText
+		for end, k := i, 0; k < len(s.chain); k++ {
+			sl := re.slots[s.chain[k]]
+			c, ok := captureEndingAt(m, sl.group, end)
+			if !ok {
+				break
+			}
+			caps = append(caps, slotText{runes: t.runes[c.RuneIndex:end], at: c.RuneIndex, spells: sl.spells})
+			end = c.RuneIndex
+		}
+		if len(caps) > 0 {
+			return decide(caps, i)
+		}
+	}
+	return numberMark{form: FormBare, start: i}
+}
+
+// slotText is one slot capture: its runes, where they start, and the marker
+// runes its slot writes.
+type slotText struct {
+	spells string
+	runes  []rune
+	at     int
+}
+
+func captureEndingAt(m match, group string, end int) (regexp2.Capture, bool) {
+	for _, c := range captures(m, group) {
+		if c.RuneIndex+c.RuneLength == end {
+			return c, true
+		}
+	}
+	return regexp2.Capture{}, false
+}
+
+func decide(caps []slotText, i int) numberMark {
+	if mk, ok := letterMark(caps, i); ok {
+		return mk
+	}
+	if mk, ok := symbolMark(caps); ok {
+		return mk
+	}
+	for _, c := range caps {
+		if slices.Contains(c.runes, '-') && strings.ContainsRune(c.spells, '-') {
+			return numberMark{form: FormDash, start: i}
+		}
+	}
+	return numberMark{form: FormBare, start: i}
+}
+
+// letterMark: the nearest capture holding a letter decides by its last run.
+func letterMark(caps []slotText, i int) (numberMark, bool) {
+	for _, c := range caps {
+		k := slices.IndexFunc(c.runes, unicode.IsLetter)
+		if k < 0 {
+			continue
+		}
+		f := runForm(lastRun(c.runes))
+		if f == FormDash {
+			return numberMark{form: f, start: i}, true
+		}
+		return numberMark{form: f, start: c.at + k}, true
+	}
+	return numberMark{}, false
+}
+
+// symbolMark: the nearest capture holding a marker rune its slot writes.
+func symbolMark(caps []slotText) (numberMark, bool) {
+	for _, c := range caps {
+		for _, sym := range []struct {
+			r rune
+			f Form
+		}{{'[', FormBracket}, {'#', FormHash}, {'~', FormTilde}} {
+			if k := slices.Index(c.runes, sym.r); k >= 0 && strings.ContainsRune(c.spells, sym.r) {
+				return numberMark{form: sym.f, start: c.at + k}, true
+			}
+		}
+	}
+	return numberMark{}, false
+}
+
+// lastRun is the last run of letters in rs, lower-cased.
+func lastRun(rs []rune) string {
+	j := len(rs)
+	for j > 0 && !unicode.IsLetter(rs[j-1]) {
+		j--
+	}
+	k := j
+	for k > 0 && unicode.IsLetter(rs[k-1]) {
 		k--
 	}
-	if k > lo {
-		if f, ok := symbolForm(rs[k-1]); ok {
-			return f, t.span(k-1, j)
-		}
-	}
-	l := k
-	for l > lo && unicode.IsLetter(rs[l-1]) {
-		l--
-	}
-	if f, ok := wordForm(strings.ToLower(string(rs[l:k])), c); ok {
-		if f == FormX && l == lo && season.RuneLength > 0 {
-			return f, t.span(season.RuneIndex, j)
-		}
-		return f, t.span(l, j)
-	}
-	return fillerForm(rs[k:i], i), t.span(i, j)
+	return strings.ToLower(string(rs[k:j]))
 }
 
-// leadStart is where the lead of the number at runes [i, j) of m starts: the
-// end of m's last reported capture that ends at or before i, or m's start.
-// season is that capture when it is a season.
-func leadStart(m match, i, j int) (lo int, season regexp2.Capture) {
-	lo = m.m.RuneIndex
-	for _, gc := range groupCaptures {
-		for _, k := range captures(m, gc.name) {
-			end := k.RuneIndex + k.RuneLength
-			if end > i || end <= lo || k.RuneIndex == i && end == j {
-				continue
-			}
-			lo, season = end, regexp2.Capture{}
-			if gc.capture == CaptureSeason {
-				season = k
-			}
-		}
-	}
-	return lo, season
-}
-
-// isFiller is a rune the rules allow between a marker and its number (the
-// separators, \W and \s): no letter, digit or marker symbol.
-func isFiller(r rune) bool {
-	_, symbol := symbolForm(r)
-	return !symbol && !unicode.IsLetter(r) && !unicode.IsDigit(r)
-}
-
-// wordForm is the form a letter-run marker gives a number of capture c.
-func wordForm(word string, c Capture) (Form, bool) {
-	f, ok := markerWords[word]
-	return f, ok && (f != FormSPrefix || c == CaptureSeason)
-}
-
-// symbolForm is the form after a marker symbol.
-func symbolForm(r rune) (Form, bool) {
-	switch r {
-	case '[':
-		return FormBracket, true
-	case '#':
-		return FormHash, true
-	case '~':
-		return FormTilde, true
-	}
-	return 0, false
-}
-
-// fillerForm is the form of a number at rune i whose lead ends in filler and
-// no marker.
-func fillerForm(filler []rune, i int) Form {
+// runForm is the form a slot's last letter run gives: the letter that ends
+// an e and x run decides between an E prefix and the x form (xE05, ex05);
+// "en" joins two numbers as a dash does.
+func runForm(run string) Form {
 	switch {
-	case slices.Contains(filler, '-'):
+	case run == "s":
+		return FormSPrefix
+	case run == "ep":
+		return FormEPrefix
+	case run == "en":
 		return FormDash
-	case i == 0 || len(filler) > 0:
-		return FormBare
+	case strings.Trim(run, "ex") == "" && run[len(run)-1] == 'e':
+		return FormEPrefix
+	case strings.Trim(run, "ex") == "":
+		return FormX
+	case len([]rune(run)) == 1:
+		return FormOther
 	}
-	return FormOther
+	return FormWord
+}
+
+// afterSeason starts an x form's marker at the season it follows when that
+// season has no marker of its own (1x05, 1xx05).
+func (mk numberMark) afterSeason(seasons []numberMark) numberMark {
+	for _, s := range seasons {
+		if s.end == mk.start && s.form == FormBare {
+			mk.start = s.start
+		}
+	}
+	return mk
 }
 
 // containsIgnoreCase is Sonarr's ContainsIgnoreCase (IndexOf with
-// InvariantCultureIgnoreCase) for a lower-case ASCII needle, answered with an
-// ASCII case-insensitive search. Sonarr's recorded answers (TestCultureTable)
-// show that search gives ICU's answer when every rune of t is printable ASCII
-// or in cultureRanges, no mark starts a grapheme and no match touches any
-// other rune; other text refuses the name.
+// InvariantCultureIgnoreCase) for the needle "special", the one the
+// recordings ask about, answered with an ASCII case-insensitive search.
+// Sonarr's recorded answers (TestCultureTable) show that search gives ICU's
+// answer when every rune of t is printable ASCII or in cultureRanges, no mark
+// stands alone and no match touches any other rune; other text refuses the
+// name.
 func containsIgnoreCase(t text, needle string) (bool, error) {
 	rs := t.runes
 	for i, r := range rs {
@@ -240,10 +296,10 @@ func containsIgnoreCase(t text, needle string) (bool, error) {
 	return found, nil
 }
 
-// loneMark reports a mark at rs[i] that starts its own grapheme: at the start
-// of the text or after a control (UAX #29 GB4, GB5). The recordings ask every
-// mark where it joins the rune before it; Sonarr reads a combining s after a
-// tab, U+000B, U+0085 or U+2028 as an s.
+// loneMark reports a mark at rs[i] with no rune before it to join: at the
+// start of the text or right after a control (UAX #29 GB4, GB5). The
+// recordings ask every mark after a rune it joins; Sonarr reads a combining s
+// after a tab, U+000B, U+0085 or U+2028 as an s.
 func loneMark(rs []rune, i int) bool {
 	return unicode.In(rs[i], unicode.M, unicode.Other_Grapheme_Extend) &&
 		(i == 0 || unicode.In(rs[i-1], unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp))

@@ -45,10 +45,12 @@ var v4Spec = tableSpec{
 		"The patterns, replacement templates and fixed arrays below are copied as",
 		"written from Sonarr's Parser.cs, QualityParser.cs and MediaFileExtensions.cs",
 		"(testdata/sonarr-v4, manifest.json) by the extraction in internal/extract.",
+		"Each report pattern's marked copy wraps the marker slots of",
+		"testdata/markers.txt as groups _m<N>.",
 	},
 	fields: []extract.Field{
 		{Go: "preSubstitution", File: "Parser.cs", Decl: "PreSubstitutionRegex", Shape: extract.Many},
-		{Go: "reportTitle", File: "Parser.cs", Decl: "ReportTitleRegex", Shape: extract.Many},
+		{Go: "reportTitle", File: "Parser.cs", Decl: "ReportTitleRegex", Shape: extract.ManyMarked},
 		{Go: "rejectHashed", File: "Parser.cs", Decl: "RejectHashedReleasesRegexes", Shape: extract.Many},
 		{Go: "seasonFolder", File: "Parser.cs", Decl: "SeasonFolderRegexes", Shape: extract.Many},
 		{Go: "reversedTitle", File: "Parser.cs", Decl: "ReversedTitleRegex", Shape: extract.One},
@@ -102,9 +104,38 @@ func readManifest(t *testing.T, set string) manifest {
 	return m
 }
 
-// TestRuleTables regenerates each set's table from its donor files and fails
-// on any byte difference; go test -run TestRuleTables -update rewrites it.
+// numberGroups are the numeric groups whose marker slots the tables carry.
+func numberGroups() []string {
+	var out []string
+	for _, gc := range groupCaptures {
+		if gc.number {
+			out = append(out, gc.name)
+		}
+	}
+	return out
+}
+
+// readMarkers reads testdata/markers.txt, the report patterns of every set
+// with their marker slots.
+func readMarkers(t *testing.T) map[string]string {
+	t.Helper()
+	src, err := os.ReadFile(filepath.Join("testdata", "markers.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := extract.ParseMarkers(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+// TestRuleTables regenerates each set's table from its donor files and the
+// markers file and fails on any byte difference; go test -run TestRuleTables
+// -update rewrites it. Every markers entry must be some set's report pattern.
 func TestRuleTables(t *testing.T) {
+	markers := readMarkers(t)
+	used := map[string]bool{}
 	for _, spec := range []tableSpec{v4Spec} {
 		t.Run(spec.set, func(t *testing.T) {
 			m := readManifest(t, spec.set)
@@ -121,8 +152,12 @@ func TestRuleTables(t *testing.T) {
 					t.Fatalf("%s: %v", f.File, err)
 				}
 			}
+			for _, r := range decls["Parser.cs"]["ReportTitleRegex"].Regexes {
+				used[r.Pattern] = true
+			}
 			got, err := extract.Render(&extract.Table{
 				Var: spec.goVar, Commit: m.Commit, Header: spec.header, Fields: spec.fields, Decls: decls,
+				Markers: markers, Numbers: numberGroups(),
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -141,6 +176,11 @@ func TestRuleTables(t *testing.T) {
 				t.Errorf("%s is stale: run go test -run TestRuleTables -update", spec.goFile)
 			}
 		})
+	}
+	for plain := range markers {
+		if !used[plain] {
+			t.Errorf("markers.txt annotates a pattern no set has: %s", plain)
+		}
 	}
 }
 
@@ -206,8 +246,9 @@ func allPatterns() []pattern { return tablePatterns(&sonarrV4Table) }
 // TestTablesCompile compiles every pattern and template of every set, so a
 // template naming a group its pattern lacks fails here and not at a read.
 func TestTablesCompile(t *testing.T) {
-	for _, p := range allPatterns() {
-		if _, err := compile(p, matchTimeout); err != nil {
+	ps := allPatterns()
+	for i := range ps {
+		if _, err := compile(&ps[i], matchTimeout); err != nil {
 			t.Errorf("%v", err)
 		}
 	}
@@ -221,7 +262,7 @@ func TestReportedGroups(t *testing.T) {
 		known[gc.name] = true
 	}
 	for _, p := range sonarrV4Table.reportTitle {
-		r := mustCompile(p, matchTimeout)
+		r := mustCompile(&pattern{expr: p.expr, opts: p.opts}, matchTimeout)
 		for _, name := range r.re.GetGroupNames() {
 			if name == "" || (name[0] >= '0' && name[0] <= '9') {
 				continue

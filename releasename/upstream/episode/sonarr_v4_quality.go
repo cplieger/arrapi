@@ -21,16 +21,16 @@ type qualityRules struct {
 
 func compileQuality(t *table, timeout time.Duration) qualityRules {
 	return qualityRules{
-		version:       mustCompile(t.qualityVersion, timeout),
-		rawHD:         mustCompile(t.qualityRawHD, timeout),
-		source:        mustCompile(t.qualitySource, timeout),
-		resolution:    mustCompile(t.qualityResolution, timeout),
-		altResolution: mustCompile(t.qualityAltResolution, timeout),
-		codec:         mustCompile(t.qualityCodec, timeout),
-		otherSource:   mustCompile(t.qualityOtherSource, timeout),
-		animeBluray:   mustCompile(t.qualityAnimeBluray, timeout),
-		animeWebDL:    mustCompile(t.qualityAnimeWebDL, timeout),
-		remux:         mustCompile(t.qualityRemux, timeout),
+		version:       mustCompile(&t.qualityVersion, timeout),
+		rawHD:         mustCompile(&t.qualityRawHD, timeout),
+		source:        mustCompile(&t.qualitySource, timeout),
+		resolution:    mustCompile(&t.qualityResolution, timeout),
+		altResolution: mustCompile(&t.qualityAltResolution, timeout),
+		codec:         mustCompile(&t.qualityCodec, timeout),
+		otherSource:   mustCompile(&t.qualityOtherSource, timeout),
+		animeBluray:   mustCompile(&t.qualityAnimeBluray, timeout),
+		animeWebDL:    mustCompile(&t.qualityAnimeWebDL, timeout),
+		remux:         mustCompile(&t.qualityRemux, timeout),
 	}
 }
 

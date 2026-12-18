@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/dlclark/regexp2/v2"
@@ -25,10 +26,20 @@ const (
 // pattern is one Regex or RegexReplace constructor from a donor file.
 type pattern struct {
 	expr    string
-	repl    string // the replacement template, when replace is set
-	line    int    // donor line of the pattern literal
+	marked  string   // a report pattern with its marker slots as groups _m<N> (testdata/markers.txt); compiled in place of expr
+	repl    string   // the replacement template, when replace is set
+	spells  []string // per slot N, the marker runes ('-', '[', '#', '~') it writes as literals
+	sites   string   // each numeric group occurrence with a slot before it: "group:slot,slot ..." nearest slot first
+	line    int      // donor line of the pattern literal
 	opts    regexp2.RegexOptions
 	replace bool
+}
+
+// site is one occurrence of a numeric group with a slot before it: its
+// slots, nearest first.
+type site struct {
+	group string
+	chain []int
 }
 
 // table is one rule set's donor data, as the extraction test generates it.
@@ -51,11 +62,20 @@ type table struct {
 	qualityAnimeBluray, qualityAnimeWebDL, qualityRemux            pattern
 }
 
-// regex is a compiled pattern with its parsed replacement template.
+// regex is a compiled pattern with its parsed replacement template and its
+// marker slots.
 type regex struct {
-	re   *regexp2.Regexp
-	tmpl []piece
-	line int
+	re    *regexp2.Regexp
+	tmpl  []piece
+	slots []slot
+	sites []site
+	line  int
+}
+
+// slot is one marker slot of a marked pattern: its group and the marker
+// runes it writes.
+type slot struct {
+	group, spells string
 }
 
 // piece is one part of a replacement template: literal text, or a group.
@@ -64,13 +84,23 @@ type piece struct {
 	group int // the group number; -1 for a literal
 }
 
-func compile(p pattern, timeout time.Duration) (*regex, error) {
-	re, err := regexp2.Compile(p.expr, p.opts)
+func compile(p *pattern, timeout time.Duration) (*regex, error) {
+	expr := p.expr
+	if p.marked != "" {
+		expr = p.marked
+	}
+	re, err := regexp2.Compile(expr, p.opts)
 	if err != nil {
 		return nil, fmt.Errorf("line %d: %w", p.line, err)
 	}
 	re.MatchTimeout = timeout
 	r := &regex{re: re, line: p.line}
+	for n, spells := range p.spells {
+		r.slots = append(r.slots, slot{group: "_m" + strconv.Itoa(n), spells: spells})
+	}
+	if r.sites, err = parseSites(p.sites, len(r.slots)); err != nil {
+		return nil, fmt.Errorf("line %d: %w", p.line, err)
+	}
 	if p.replace {
 		if r.tmpl, err = parseTemplate(re, p.repl); err != nil {
 			return nil, fmt.Errorf("line %d: %w", p.line, err)
@@ -79,7 +109,7 @@ func compile(p pattern, timeout time.Duration) (*regex, error) {
 	return r, nil
 }
 
-func mustCompile(p pattern, timeout time.Duration) *regex {
+func mustCompile(p *pattern, timeout time.Duration) *regex {
 	r, err := compile(p, timeout)
 	if err != nil {
 		panic("episode: " + err.Error())
@@ -89,10 +119,31 @@ func mustCompile(p pattern, timeout time.Duration) *regex {
 
 func mustCompileAll(ps []pattern, timeout time.Duration) []*regex {
 	out := make([]*regex, len(ps))
-	for i, p := range ps {
-		out[i] = mustCompile(p, timeout)
+	for i := range ps {
+		out[i] = mustCompile(&ps[i], timeout)
 	}
 	return out
+}
+
+// parseSites reads a pattern's sites: "group:slot,slot", space-separated.
+func parseSites(s string, slots int) ([]site, error) {
+	var out []site
+	for _, f := range strings.Fields(s) {
+		group, chain, ok := strings.Cut(f, ":")
+		if !ok {
+			return nil, fmt.Errorf("site %q", f)
+		}
+		st := site{group: group}
+		for _, c := range strings.Split(chain, ",") {
+			n, err := strconv.Atoi(c)
+			if err != nil || n < 0 || n >= slots {
+				return nil, fmt.Errorf("site %q", f)
+			}
+			st.chain = append(st.chain, n)
+		}
+		out = append(out, st)
+	}
+	return out, nil
 }
 
 // parseTemplate reads a .NET replacement template that uses literal text,

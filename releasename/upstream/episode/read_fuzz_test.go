@@ -20,13 +20,17 @@ var spanSeeds = []string{
 	"Show S０１E０２ 1080p",
 	"【Grp】 Show - 05 【1080p】",
 	"Show.1x05x06.720p.HDTV-Grp",
+	"Show [01-02] [1080p] [ABCDEF12]",
+	"Series T Se.3 afl.3 en 4",
+	"Show [HDTV][Cap.101-102]",
 }
 
 // FuzzRead_spans: Read never panics; every given span lies inside the name
 // on rune boundaries and slices to its working text after the reader's
-// one-to-one substitutions; every number has a form and a marker, and a
-// given marker ends where its number does, with a prefix exactly when its
-// form has one; an absent span holds no text; at most one reading is chosen.
+// one-to-one substitutions; every number has a form and a marker; a given
+// marker is the number itself for the dash and bare forms and otherwise ends
+// where the number does and starts before it; an absent span holds no text;
+// at most one reading is chosen.
 func FuzzRead_spans(f *testing.F) {
 	for _, s := range spanSeeds {
 		f.Add(s)
@@ -90,17 +94,17 @@ func checkMarker(t *testing.T, name string, tok Token) {
 	if tok.Form == 0 || tok.Marker.Origin == OriginNone {
 		t.Fatalf("number %q: form %v, marker %+v", tok.Raw, tok.Form, tok.Marker)
 	}
+	alone := tok.Form == FormDash || tok.Form == FormBare
+	if alone && tok.Marker != tok.Span {
+		t.Fatalf("marker %+v form %v for number %+v", tok.Marker, tok.Form, tok.Span)
+	}
 	if tok.Marker.Origin != OriginGiven {
 		return
 	}
 	if tok.Marker.Start < 0 || tok.Marker.Start > tok.Marker.End || tok.Marker.End > len(name) || !utf8.ValidString(name[tok.Marker.Start:tok.Marker.End]) {
 		t.Fatalf("marker span %+v outside %q", tok.Marker, name)
 	}
-	if tok.Span.Origin != OriginGiven {
-		return
-	}
-	bare := tok.Form == FormDash || tok.Form == FormBare || tok.Form == FormOther
-	if tok.Marker.End != tok.Span.End || tok.Marker.Start > tok.Span.Start || bare != (tok.Marker.Start == tok.Span.Start) {
+	if !alone && tok.Span.Origin == OriginGiven && (tok.Marker.End != tok.Span.End || tok.Marker.Start >= tok.Span.Start) {
 		t.Fatalf("marker %+v form %v for number %+v", tok.Marker, tok.Form, tok.Span)
 	}
 }
