@@ -74,7 +74,7 @@ type Parsed struct {
 	// Source is the name's source; upstream.Parse states which label wins when
 	// the name carries several.
 	Source Source
-	// Cut is the cut tokens of the name's edition.
+	// Cut is the cut tokens of every edition label in the name.
 	Cut Cut
 }
 

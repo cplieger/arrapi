@@ -44,9 +44,21 @@ func Parse(name string, k releasename.Kind) releasename.Parsed {
 	// parser does; the group reads the name as written, since upstream's
 	// group lists spell underscores (Koten_Gars).
 	spaced := strings.TrimSpace(strings.ReplaceAll(name, "_", " "))
-	p := releasename.Parsed{Source: t.source(spaced), Group: t.group(name), Cut: table.CutOf(tables().edition(spaced))}
+	p := releasename.Parsed{Source: t.source(spaced), Group: t.group(name)}
+	for _, e := range tables().editions(spaced, groupStart(spaced, p.Group)) {
+		p.Cut |= table.CutOf(e)
+	}
 	p.Service = t.service(spaced, p.Group, p.Source)
 	return p
+}
+
+// groupStart is where the release group starts in s, or len(s) when none: an
+// edition word that is the group (x264-UNCUT) sets no cut.
+func groupStart(s, group string) int {
+	if i := strings.LastIndex(s, strings.ReplaceAll(group, "_", " ")); group != "" && i >= 0 {
+		return i
+	}
+	return len(s)
 }
 
 func clamp(name string) string {
@@ -62,7 +74,7 @@ func clamp(name string) string {
 
 // parseTables is every generated entry compiled once, per kind.
 type parseTables struct {
-	editions       *netregex.Regexp
+	edition        *netregex.Regexp
 	episode, movie kindTables
 }
 
@@ -101,7 +113,7 @@ var tables = sync.OnceValue(func() *parseTables {
 	for i := range symbolTable {
 		byID[symbolTable[i].ID] = &symbolTable[i]
 	}
-	t := &parseTables{editions: mustCompile(byID, "edition/movie")}
+	t := &parseTables{edition: mustCompile(byID, "edition/movie")}
 	t.episode = newKindTables(byID, releasename.Episode, false)
 	t.movie = newKindTables(byID, releasename.Movie, true)
 	return t
@@ -201,19 +213,25 @@ func compileFormat(f *table.Format) format {
 	return cf
 }
 
-// edition is the movie grammar's ParseEdition: ReportEditionRegex puts ^.+?
-// before EditionRegex, so the match starts after the first rune.
-func (t *parseTables) edition(s string) string {
+// editions are the movie grammar's EditionRegex matches in s from its second
+// rune that start before byte end. For a name on one line the first is
+// upstream's ParseEdition (ReportEditionRegex puts ^.+? before EditionRegex);
+// the cut reads them all, since a presentation word (IMAX, Remastered) can
+// come before a cut label.
+func (t *parseTables) editions(s string, end int) []string {
 	if s == "" {
-		return ""
+		return nil
 	}
 	_, w := utf8.DecodeRuneInString(s)
-	m := t.editions.Find(s, w)
-	if m == nil {
-		return ""
+	var out []string
+	for _, m := range t.edition.FindAll(s, w) {
+		if m[0] >= end {
+			break
+		}
+		e, _ := table.Group(t.edition, s, m, "edition")
+		out = append(out, strings.ReplaceAll(e, ".", " "))
 	}
-	e, _ := table.Group(t.editions, s, m, "edition")
-	return strings.ReplaceAll(e, ".", " ")
+	return out
 }
 
 // source is upstream's ParseQualityName reduced to the source a name states:
@@ -228,7 +246,7 @@ func (t *kindTables) source(s string) releasename.Source {
 		return releasename.RawHD
 	}
 	remux := t.remux.MatchString(s)
-	if all := t.sourceAll.FindAll(s); len(all) > 0 {
+	if all := t.sourceAll.FindAll(s, 0); len(all) > 0 {
 		switch src := groupSource(all[len(all)-1], t.sourceAt); {
 		case src == releasename.BluRay && remux:
 			return releasename.Remux
@@ -284,7 +302,7 @@ func (t *kindTables) group(s string) string {
 		exceptions[0], exceptions[1] = exceptions[1], exceptions[0]
 	}
 	for _, p := range exceptions {
-		if all := p.FindAll(s); len(all) > 0 {
+		if all := p.FindAll(s, 0); len(all) > 0 {
 			g, _ := table.Group(p, s, all[len(all)-1], "releasegroup")
 			return g
 		}

@@ -160,7 +160,7 @@ func (c oracleCase) matches(s string) string {
 	if c.port != nil {
 		all = c.port.findAll(s)
 	} else {
-		all = c.re.FindAll(s)
+		all = c.re.FindAll(s, 0)
 	}
 	parts := make([]string, 0, len(all))
 	for _, m := range all {
