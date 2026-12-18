@@ -24,7 +24,7 @@ type End struct {
 	Header    http.Header // EndAnswer: the answer's header
 	Kind      endKind
 	Code      int  // EndAnswer: the answer's status
-	Transient bool // EndTransport: httpclient.IsTransient of the error as the attempt met it, marked when its own bound expired
+	Transient bool // EndTransport: httpclient.IsTransient of the error as fail reads it, marked when its own bound expired
 	HopFailed bool // EndTransport: a header-less 301, 302, 303, 307 or 308 whose hop failed marked the detection stale; never set for an unanchored probe
 	Unsent    bool // EndNotSent, EndTransport: no request byte of the attempt was written
 }
@@ -70,7 +70,7 @@ const (
 // except an accepted body over its cap or one that does not decode. Sent is what the
 // call's retry budget charges, and is no proof that a request byte was written:
 // End.Unsent is that proof. Status, RetryAfter, Cause and CutJSON are read from the
-// answer or the error as the attempt met them, before any presentation: arrapi
+// answer as sent or from the error as fail reads it, before any presentation: arrapi
 // decides on them, never on Err.
 type Result struct {
 	Err        error
