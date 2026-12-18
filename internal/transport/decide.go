@@ -41,7 +41,7 @@ const (
 )
 
 // Verdict is what an attempt's outcome means for its call.
-type Verdict int
+type Verdict uint8
 
 // The verdicts.
 const (
@@ -57,7 +57,7 @@ const (
 )
 
 // Next is the attempt loop's step after one attempt, before the call's budget applies.
-type Next int
+type Next uint8
 
 // The steps.
 const (
@@ -74,12 +74,12 @@ const (
 // decides on them, never on Err.
 type Result struct {
 	Err        error
-	Path       string // the attempt's path as its errors carry it
+	Path       string        // the attempt's path as its errors carry it
+	SelfMark   uint64        // the epoch the attempt's own header-less answer stored at its admitted epoch; 0 otherwise
+	Status     int           // the status of the failure answer the attempt ended on, the one inside a version change included; 0 otherwise
+	RetryAfter time.Duration // the wait the attempt asked for, clamped to [0, httpclient.RetryAfterCap]: a failure answer's Retry-After, or a transport, body-read or redirect-refusal error's RetryAfterHint; 0 when none
 	Verdict    Verdict
 	Next       Next
-	SelfMark   uint64           // the epoch the attempt's own header-less answer stored at its admitted epoch; 0 otherwise
-	Status     int              // the status of the failure answer the attempt ended on, the one inside a version change included; 0 otherwise
-	RetryAfter time.Duration    // the wait the attempt asked for, clamped to [0, httpclient.RetryAfterCap]: a failure answer's Retry-After, or a transport, body-read or redirect-refusal error's RetryAfterHint; 0 when none
 	Cause      httpclient.Cause // httpclient.CauseOf of the attempt's transport or body-read error; CauseUnknown otherwise
 	Sent       bool             // the call's retry budget charges this attempt; false when arrapi refused it before, or could not build its request
 	CutJSON    bool             // an accepted answer whose media type, as sent, is JSON and whose JSON, as sent, does not parse
