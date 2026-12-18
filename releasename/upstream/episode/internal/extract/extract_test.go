@@ -141,3 +141,29 @@ func TestRender(t *testing.T) {
 		t.Errorf("output lacks %s:\n%s", want, out)
 	}
 }
+
+// TestRenderMarked writes a report pattern's marked copy with its sites, and
+// refuses one compiled with IgnorePatternWhitespace.
+func TestRenderMarked(t *testing.T) {
+	render := func(opts ...string) (string, error) {
+		out, err := Render(&Table{
+			Decls:   map[string]map[string]Decl{"P.cs": {"R": {Name: "R", Regexes: []Regex{{Pattern: `S(?<season>\d)`, Line: 3, Options: opts}}}}},
+			Var:     "tbl",
+			Commit:  "c0",
+			Markers: map[string]string{`S(?<season>\d)`: `«S»(?<season>\d)`},
+			Numbers: []string{"season"},
+			Fields:  []Field{{Go: "f", File: "P.cs", Decl: "R", Shape: ManyMarked}},
+		})
+		return string(out), err
+	}
+	out, err := render("IgnoreCase")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "marked: `(?<_m0>S)(?<season>\\d)`, spells: []string{\"\"}, sites: []site{{group: \"season\", chain: []int{0}}}"; !strings.Contains(out, want) {
+		t.Errorf("output lacks %s:\n%s", want, out)
+	}
+	if _, err := render("IgnorePatternWhitespace"); err == nil {
+		t.Error("a marked pattern with IgnorePatternWhitespace was accepted")
+	}
+}

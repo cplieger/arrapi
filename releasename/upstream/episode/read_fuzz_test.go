@@ -6,6 +6,7 @@ package episode
 import (
 	"strings"
 	"testing"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -91,7 +92,7 @@ var numeric = func() map[Capture]bool {
 
 func checkMarker(t *testing.T, name string, tok Token) {
 	t.Helper()
-	if tok.Form == 0 || tok.Marker.Origin == OriginNone {
+	if tok.Form < FormSPrefix || tok.Form > FormOther || tok.Marker.Origin == OriginNone {
 		t.Fatalf("number %q: form %v, marker %+v", tok.Raw, tok.Form, tok.Marker)
 	}
 	alone := tok.Form == FormDash || tok.Form == FormBare
@@ -107,6 +108,26 @@ func checkMarker(t *testing.T, name string, tok Token) {
 	if !alone && tok.Span.Origin == OriginGiven && (tok.Marker.End != tok.Span.End || tok.Marker.Start >= tok.Span.Start) {
 		t.Fatalf("marker %+v form %v for number %+v", tok.Marker, tok.Form, tok.Span)
 	}
+	if !alone && !markerStart(tok.Form, name[tok.Marker.Start:]) {
+		t.Fatalf("marker %q does not start as form %v reads", name[tok.Marker.Start:tok.Marker.End], tok.Form)
+	}
+}
+
+// markerStart reports whether a marker's first rune is one its form reads:
+// the symbol, or a letter (an x form's may start at its bare season).
+func markerStart(f Form, s string) bool {
+	r, _ := utf8.DecodeRuneInString(s)
+	switch f {
+	case FormBracket:
+		return r == '[' || r == '【'
+	case FormHash:
+		return r == '#'
+	case FormTilde:
+		return r == '~'
+	case FormX:
+		return unicode.IsLetter(r) || unicode.IsDigit(r)
+	}
+	return unicode.IsLetter(r)
 }
 
 // TestSpanSeeds: every seed reads, so the fuzz target's checks run on them.

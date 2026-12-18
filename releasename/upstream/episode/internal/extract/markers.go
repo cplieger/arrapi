@@ -24,8 +24,15 @@ const (
 // Marked is one report pattern with its marker slots made capture groups.
 type Marked struct {
 	Pattern string   // the donor pattern with each slot wrapped as (?<_m<N>>...)
-	Sites   string   // each numeric group occurrence with a slot before it, in pattern order: "group:3,1 ..."
+	Sites   []Site   // each numeric group occurrence with a slot before it, in pattern order
 	Spells  []string // per slot N, the marker runes it writes as literals: '-', '[', '#', '~'
+}
+
+// Site is one numeric group occurrence and its slot chain, nearest slot
+// first.
+type Site struct {
+	Group string
+	Chain []int
 }
 
 // ParseMarkers reads an annotation file: one annotated pattern per line, #
@@ -49,13 +56,14 @@ func ParseMarkers(src []byte) (map[string]string, error) {
 }
 
 // Mark turns an annotated pattern into its marked pattern and site chains
-// for the numeric groups in numbers. It scans the donor pattern (the
-// annotated one without « and ») and refuses a slot edge inside a donor
-// token (a class, an escape, a quantifier); a slot that crosses a group
-// boundary or an alternation, takes or splits a quantifier, holds anything
-// but marker atoms (checkSlot), or is in no site's chain; and, anywhere, a
-// numbered backreference, an inline option or other unknown (? construct,
-// or a donor group name starting with _.
+// for the numeric groups in numbers. It lexes the donor pattern (the
+// annotated one without « and »), refusing every construct the lexer does
+// not model, and refuses a slot edge inside a donor token (a class, an
+// escape, a quantifier); a slot that crosses a group boundary or an
+// alternation, takes or splits a quantifier, holds anything but marker
+// atoms (checkSlot), or is in no site's chain; and, anywhere, a donor group
+// name starting with _ or a numeric group inside an assertion. The caller
+// passes only patterns compiled without IgnorePatternWhitespace.
 func Mark(annotated string, numbers []string) (Marked, error) {
 	plain, edges, err := stripSlots(annotated)
 	if err != nil {
@@ -64,14 +72,6 @@ func Mark(annotated string, numbers []string) (Marked, error) {
 	donor, err := scan(plain)
 	if err != nil {
 		return Marked{}, err
-	}
-	for _, t := range donor {
-		switch {
-		case strings.HasPrefix(t.text, "(?<_"):
-			return Marked{}, fmt.Errorf("byte %d: a donor group name starts with _", t.at)
-		case len(t.text) == 2 && t.text[0] == '\\' && t.text[1] >= '1' && t.text[1] <= '9':
-			return Marked{}, fmt.Errorf("byte %d: numbered backreference %s", t.at, t.text)
-		}
 	}
 	toks, err := withSlots(donor, edges, len(plain))
 	if err != nil {
@@ -168,32 +168,39 @@ func withSlots(donor []tok, edges []edge, end int) ([]tok, error) {
 	return out, nil
 }
 
-// sites lists each numeric group occurrence with a non-empty chain as
-// "group:slot,slot", nearest slot first, and fails on a slot in no chain.
-func sites(toks []tok, numbers []string, slots int) (string, error) {
+// sites lists each numeric group occurrence with a non-empty chain, and
+// fails on a numeric group inside an assertion, whose capture can share its
+// end with another occurrence's, or on a slot in no chain.
+func sites(toks []tok, numbers []string, slots int) ([]Site, error) {
 	used := make([]bool, slots)
-	var out []string
+	var out []Site
+	var looks []bool // per open group: it is or sits in an assertion
 	for k, t := range toks {
+		switch {
+		case t.open:
+			looks = append(looks, t.look || len(looks) > 0 && looks[len(looks)-1])
+		case t.text == ")" && len(looks) > 0:
+			looks = looks[:len(looks)-1]
+		}
 		name, ok := strings.CutPrefix(t.text, "(?<")
 		name, ok2 := strings.CutSuffix(name, ">")
 		if !ok || !ok2 || !slices.Contains(numbers, name) {
 			continue
 		}
-		chain := chainBack(toks, k)
-		if len(chain) == 0 {
-			continue
+		if looks[len(looks)-1] {
+			return nil, fmt.Errorf("byte %d: numeric group %s inside an assertion", t.at, name)
 		}
-		nums := make([]string, len(chain))
-		for i, n := range chain {
-			used[n] = true
-			nums[i] = strconv.Itoa(n)
+		if chain := chainBack(toks, k); len(chain) > 0 {
+			for _, n := range chain {
+				used[n] = true
+			}
+			out = append(out, Site{Group: name, Chain: chain})
 		}
-		out = append(out, name+":"+strings.Join(nums, ","))
 	}
 	if i := slices.Index(used, false); i >= 0 {
-		return "", fmt.Errorf("slot %d is in no site's chain", i)
+		return nil, fmt.Errorf("slot %d is in no site's chain", i)
 	}
-	return strings.Join(out, " "), nil
+	return out, nil
 }
 
 // chainBack reads the slot chain of the group opening at toks[k] back from
@@ -230,12 +237,25 @@ func slotNumber(toks []tok, j int) int {
 // tok is one lexical token of a pattern.
 type tok struct {
 	text    string
-	writes  []rune // the marker runes ('-', '[', '#', '~') it writes as a literal
-	at      int    // byte offset
-	open    bool   // a group opening
-	look    bool   // an assertion's opening
-	negated bool   // a negated class
-	quant   bool   // a quantifier
+	class   []member // a class's members
+	writes  []rune   // the marker runes ('-', '[', '#', '~') it names as literals
+	at      int      // byte offset
+	min     int      // a quantifier's least count
+	open    bool     // a group opening
+	look    bool     // an assertion's opening
+	negated bool     // a negated class
+	quant   bool     // a quantifier
+}
+
+// member is one class member: the runes lo to hi, or a shorthand class
+// (d, D, w, W, s, S) when short is set.
+type member struct {
+	lo, hi rune
+	short  byte
+}
+
+func (m member) letter() bool {
+	return m.short == 0 && isLetter(m.lo) && isLetter(m.hi) && (m.lo|0x20 == m.lo) == (m.hi|0x20 == m.hi)
 }
 
 // checkSlot checks a slot's tokens and returns the marker runes it writes.
@@ -262,7 +282,7 @@ func checkSlot(toks []tok) (string, error) {
 			return "", err
 		}
 		spells = append(spells, t.writes...)
-		letter = letter || t.letters()
+		letter = letter || t.letters(false)
 	}
 	switch {
 	case len(groups) != 0:
@@ -310,37 +330,43 @@ func (t tok) slotAtom(toks []tok, k int) error {
 		return fmt.Errorf("holds %s", t.text)
 	case t.text == `\W` && !besideLetter(toks, k):
 		return errors.New(`holds a \W with no letter of its branch beside it`)
-	case strings.Contains(t.text, `\W`) && strings.ContainsAny(string(t.writes), "[#~"):
+	case slices.ContainsFunc(t.class, func(m member) bool { return m.short == 'W' }) && strings.ContainsAny(string(t.writes), "[#~"):
 		return fmt.Errorf(`holds %s, whose \W can take a marker rune it writes`, t.text)
 	}
 	return nil
 }
 
-// besideLetter reports whether the \W at toks[k] sits beside a letter of
-// its branch: a letter, or a group of letters only, right before it, or a
-// letter or letter class right after it that no optional quantifier follows.
+// besideLetter reports whether the \W at toks[k] sits beside a letter its
+// branch always consumes: a letter, or a group whose every branch is
+// letters, right before it, or a letter or letters-only class right after it
+// that no optional quantifier follows.
 func besideLetter(toks []tok, k int) bool {
-	if k > 0 && (isLetter(toks[k-1].text) || letterGroupBefore(toks, k)) {
+	if k > 0 && (toks[k-1].letter() || letterGroupBefore(toks, k)) {
 		return true
 	}
 	j := k + 1
 	if j < len(toks) && toks[j].quant {
 		j++
 	}
-	return j < len(toks) && toks[j].letters() && (j+1 >= len(toks) || !optional(toks[j+1]))
+	return j < len(toks) && toks[j].letters(true) && (j+1 >= len(toks) || !toks[j+1].optional())
 }
 
-// letterGroupBefore reports a group of letter literals and | ending right
-// before toks[k], as (?:Part|Vol) before \W.
+// letterGroupBefore reports a group ending right before toks[k] whose every
+// branch is one or more letter literals, as (?:Part|Vol) before \W.
 func letterGroupBefore(toks []tok, k int) bool {
 	if toks[k-1].text != ")" {
 		return false
 	}
+	empty := true // the branch read so far holds no letter
 	for j := k - 2; j >= 0; j-- {
 		switch {
 		case toks[j].open:
-			return j < k-2 && !toks[j].look
-		case !isLetter(toks[j].text) && toks[j].text != "|":
+			return !empty && !toks[j].look
+		case toks[j].text == "|" && !empty:
+			empty = true
+		case toks[j].letter():
+			empty = false
+		default:
 			return false
 		}
 	}
@@ -348,9 +374,7 @@ func letterGroupBefore(toks []tok, k int) bool {
 }
 
 // optional reports a quantifier that allows zero repetitions.
-func optional(t tok) bool {
-	return t.quant && (t.text[0] == '?' || t.text[0] == '*' || strings.HasPrefix(t.text, "{0"))
-}
+func (t tok) optional() bool { return t.quant && t.min == 0 }
 
 // gap reports a token a chain steps over: a group opening that is not an
 // assertion or a named group, or a ) that no quantifier follows.
@@ -368,68 +392,52 @@ func (t tok) gap(toks []tok, j int) bool {
 // that is no letter, \s or \W, or a class of them.
 func (t tok) atom() bool {
 	switch {
-	case t.text[0] == '[':
-		return !t.negated && classAtoms(t.text)
+	case t.class != nil:
+		return !t.negated && !slices.ContainsFunc(t.class, func(m member) bool {
+			switch {
+			case m.short != 0:
+				return m.short != 's' && m.short != 'W'
+			case m.lo != m.hi:
+				return !m.letter()
+			}
+			return !markerAtom(m.lo)
+		})
 	case t.text == `\s` || t.text == `\W`:
 		return true
 	case len(t.text) == 2 && t.text[0] == '\\':
-		return markerAtom(rune(t.text[1])) && !isLetter(t.text[1:])
+		return markerAtom(rune(t.text[1])) && !isLetter(rune(t.text[1]))
 	}
 	return len(t.text) == 1 && t.text != "." && markerAtom(rune(t.text[0]))
 }
 
-// letters reports a letter literal or a class with a letter member.
-func (t tok) letters() bool {
-	if t.text[0] != '[' {
-		return isLetter(t.text)
+// letter reports a letter literal.
+func (t tok) letter() bool { return len(t.text) == 1 && isLetter(rune(t.text[0])) }
+
+// letters reports a letter literal or a class with a letter member; with
+// only set, a class whose every member is a letter or a range of them.
+func (t tok) letters(only bool) bool {
+	if t.class == nil {
+		return t.letter()
 	}
-	rs := []rune(t.text[1 : len(t.text)-1])
-	for k := 0; k < len(rs); k++ {
-		if rs[k] == '\\' {
-			k++
-			continue
-		}
-		if isLetter(string(rs[k])) {
-			return true
-		}
+	if t.negated {
+		return false
 	}
-	return false
+	if only {
+		return !slices.ContainsFunc(t.class, func(m member) bool { return !m.letter() })
+	}
+	return slices.ContainsFunc(t.class, member.letter)
 }
 
-// isLetter reports a one-rune ASCII letter.
-func isLetter(s string) bool {
-	return len(s) == 1 && ('a' <= s[0]|0x20 && s[0]|0x20 <= 'z')
-}
+// isLetter reports an ASCII letter.
+func isLetter(r rune) bool { return 'a' <= r|0x20 && r|0x20 <= 'z' }
 
 func markerAtom(r rune) bool {
-	return isLetter(string(r)) || strings.ContainsRune("-[]#~_.() ", r)
-}
-
-// classAtoms reports a class whose members are marker atoms, \s, \W, an
-// escaped marker rune, or a range of letters.
-func classAtoms(class string) bool {
-	rs := []rune(class[1 : len(class)-1])
-	for k := 0; k < len(rs); k++ {
-		switch {
-		case rs[k] == '\\' && k+1 < len(rs):
-			k++
-			if rs[k] != 's' && rs[k] != 'W' && (!markerAtom(rs[k]) || isLetter(string(rs[k]))) {
-				return false
-			}
-		case k+2 < len(rs) && rs[k+1] == '-':
-			if !isLetter(string(rs[k])) || !isLetter(string(rs[k+2])) || rs[k]|0x20 > rs[k+2]|0x20 {
-				return false
-			}
-			k += 2
-		case !markerAtom(rs[k]):
-			return false
-		}
-	}
-	return true
+	return isLetter(r) || strings.ContainsRune("-[]#~_.() ", r)
 }
 
 // scan splits a pattern into tokens: escapes, classes, group openings, ),
-// |, quantifiers, and single runes.
+// |, quantifiers, and single runes. It refuses every construct it does not
+// model, so no slot edge or check reads a token it misjudges.
 func scan(s string) ([]tok, error) {
 	var out []tok
 	for i := 0; i < len(s); {
@@ -443,24 +451,25 @@ func scan(s string) ([]tok, error) {
 	return out, nil
 }
 
-// scanTok reads the token at s[i].
 func scanTok(s string, i int) (tok, error) {
 	r, size := utf8.DecodeRuneInString(s[i:])
 	switch {
 	case r == '\\':
-		return scanEscape(s, i)
+		text, lit, err := regexEscape(s[i:], false)
+		t := tok{at: i, text: text}
+		if lit != 0 && strings.ContainsRune(`-[#~`, lit) {
+			t.writes = []rune{lit}
+		}
+		return t, err
 	case r == '[':
 		return scanClass(s, i)
 	case r == '(':
 		opening, err := groupOpening(s[i:])
 		look := slices.Contains([]string{"(?=", "(?!", "(?<=", "(?<!"}, opening)
 		return tok{at: i, text: opening, open: true, look: look}, err
-	case quantifierStart(s[i:]):
-		n := max(size, quantifierLen(s[i:]))
-		if i+n < len(s) && s[i+n] == '?' {
-			n++
-		}
-		return tok{at: i, text: s[i : i+n], quant: true}, nil
+	}
+	if n, lo := quantifier(s[i:]); n > 0 {
+		return tok{at: i, text: s[i : i+n], quant: true, min: lo}, nil
 	}
 	t := tok{at: i, text: s[i : i+size]}
 	if strings.ContainsRune(`-#~`, r) {
@@ -469,36 +478,115 @@ func scanTok(s string, i int) (tok, error) {
 	return t, nil
 }
 
-// scanEscape reads the escape at s[i].
-func scanEscape(s string, i int) (tok, error) {
-	n, err := escapeSize(s[i:])
-	t := tok{at: i, text: s[i : i+n]}
-	if n == 2 && strings.ContainsRune(`-[#~`, rune(t.text[1])) {
-		t.writes = []rune{rune(t.text[1])}
+// regexEscape reads the escape at s[0] and, for an escape of one rune, that rune:
+// a shorthand class \d \D \w \W \s \S, \b or \B outside a class, \k<name>
+// outside a class, \uXXXX, or a backslash and an ASCII punctuation rune
+// other than _. Anything else is refused: a numbered backreference, \x, \p,
+// a control or octal escape, \b in a class (a backspace there).
+func regexEscape(s string, inClass bool) (text string, lit rune, err error) {
+	if len(s) < 2 {
+		return s, 0, errors.New("trailing \\")
 	}
-	return t, err
+	c := s[1]
+	switch {
+	case strings.IndexByte("dDwWsS", c) >= 0, !inClass && (c == 'b' || c == 'B'):
+		return s[:2], 0, nil
+	case c >= '0' && c <= '9':
+		return s[:2], 0, fmt.Errorf(`numbered backreference %s`, s[:2])
+	case c == 'k' && !inClass:
+		end := strings.IndexByte(s, '>')
+		if !strings.HasPrefix(s, `\k<`) || end < 4 {
+			return s[:2], 0, errors.New(`unsupported \k`)
+		}
+		ref := s[:end+1]
+		switch name := s[3:end]; {
+		case strings.Trim(name, "0123456789") == "":
+			return ref, 0, fmt.Errorf("numbered backreference %s", ref)
+		case !isLetter(rune(name[0])) || strings.TrimFunc(name, isNameRune) != "":
+			return ref, 0, fmt.Errorf("unsupported %s", ref)
+		}
+		return ref, 0, nil
+	case c == 'u':
+		if len(s) < 6 || strings.Trim(s[2:6], "0123456789abcdefABCDEF") != "" {
+			return s[:2], 0, errors.New(`\u takes four hex digits`)
+		}
+		n, _ := strconv.ParseUint(s[2:6], 16, 16)
+		return s[:6], rune(n), nil
+	case c < utf8.RuneSelf && c > ' ' && c != '_' && !isNameRune(rune(c)) && c != 0x7f:
+		return s[:2], rune(c), nil
+	}
+	_, n := utf8.DecodeRuneInString(s[1:])
+	return s[:1+n], 0, fmt.Errorf("unsupported escape %s", s[:1+n])
 }
 
-// scanClass reads the class at s[i].
+// scanClass reads the class at s[i]. As in .NET, a ] right after [ or [^ is
+// a member, and a - is a range only between two runes, never after a
+// shorthand class or before the closing ]. A [ inside (a subtraction, or a
+// rune .NET reads apart) and a shorthand class in a range are refused.
 func scanClass(s string, i int) (tok, error) {
-	n, err := classSize(s[i:])
-	if err != nil {
-		return tok{}, err
+	t := tok{at: i, negated: strings.HasPrefix(s[i+1:], "^")}
+	j := i + 1
+	if t.negated {
+		j++
 	}
-	t := tok{at: i, text: s[i : i+n]}
-	t.negated = strings.HasPrefix(t.text, "[^")
-	t.writes = classWrites(t.text)
+	for first := true; ; first = false {
+		if j >= len(s) {
+			return tok{}, errors.New("unclosed [")
+		}
+		if s[j] == ']' && !first {
+			break
+		}
+		m, n, err := classMember(s[j:])
+		if err != nil {
+			return tok{}, err
+		}
+		j += n
+		if m.short == 0 && j+1 < len(s) && s[j] == '-' && s[j+1] != ']' {
+			hi, n, err := classMember(s[j+1:])
+			switch {
+			case err != nil:
+				return tok{}, err
+			case hi.short != 0:
+				return tok{}, errors.New("a shorthand class in a range")
+			case hi.lo < m.lo:
+				return tok{}, errors.New("a reversed range")
+			}
+			m.hi = hi.lo
+			j += 1 + n
+		}
+		t.class = append(t.class, m)
+	}
+	t.text = s[i : j+1]
+	for _, m := range t.class {
+		if !t.negated && m.short == 0 && m.lo == m.hi && strings.ContainsRune(`-[#~`, m.lo) {
+			t.writes = append(t.writes, m.lo)
+		}
+	}
 	return t, nil
 }
 
-// quantifierStart reports a quantifier at the start of s.
-func quantifierStart(s string) bool {
-	return strings.ContainsRune("*+?", rune(s[0])) || quantifierLen(s) > 0
+// classMember reads one class member at s[0] and its length.
+func classMember(s string) (member, int, error) {
+	switch s[0] {
+	case '\\':
+		text, lit, err := regexEscape(s, true)
+		if err != nil {
+			return member{}, 0, err
+		}
+		if lit == 0 {
+			return member{short: text[1]}, len(text), nil
+		}
+		return member{lo: lit, hi: lit}, len(text), nil
+	case '[':
+		return member{}, 0, errors.New("a [ inside a class")
+	}
+	r, n := utf8.DecodeRuneInString(s)
+	return member{lo: r, hi: r}, n, nil
 }
 
 // groupOpening reads the group opening at s[0]: one of the constructs the
 // sets use. Anything else after (? is an error (an inline option, a
-// conditional, a comment, a balancing group).
+// conditional, a comment, a balancing group, a numbered group).
 func groupOpening(s string) (string, error) {
 	for _, p := range []string{"(?:", "(?=", "(?!", "(?<=", "(?<!", "(?>"} {
 		if strings.HasPrefix(s, p) {
@@ -509,95 +597,40 @@ func groupOpening(s string) (string, error) {
 		return "(", nil
 	}
 	end := strings.IndexByte(s, '>')
-	if strings.HasPrefix(s, "(?<") && end > 3 && strings.TrimFunc(s[3:end], isNameRune) == "" {
-		return s[:end+1], nil
-	}
-	return "", errors.New("unsupported (? construct")
-}
-
-// escapeSize is the length of the escape at s[0]: \uXXXX, \k<name>, or a
-// backslash and one rune.
-func escapeSize(s string) (int, error) {
 	switch {
-	case strings.HasPrefix(s, `\u`):
-		if len(s) < 6 {
-			return 0, errors.New(`short \u`)
-		}
-		return 6, nil
-	case strings.HasPrefix(s, `\k<`):
-		end := strings.IndexByte(s, '>')
-		if end < 0 {
-			return 0, errors.New(`unclosed \k<`)
-		}
-		return end + 1, nil
+	case !strings.HasPrefix(s, "(?<") || end < 4 || strings.TrimFunc(s[3:end], isNameRune) != "" || !isLetter(rune(s[3])) && s[3] != '_':
+		return "", errors.New("unsupported (? construct")
+	case s[3] == '_':
+		return "", errors.New("a donor group name starts with _")
 	}
-	_, n := utf8.DecodeRuneInString(s[1:])
-	if n == 0 {
-		return 0, errors.New("trailing \\")
-	}
-	return 1 + n, nil
+	return s[:end+1], nil
 }
 
-// classSize is the length of the class at s[0]; a ] right after [ or [^ is
-// a member, as in .NET.
-func classSize(s string) (int, error) {
-	i := 1
-	if strings.HasPrefix(s[i:], "^") {
-		i++
-	}
-	for first := true; i < len(s); first = false {
-		switch {
-		case s[i] == ']' && !first:
-			return i + 1, nil
-		case s[i] == '\\':
-			n, err := escapeSize(s[i:])
-			if err != nil {
-				return 0, err
-			}
-			i += n
-		default:
-			_, n := utf8.DecodeRuneInString(s[i:])
-			i += n
+// quantifier is the length and least count of the quantifier at the start
+// of s, lazy ? included, or 0 when s does not start with one: a { that
+// starts no {n}, {n,} or {n,m} is a literal in .NET.
+func quantifier(s string) (n, least int) {
+	switch s[0] {
+	case '?', '*':
+		n = 1
+	case '+':
+		n, least = 1, 1
+	case '{':
+		end := strings.IndexByte(s, '}')
+		if end < 2 {
+			return 0, 0
 		}
-	}
-	return 0, errors.New("unclosed [")
-}
-
-// classWrites returns the marker runes a class names as members: '[', '#',
-// '~', and '-' when it stands first, last or escaped rather than between two
-// members of a range.
-func classWrites(class string) []rune {
-	var out []rune
-	rs := []rune(strings.TrimPrefix(class[1:len(class)-1], "^"))
-	for k := 0; k < len(rs); k++ {
-		r := rs[k]
-		if r == '\\' && k+1 < len(rs) {
-			k++
-			if strings.ContainsRune(`-[#~`, rs[k]) {
-				out = append(out, rs[k])
-			}
-			continue
+		lo, hi, _ := strings.Cut(s[1:end], ",")
+		v, err := strconv.Atoi(lo)
+		if err != nil || strings.Trim(lo, "0123456789") != "" || strings.Trim(hi, "0123456789") != "" {
+			return 0, 0
 		}
-		switch {
-		case r == '-' && (k == 0 || k == len(rs)-1):
-			out = append(out, r)
-		case r == '[' || r == '#' || r == '~':
-			out = append(out, r)
-		}
+		n, least = end+1, v
+	default:
+		return 0, 0
 	}
-	return out
-}
-
-// quantifierLen is the length of the {n}, {n,} or {n,m} at the start of s,
-// or 0 when s does not start with one (.NET then reads { as a literal).
-func quantifierLen(s string) int {
-	end := strings.IndexByte(s, '}')
-	if !strings.HasPrefix(s, "{") || end < 2 {
-		return 0
+	if n < len(s) && s[n] == '?' {
+		n++
 	}
-	lo, hi, _ := strings.Cut(s[1:end], ",")
-	if lo == "" || strings.Trim(lo, "0123456789") != "" || strings.Trim(hi, "0123456789") != "" {
-		return 0
-	}
-	return end + 1
+	return n, least
 }

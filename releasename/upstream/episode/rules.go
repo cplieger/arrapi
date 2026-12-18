@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/dlclark/regexp2/v2"
@@ -28,8 +27,8 @@ type pattern struct {
 	expr    string
 	marked  string   // a report pattern with its marker slots as groups _m<N> (testdata/markers.txt); compiled in place of expr
 	repl    string   // the replacement template, when replace is set
-	sites   string   // each numeric group occurrence with a slot before it: "group:slot,slot ..." nearest slot first
 	spells  []string // per slot N, the marker runes ('-', '[', '#', '~') it writes as literals
+	sites   []site   // each numeric group occurrence with a slot before it
 	line    int      // donor line of the pattern literal
 	opts    regexp2.RegexOptions
 	replace bool
@@ -94,12 +93,9 @@ func compile(p *pattern, timeout time.Duration) (*regex, error) {
 		return nil, fmt.Errorf("line %d: %w", p.line, err)
 	}
 	re.MatchTimeout = timeout
-	r := &regex{re: re, line: p.line}
+	r := &regex{re: re, line: p.line, sites: p.sites}
 	for n, spells := range p.spells {
 		r.slots = append(r.slots, slot{group: "_m" + strconv.Itoa(n), spells: spells})
-	}
-	if r.sites, err = parseSites(p.sites, len(r.slots)); err != nil {
-		return nil, fmt.Errorf("line %d: %w", p.line, err)
 	}
 	if p.replace {
 		if r.tmpl, err = parseTemplate(re, p.repl); err != nil {
@@ -123,27 +119,6 @@ func mustCompileAll(ps []pattern, timeout time.Duration) []*regex {
 		out[i] = mustCompile(&ps[i], timeout)
 	}
 	return out
-}
-
-// parseSites reads a pattern's sites: "group:slot,slot", space-separated.
-func parseSites(s string, slots int) ([]site, error) {
-	var out []site
-	for f := range strings.FieldsSeq(s) {
-		group, chain, ok := strings.Cut(f, ":")
-		if !ok {
-			return nil, fmt.Errorf("site %q", f)
-		}
-		st := site{group: group}
-		for c := range strings.SplitSeq(chain, ",") {
-			n, err := strconv.Atoi(c)
-			if err != nil || n < 0 || n >= slots {
-				return nil, fmt.Errorf("site %q", f)
-			}
-			st.chain = append(st.chain, n)
-		}
-		out = append(out, st)
-	}
-	return out, nil
 }
 
 // parseTemplate reads a .NET replacement template that uses literal text,

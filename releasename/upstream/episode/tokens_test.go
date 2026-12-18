@@ -73,7 +73,7 @@ func TestDecide(t *testing.T) {
 		{"ee", []slotText{slot("EE", "", 8)}, FormEPrefix, 8},
 		{"xe", []slotText{slot("xE", "", 8)}, FormEPrefix, 8},
 		{"ep", []slotText{slot("EP.", "", 7)}, FormEPrefix, 7},
-		{"last run", []slotText{slot("EP.EP", "", 5)}, FormEPrefix, 5},
+		{"last run", []slotText{slot("S.EP", "", 5)}, FormEPrefix, 5},
 		{"x", []slotText{slot("x", "", 9)}, FormX, 9},
 		{"xx", []slotText{slot("xx", "", 8)}, FormX, 8},
 		{"ex", []slotText{slot("ex", "", 8)}, FormX, 8},

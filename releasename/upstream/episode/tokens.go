@@ -128,12 +128,11 @@ type numberMark struct {
 }
 
 // marker reads the form and marker start of the number at rune i of match m
-// (group g) from its rule's slots: the site of g whose nearest slot captured
-// up to i, then each further slot of its chain that captured up to where the
-// last one began. A slot outside a loop so joins only the loop's first
-// iteration. Of those captures, nearest first, the first holding a letter
-// decides; then the first holding a marker rune its slot writes ([, #, ~);
-// then a written dash. A number with none is bare.
+// (group g) from its rule's slots, decided by decide: the captures of the
+// site of g whose nearest slot captured up to i, then of each further slot
+// of its chain that captured up to where the last one began, so a slot
+// outside a loop joins only the loop's first iteration. A number with no
+// such capture is bare.
 func (re *regex) marker(t text, m match, g string, i int) numberMark {
 	for _, s := range re.sites {
 		if s.group != g {
