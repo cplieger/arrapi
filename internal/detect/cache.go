@@ -39,17 +39,15 @@ func (c *cache) get(ctx context.Context) (d *transport.Detection, ran bool, err 
 	return c.join(ctx, true)
 }
 
-// run leads or joins the one in-flight lazy run, whatever is installed, and installs
-// its detection.
+// run leads or joins the one in-flight lazy run even with a detection installed.
 func (c *cache) run(ctx context.Context) (*transport.Detection, error) {
 	d, _, err := c.join(ctx, false)
 	return d, err
 }
 
-// join is run for get when lazy: with no run in flight, a lazy caller takes the
-// detection installed since its own check instead of leading. A waiter whose
-// leader's context ended, or whose run was doomed when it joined, leads or joins
-// the next run once, never a run beside it; that next run's outcome is final.
+// join leads or joins the lazy run. A waiter whose leader's context ended, or whose
+// run was doomed when it joined, leads or joins the next run once, never a run
+// beside it; that next run's outcome is final.
 func (c *cache) join(ctx context.Context, lazy bool) (*transport.Detection, bool, error) {
 	for again := true; ; again = false {
 		cur, f, joined, lead := c.claim(lazy)
@@ -75,17 +73,19 @@ func (c *cache) join(ctx context.Context, lazy bool) (*transport.Detection, bool
 	}
 }
 
-// claim decides under mu, which a leader takes only after it installs: the
-// installed detection for a lazy caller when no run is in flight, else the run
-// in flight and the epoch the caller joins it at, else a new run it leads.
+// claim returns, under mu, the run in flight and the epoch the caller joins it at,
+// else for a lazy caller the installed detection, else a new run it leads.
 func (c *cache) claim(lazy bool) (cur *transport.Detection, f *flight, joined uint64, lead bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.flight != nil {
 		return nil, c.flight, c.t.State().Epoch, false
 	}
-	if cur = c.t.Current(); lazy && cur != nil {
-		return cur, nil, 0, false
+	if lazy {
+		// lead tries its Install before it takes mu to clear its flight.
+		if d := c.t.Current(); d != nil {
+			return d, nil, 0, false
+		}
 	}
 	c.flight = &flight{done: make(chan struct{})}
 	return nil, c.flight, 0, true

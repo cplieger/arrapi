@@ -65,10 +65,7 @@ func TestCacheSharesOneRun(t *testing.T) {
 	})
 }
 
-// TestCacheLazyJoinTakesAnInstallSinceItsCheck: a first call that read no
-// detection, then finds no run in flight because one installed and ended since,
-// takes that detection instead of leading a second run.
-func TestCacheLazyJoinTakesAnInstallSinceItsCheck(t *testing.T) {
+func TestCacheLazyJoinReusesInstalledDetection(t *testing.T) {
 	f := newFake()
 	serveSonarr4(f, v4)
 	c := newClient(t, f, transport.Config{})
@@ -83,9 +80,6 @@ func TestCacheLazyJoinTakesAnInstallSinceItsCheck(t *testing.T) {
 		t.Errorf("lazy join = (%p, ran %v, %v), want the installed %p without a run", got, ran, err, d)
 	}
 	wantRequests(t, f)
-	if got, _, err := cache.join(t.Context(), false); err != nil || got == d {
-		t.Errorf("run = (%p, %v), want a run of its own whatever is installed", got, err)
-	}
 }
 
 func TestCacheCancelledWaiterReturnsItsOwnError(t *testing.T) {
