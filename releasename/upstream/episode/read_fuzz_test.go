@@ -30,9 +30,9 @@ var spanSeeds = []string{
 // on rune boundaries and slices to its working text after the reader's
 // one-to-one substitutions; every number has a form and a marker; a given
 // marker is the number itself for the dash and bare forms and otherwise ends
-// where the number does and starts before it, on a rune its form reads and,
-// but for an x form, with no digit before the number; an absent span holds
-// no text; at most one reading is chosen.
+// where the number does and starts before it, on a rune its form reads, with
+// no digit before the number but an x form's bare season at its start; an
+// absent span holds no text; at most one reading is chosen.
 func FuzzRead_spans(f *testing.F) {
 	for _, s := range spanSeeds {
 		f.Add(s)
@@ -100,26 +100,27 @@ func checkMarker(t *testing.T, name string, tok Token) {
 	if alone && tok.Marker != tok.Span {
 		t.Fatalf("marker %+v form %v for number %+v", tok.Marker, tok.Form, tok.Span)
 	}
-	if tok.Marker.Origin != OriginGiven {
+	if alone || tok.Marker.Origin != OriginGiven {
 		return
 	}
 	if tok.Marker.Start < 0 || tok.Marker.Start > tok.Marker.End || tok.Marker.End > len(name) || !utf8.ValidString(name[tok.Marker.Start:tok.Marker.End]) {
 		t.Fatalf("marker span %+v outside %q", tok.Marker, name)
 	}
-	if !alone && tok.Span.Origin == OriginGiven && (tok.Marker.End != tok.Span.End || tok.Marker.Start >= tok.Span.Start) {
+	if tok.Span.Origin != OriginGiven || tok.Marker.End != tok.Span.End || tok.Marker.Start >= tok.Span.Start {
 		t.Fatalf("marker %+v form %v for number %+v", tok.Marker, tok.Form, tok.Span)
 	}
-	if !alone && !markerStart(tok.Form, name[tok.Marker.Start:]) {
-		t.Fatalf("marker %q does not start as form %v reads", name[tok.Marker.Start:tok.Marker.End], tok.Form)
+	lead := name[tok.Marker.Start:tok.Span.Start]
+	if tok.Form == FormX {
+		lead = strings.TrimLeftFunc(lead, unicode.IsDigit) // the bare season an x form's marker starts at (1x05)
 	}
-	if tok.Form != FormX && tok.Span.Origin == OriginGiven && strings.ContainsFunc(name[tok.Marker.Start:tok.Span.Start], unicode.IsDigit) {
-		t.Fatalf("marker %q holds a digit before its number, which no slot can", name[tok.Marker.Start:tok.Marker.End])
+	if !markerStart(tok.Form, lead) || strings.ContainsFunc(lead, unicode.IsDigit) {
+		t.Fatalf("marker %q: form %v reads no such start, or a digit before the number", name[tok.Marker.Start:tok.Marker.End], tok.Form)
 	}
 }
 
 // markerStart reports whether a marker's first rune is one its form reads:
-// its symbol, the s of S02, the e or x of E05 and xE05, an x form's e, x or
-// bare season, or a word's or one-letter prefix's letter.
+// its symbol, the s of S02, the e or x of E05, xE05 and an x form, or a
+// word's or one-letter prefix's letter.
 func markerStart(f Form, s string) bool {
 	r, _ := utf8.DecodeRuneInString(s)
 	switch f {
@@ -131,10 +132,8 @@ func markerStart(f Form, s string) bool {
 		return r == '~'
 	case FormSPrefix:
 		return r == 's' || r == 'S'
-	case FormEPrefix:
+	case FormEPrefix, FormX:
 		return strings.ContainsRune("eExX", r)
-	case FormX:
-		return strings.ContainsRune("eExX", r) || unicode.IsDigit(r)
 	}
 	return unicode.IsLetter(r)
 }

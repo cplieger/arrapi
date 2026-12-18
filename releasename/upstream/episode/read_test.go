@@ -7,6 +7,7 @@ package episode
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -371,8 +372,9 @@ type markerPin struct {
 }
 
 // markerPins: names are oracle rows (S01.E.01, 01 ~ 12, afl.3 en 4), span
-// seeds, or follow the rule they pin. Every report rule with slots has one
-// with a marker, so a rule that loses its slots fails TestReadMarkers.
+// seeds, or follow the rule they pin. TestMarkerSites holds every site of a
+// marked rule to a pin it decides, so a rule that loses a slot fails
+// TestReadMarkers.
 var markerPins = []markerPin{
 	{"2x04x05.720p.BluRay-FUTV", "2x04", 83, CaptureEpisode, 0, 0, FormX},
 	{"2x04x05.720p.BluRay-FUTV", "x05", 83, CaptureEpisode, 1, 4, FormX},
@@ -494,33 +496,121 @@ var markerPins = []markerPin{
 	{"Some Anime Show - 031 - The Resolution to Kill [Lunar].avi", "031", 442, CaptureAbsolute, 0, 18, FormDash},
 	{"Show - 123 720p", "123", 446, CaptureAbsolute, 0, 7, FormDash},
 	{"1x1", "1x1", 458, CaptureEpisode, 0, 0, FormX},
+	{"S00E96, S00E100", "S00", 75, CaptureSeason, 0, 0, FormSPrefix},
+	{"S01E01-13", "S01", 83, CaptureSeason, 0, 0, FormSPrefix},
+	{"Series.Title.S06E01b.Fade.Out.Fade.in.Part.2.1080p.DSNP.WEB-DL.AAC2.0.H.264-FLUX", "S06", 87, CaptureSeason, 0, 13, FormSPrefix},
+	{"S01E04", "S01", 91, CaptureSeason, 0, 0, FormSPrefix},
+	{"[sam] Anime - 15.5 (S00E01) [BD 1080p FLAC] [3E8D676D]", "S00", 95, CaptureSeason, 0, 20, FormSPrefix},
+	{"[sam] Anime - 15.5 (S00E01) [BD 1080p FLAC] [3E8D676D]", "E01", 95, CaptureEpisode, 0, 23, FormEPrefix},
+	{"[Dae-P9] Anime Series - 05 - S01E05 - Marrying by Contesting (BD 1080p HEVC FLAC AAC) [Dual Audio] [5BCD56B8]", "S01", 99, CaptureSeason, 0, 29, FormSPrefix},
+	{"[Dae-P9] Anime Series - 05 - S01E05 - Marrying by Contesting (BD 1080p HEVC FLAC AAC) [Dual Audio] [5BCD56B8]", "E05", 99, CaptureEpisode, 0, 32, FormEPrefix},
+	{"[Grp] Show S01E07 [1080p]", "S01", 103, CaptureSeason, 0, 11, FormSPrefix},
+	{"[Dae-P9] Anime Series - 05 - S01E05 - Marrying by Contesting (BD 1080p HEVC FLAC AAC) [Dual Audio] [5BCD56B8]", "05", 111, CaptureAbsolute, 0, 24, FormDash},
+	{"[Dae-P9] Anime Series - 05 - S01E05 - Marrying by Contesting (BD 1080p HEVC FLAC AAC) [Dual Audio] [5BCD56B8]", "S01", 111, CaptureSeason, 0, 29, FormSPrefix},
+	{"[K-F] Series Title S10E14 214", "S10", 115, CaptureSeason, 0, 19, FormSPrefix},
+	{"[MTBB] Series Title - S02E02 - 027 - Episode Title [WEBDL-1080p v2][x264][AAC]", "027", 115, CaptureAbsolute, 0, 31, FormDash},
+	{"[DameDesuYo] Another Anime With Special Naming (Season 2) - 33 (1280x720 10bit EAC3) [42A12A76].mkv", "33", 123, CaptureAbsolute, 0, 60, FormDash},
+	{"S00E07, S00E12-E13, S00E15", "S00", 155, CaptureSeason, 0, 8, FormSPrefix},
+	{"Series Title S01E11.5 [SP]-The Poppies Bloom Red on the Battlefield", "S01", 163, CaptureSeason, 0, 13, FormSPrefix},
+	{"S S00E04 [G]", "S00", 167, CaptureSeason, 0, 2, FormSPrefix},
+	{"[MTBB] Series Title - S02E02 - 027 - Episode Title [WEBDL-1080p v2][x264][AAC]", "S02", 171, CaptureSeason, 0, 22, FormSPrefix},
+	{"[MTBB] Series Title - S02E02 - 027 - Episode Title [WEBDL-1080p v2][x264][AAC]", "E02", 171, CaptureEpisode, 0, 25, FormEPrefix},
+	{"Show - S01E01-13 [G]", "S01", 175, CaptureSeason, 0, 7, FormSPrefix},
+	{"Show - S01E01-13 [G]", "E01", 175, CaptureEpisode, 0, 10, FormEPrefix},
+	{"Judge Developer 2016 02 25 S20E142", "S20", 199, CaptureSeason, 0, 27, FormSPrefix},
+	{"Show / S1#05 [Group]", "S1", 211, CaptureSeason, 0, 7, FormSPrefix},
+	{"Alias A / Alias B / S01E01-02 of 02 (WEB-DL)", "E01", 211, CaptureEpisode, 0, 23, FormEPrefix},
+	{"Show - S01E01-13 [G]", "S01", 215, CaptureSeason, 0, 7, FormSPrefix},
+	{"Show - S01E01-13 [G]", "E01", 215, CaptureEpisode, 0, 10, FormEPrefix},
+	{"Show - S01E01-13 [G]", "S01", 219, CaptureSeason, 0, 7, FormSPrefix},
+	{"Show - S01E01-13 [G]", "E01", 219, CaptureEpisode, 0, 10, FormEPrefix},
+	{"x S2016E07", "E07", 227, CaptureEpisode, 0, 7, FormEPrefix},
+	{"Series Week S2009E09E10 [SDTV].avi", "E10", 227, CaptureEpisode, 1, 20, FormEPrefix},
+	{"Show 2016x05x06 1080p", "x06", 231, CaptureEpisode, 1, 12, FormX},
+	{"6662 S1-S4", "S1", 239, CaptureSeason, 0, 5, FormSPrefix},
+	{"Show S01 Vol 2", "S01", 243, CaptureSeason, 0, 5, FormSPrefix},
+	{"Show S01.E01-E02 1080p", "E01", 259, CaptureEpisode, 0, 9, FormEPrefix},
+	{"Show.Season.1.Episode.2.1080p", "Season.1", 279, CaptureSeason, 0, 5, FormWord},
+	{"Show [S01E01][1080p].mkv", "S01", 283, CaptureSeason, 0, 6, FormSPrefix},
+	{"Show (S01E05) 720p", "E05", 287, CaptureEpisode, 0, 9, FormEPrefix},
+	{"S01E04", "S01", 291, CaptureSeason, 0, 0, FormSPrefix},
+	{"x S01E05", "S01", 295, CaptureSeason, 0, 2, FormSPrefix},
+	{"Босх: Спадок (S2E1) / Series: Legacy (S2E1) (2023) WEB-DL 1080p Ukr/Eng | sub Eng", "E1", 299, CaptureEpisode, 0, 26, FormEPrefix},
+	{"Босх: Спадок (S2E1-4) / Series: Legacy (S2E1-4) (2023) WEB-DL 1080p Ukr/Eng | sub Eng", "4", 299, CaptureEpisode, 1, 29, FormDash},
+	{"Series.S010E16.720p.HDTV.X264-DIMENSION", "E16", 307, CaptureEpisode, 0, 11, FormEPrefix},
+	{"The Series And the Show - S41 E10478 - 2014-08-15", "S41", 311, CaptureSeason, 0, 26, FormSPrefix},
+	{"The Series And The Code - S42 Ep10718 - Ep10722", "S42", 315, CaptureSeason, 0, 26, FormSPrefix},
+	{"[Grp] Show S01 - E02", "S01", 319, CaptureSeason, 0, 11, FormSPrefix},
+	{"Show - [01x02x03] [1080p]", "x03", 325, CaptureEpisode, 1, 13, FormX},
+	{"221208 ABC123 Series Title Season 39 ep11.mp4", "Season 39", 341, CaptureSeason, 0, 27, FormWord},
+	{"S0E0000", "S0", 366, CaptureSeason, 0, 0, FormSPrefix},
+	{"Show S01E1234 [1080p]", "S01", 371, CaptureSeason, 0, 5, FormSPrefix},
+	{"Show S2E3", "S2", 406, CaptureSeason, 0, 5, FormSPrefix},
+	{"Season.1-05.720p.HDTV", "05", 410, CaptureEpisode, 0, 9, FormDash},
+	{"Show EP01-12", "EP01", 418, CaptureAbsolute, 0, 5, FormEPrefix},
+	{"S1E1", "S1", 458, CaptureSeason, 0, 0, FormSPrefix},
 }
 
-// TestReadMarkers pins each number's marker and form on its rule's reading,
-// and holds every report rule with slots to a pin with a marker.
+// TestReadMarkers pins each number's marker and form on its rule's reading.
 func TestReadMarkers(t *testing.T) {
 	for _, tc := range markerPins {
 		t.Run(tc.marker, func(t *testing.T) {
 			rds := Read(t.Context(), SetSonarrV4, tc.name).Readings
-			i := slices.IndexFunc(rds, func(rd Reading) bool { return rd.Line == tc.line })
-			if i < 0 {
-				t.Fatalf("%q: rule line %d does not read it", tc.name, tc.line)
-			}
-			tok, ok := nthToken(rds[i], tc.capture, tc.nth)
-			if !ok {
-				t.Fatalf("%q: no capture %d of kind %d", tc.name, tc.nth, tc.capture)
-			}
-			want := Span{Origin: OriginGiven, Start: tc.at, End: tc.at + len(tc.marker)}
-			if tok.Marker != want || tok.Form != tc.form {
-				t.Errorf("%q: marker %+v form %v, want %+v %v", tc.name, tok.Marker, tok.Form, want, tc.form)
+			if diff := tc.differs(rds); diff != "" {
+				t.Error(diff)
 			}
 		})
 	}
-	for _, p := range sonarrV4Table.reportTitle {
-		if p.marked != "" && !slices.ContainsFunc(markerPins, func(pin markerPin) bool { return pin.line == p.line && pin.form != FormBare }) {
-			t.Errorf("rule line %d has slots and no pin with a marker", p.line)
+}
+
+// differs says how a pin's rule reads its number otherwise in rds; "" when
+// it reads it as pinned.
+func (p markerPin) differs(rds []Reading) string {
+	i := slices.IndexFunc(rds, func(rd Reading) bool { return rd.Line == p.line })
+	if i < 0 {
+		return fmt.Sprintf("%q: rule line %d does not read it", p.name, p.line)
+	}
+	tok, ok := nthToken(rds[i], p.capture, p.nth)
+	if !ok {
+		return fmt.Sprintf("%q: no capture %d of kind %d", p.name, p.nth, p.capture)
+	}
+	want := Span{Origin: OriginGiven, Start: p.at, End: p.at + len(p.marker)}
+	if tok.Marker != want || tok.Form != p.form {
+		return fmt.Sprintf("%q: marker %+v form %v, want %+v %v", p.name, tok.Marker, tok.Form, want, p.form)
+	}
+	return ""
+}
+
+// TestMarkerSites: every site of every marked rule decides a pin, which
+// reads otherwise with that site cut from its rule. Sites of one group are
+// cut one at a time.
+func TestMarkerSites(t *testing.T) {
+	v := unboundedV4.compiled()
+	for i, re := range v.reportTitle {
+		for s := range re.sites {
+			cut, r := *v, *re
+			r.sites = slices.Delete(slices.Clone(re.sites), s, s+1)
+			cut.reportTitle = slices.Clone(v.reportTitle)
+			cut.reportTitle[i] = &r
+			if !slices.ContainsFunc(markerPins, func(p markerPin) bool { return p.line == re.line && p.differs(readWith(t, &cut, p.name)) != "" }) {
+				t.Errorf("rule line %d: no pin decided by site %d (%s)", re.line, s, re.sites[s].group)
+			}
 		}
 	}
+}
+
+func readWith(t *testing.T, v *rules, name string) []Reading {
+	t.Helper()
+	c := newClock(t.Context(), 0)
+	ts, ok, err := v.titles(c, name)
+	if err != nil || !ok {
+		t.Fatalf("%q: no titles, %v", name, err)
+	}
+	sr, err := v.readRules(c, ts)
+	if err != nil {
+		t.Fatalf("%q: %v", name, err)
+	}
+	return sr.Readings
 }
 
 func nthToken(rd Reading, c Capture, n int) (Token, bool) {

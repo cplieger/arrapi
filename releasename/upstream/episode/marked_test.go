@@ -63,8 +63,6 @@ func markedMatches(t *testing.T, timeout time.Duration, shards int) {
 	})
 }
 
-// compareMarked runs every donor rule and its marked copy over name's simple
-// title.
 func compareMarked(t *testing.T, v *rules, donors []*regex, name string) {
 	t.Helper()
 	if _, refused := guard(name); refused {
