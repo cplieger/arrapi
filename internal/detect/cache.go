@@ -47,29 +47,19 @@ func (c *cache) run(ctx context.Context) (*transport.Detection, error) {
 }
 
 // join is run for get when lazy: with no run in flight, a lazy caller takes the
-// detection installed since its own check instead of leading, read under mu, which a
-// leader takes only after it installs. A waiter whose leader's context ended, or
-// whose run was doomed when it joined, leads or joins the next run once, never a run
-// beside it; that next run's outcome is final.
+// detection installed since its own check instead of leading. A waiter whose
+// leader's context ended, or whose run was doomed when it joined, leads or joins
+// the next run once, never a run beside it; that next run's outcome is final.
 func (c *cache) join(ctx context.Context, lazy bool) (*transport.Detection, bool, error) {
 	for again := true; ; again = false {
-		c.mu.Lock()
-		f := c.flight
-		if f == nil && lazy {
-			if cur := c.t.Current(); cur != nil {
-				c.mu.Unlock()
-				return cur, false, nil
-			}
-		}
-		if f == nil {
-			f = &flight{done: make(chan struct{})}
-			c.flight = f
-			c.mu.Unlock()
+		cur, f, joined, lead := c.claim(lazy)
+		switch {
+		case cur != nil:
+			return cur, false, nil
+		case lead:
 			d, err := c.lead(ctx, f)
 			return d, true, err
 		}
-		joined := c.t.State().Epoch
-		c.mu.Unlock()
 		select {
 		case <-f.done:
 		case <-ctx.Done():
@@ -83,6 +73,22 @@ func (c *cache) join(ctx context.Context, lazy bool) (*transport.Detection, bool
 			return f.det, true, f.err
 		}
 	}
+}
+
+// claim decides under mu, which a leader takes only after it installs: the
+// installed detection for a lazy caller when no run is in flight, else the run
+// in flight and the epoch the caller joins it at, else a new run it leads.
+func (c *cache) claim(lazy bool) (cur *transport.Detection, f *flight, joined uint64, lead bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.flight != nil {
+		return nil, c.flight, c.t.State().Epoch, false
+	}
+	if cur = c.t.Current(); lazy && cur != nil {
+		return cur, nil, 0, false
+	}
+	c.flight = &flight{done: make(chan struct{})}
+	return nil, c.flight, 0, true
 }
 
 func (c *cache) lead(ctx context.Context, f *flight) (*transport.Detection, error) {
