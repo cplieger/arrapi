@@ -19,20 +19,14 @@ import (
 // donor group the same captures in order. The titles are the simple titles
 // of every oracle name, span seed and marker pin, and of each with its last
 // rune cut and with a 0 after its first digit, which move the rules' numeric
-// boundaries. Every marked rule must match some title. It runs with no match
-// timeout; TestMarkedMatchesInBudget repeats it with the production one.
+// boundaries; each marked rule matches its pins' titles (TestReadMarkers'
+// census). It runs with no match timeout, in shards that keep a race build's
+// run short; TestMarkedMatchesInBudget repeats it with the production one.
 func TestMarkedMatches(t *testing.T) {
-	matched := markedMatches(t, regexp2.DefaultMatchTimeout, 4)
-	for i, p := range sonarrV4Table.reportTitle {
-		if p.marked != "" && !matched[i] {
-			t.Errorf("rule line %d: no title matches it; add a marker pin", p.line)
-		}
-	}
+	markedMatches(t, regexp2.DefaultMatchTimeout, 4)
 }
 
-// markedMatches compares every report rule with its donor over the titles
-// in shards parallel subtests and reports which rules matched.
-func markedMatches(t *testing.T, timeout time.Duration, shards int) []bool {
+func markedMatches(t *testing.T, timeout time.Duration, shards int) {
 	t.Helper()
 	v := newRules(&sonarrV4Table, timeout)
 	donors := make([]*regex, len(sonarrV4Table.reportTitle))
@@ -57,30 +51,21 @@ func markedMatches(t *testing.T, timeout time.Duration, shards int) []bool {
 			names = append(names, n[:k+1]+"0"+n[k+1:])
 		}
 	}
-	found := make([][]bool, shards)
 	t.Run("shards", func(t *testing.T) {
 		for sh := range shards {
 			t.Run(strconv.Itoa(sh), func(t *testing.T) {
 				t.Parallel()
-				found[sh] = make([]bool, len(donors))
 				for k := sh; k < len(names); k += shards {
-					compareMarked(t, v, donors, names[k], found[sh])
+					compareMarked(t, v, donors, names[k])
 				}
 			})
 		}
 	})
-	matched := make([]bool, len(donors))
-	for _, f := range found {
-		for i, m := range f {
-			matched[i] = matched[i] || m
-		}
-	}
-	return matched
 }
 
 // compareMarked runs every donor rule and its marked copy over name's simple
-// title and records which rules matched.
-func compareMarked(t *testing.T, v *rules, donors []*regex, name string, matched []bool) {
+// title.
+func compareMarked(t *testing.T, v *rules, donors []*regex, name string) {
 	t.Helper()
 	if _, refused := guard(name); refused {
 		return
@@ -105,7 +90,6 @@ func compareMarked(t *testing.T, v *rules, donors []*regex, name string, matched
 		if diff := matchDiff(donor.re, want, got); diff != "" {
 			t.Errorf("%q, rule line %d: %s", name, donor.line, diff)
 		}
-		matched[i] = matched[i] || len(want) > 0
 	}
 }
 

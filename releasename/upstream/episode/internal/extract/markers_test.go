@@ -5,6 +5,7 @@ package extract
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -65,6 +66,12 @@ func TestMark(t *testing.T) {
 			sites:   []Site{{"season", []int{0}}},
 			spells:  []string{""},
 		},
+		{ // a rune \W took never decides: a bare \W's letter decides first, a \W class writes the slot's runes
+			in:      `«(?:\#|\We)»(?<episode>\d)«[#\W]»(?<season>\d)`,
+			pattern: `(?<_m0>(?:\#|\We))(?<episode>\d)(?<_m1>[#\W])(?<season>\d)`,
+			sites:   []Site{{"episode", []int{0}}, {"season", []int{1}}},
+			spells:  []string{"#", "#"},
+		},
 		{ // a chain steps over the opening of a group of two branches, never its end
 			in:      `«x»(?:(?<episode>\d)|y)(?:a|b)«E»(?<season>\d)`,
 			pattern: `(?<_m0>x)(?:(?<episode>\d)|y)(?:a|b)(?<_m1>E)(?<season>\d)`,
@@ -120,9 +127,9 @@ func TestMarkRefuses(t *testing.T) {
 		`«(?:|Part)\W-?»(?<episode>\d)`:              `holds a \W with no letter`,
 		`«\W[e.]»(?<episode>\d)`:                     `holds a \W with no letter`,
 		`«\We{0,1}»(?<episode>\d)`:                   `holds a \W with no letter`,
-		`«[#\W]»(?<episode>\d)`:                      `holds \W and writes a marker rune`,
-		`«#?[\W]»(?<episode>\d)`:                     `holds \W and writes a marker rune`,
-		`«(?:\#|\We)»(?<episode>\d)`:                 `holds \W and writes a marker rune`,
+		`«#?[\W]»(?<episode>\d)`:                     `holds [\W], whose \W can take a marker rune another atom writes`,
+		`«-?[\W]»(?<episode>\d)`:                     `holds [\W], whose \W can take a marker rune another atom writes`,
+		"\U0001F600?«E»(?<episode>\\d)":              "outside the BMP",
 		`«[\---a]»(?<episode>\d)`:                    `holds [\---a]`, // \- alone, then the range --a
 		`«[_. ]»(?<episode>\d)`:                      "holds no letter and writes no marker rune or dash",
 		`«x»y(?<episode>\d)`:                         "in no site's chain",
@@ -145,6 +152,7 @@ func TestMarkRefuses(t *testing.T) {
 		`\uD83D«x»(?<episode>\d)`:                    "a surrogate escape",
 		`«e{1,0}»(?<episode>\d)`:                     "a reversed count",
 		`«e{2147483648}»(?<episode>\d)`:              "a count past Int32",
+		`«e{1,2147483648}»(?<episode>\d)`:            "a count past Int32",
 		`a{1,99999999999999999999}«x»(?<episode>\d)`: "a count past Int32",
 		`(?i)«x»(?<episode>\d)`:                      "unsupported (? construct",
 		`(?#note)«x»(?<episode>\d)`:                  "unsupported (? construct",
@@ -171,8 +179,8 @@ func TestScanClass(t *testing.T) {
 		`[^]a-]`:     {{lo: ']', hi: ']'}, {lo: 'a', hi: 'a'}, {lo: '-', hi: '-'}},
 	} {
 		got, err := scanClass(in, 0)
-		if err != nil || got.text != in || !reflect.DeepEqual(got.class, want) {
-			t.Errorf("%s: %q %v %v, want %v", in, got.text, got.class, err, want)
+		if err != nil || got.text != in || got.negated != strings.HasPrefix(in, "[^") || !slices.Equal(got.class, want) {
+			t.Errorf("%s: %q %v negated %v %v, want %v", in, got.text, got.class, got.negated, err, want)
 		}
 	}
 }

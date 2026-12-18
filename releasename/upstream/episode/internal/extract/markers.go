@@ -167,17 +167,15 @@ func withSlots(donor []tok, edges []edge, end int) ([]tok, error) {
 	return out, nil
 }
 
-// structure is the one pass that places every token in the pattern's group
-// tree: it pairs each group's edges and each slot's delimiters, numbers the
-// slots, and records each token's innermost group, its slot and whether it
-// sits in an assertion. It returns the slot count, and fails on a ) that
-// closes no group and on an unclosed group.
+// structure is the one pass over the group tree that every later check
+// reads, so no check keeps a stack or rescans; it returns the slot count and
+// fails on an unbalanced group.
 func structure(toks []tok) (int, error) {
 	var groups []int
-	slot, slots, openAt := -1, 0, -1
+	slots, openAt := 0, -1
 	for k := range toks {
 		t := &toks[k]
-		t.parent, t.slot = -1, slot
+		t.parent = -1
 		if n := len(groups); n > 0 {
 			t.parent = groups[n-1]
 			t.inLook = toks[t.parent].inLook || toks[t.parent].look
@@ -196,11 +194,10 @@ func structure(toks []tok) (int, error) {
 				toks[t.parent].alt = true
 			}
 		case string(slotOpen):
-			slot, openAt = slots, k
-			t.slot = slot
+			t.slot, openAt = slots, k
 		case string(slotClose):
-			t.pair, toks[openAt].pair = openAt, k
-			slot, slots = -1, slots+1
+			t.slot, t.pair, toks[openAt].pair = slots, openAt, k
+			slots++
 		}
 		if t.open {
 			groups = append(groups, k)
@@ -244,8 +241,6 @@ func sites(toks []tok, numbers []string, slots int) ([]Site, error) {
 	return out, nil
 }
 
-// inOwnName reports a named group opening at toks[k] inside a group of its
-// own name.
 func inOwnName(toks []tok, k int) bool {
 	for p := toks[k].parent; p >= 0; p = toks[p].parent {
 		if toks[p].groupName() == toks[k].groupName() {
@@ -265,7 +260,7 @@ func chainBack(toks []tok, k int) []int {
 		t := &toks[j]
 		switch {
 		case t.open && !t.look && !strings.HasPrefix(t.text, "(?<"):
-		case t.text == ")" && !toks[t.pair].look && !toks[t.pair].alt && (j+1 == len(toks) || !toks[j+1].quant):
+		case t.text == ")" && !toks[t.pair].look && !toks[t.pair].alt && !toks[j+1].quant:
 		case t.text == string(slotClose):
 			chain = append(chain, t.slot)
 			j = t.pair
@@ -285,7 +280,7 @@ type tok struct {
 	min     int      // a quantifier's least count
 	pair    int      // a group edge's or a slot delimiter's other one
 	parent  int      // the opening of the innermost group holding it, -1 at the top
-	slot    int      // the slot holding it, a delimiter's own; -1 outside every slot
+	slot    int      // a slot delimiter's slot number
 	open    bool     // a group opening
 	look    bool     // an assertion's opening
 	inLook  bool     // inside an assertion
@@ -317,9 +312,9 @@ func (m member) letter() bool {
 // marker runes it writes. A slot sits in one branch, outside every
 // assertion. Besides groups, alternations inside them, quantifiers and
 // assertions (which consume nothing and are not read), it holds only marker
-// atoms; a \W outside a class sits beside a letter of its branch, and a slot
-// holding \W writes no [, # or ~, so a rune \W took never decides. It holds
-// a letter or writes a marker rune or dash, else it decides nothing.
+// atoms. A rune \W took never decides: a bare \W has a letter beside it,
+// which decides first, and a \W class writes every rune the slot writes. A
+// slot holds a letter or writes a marker rune or dash, else it decides nothing.
 func checkSlot(toks []tok, open, end int) (string, error) {
 	o := &toks[open]
 	switch {
@@ -329,37 +324,44 @@ func checkSlot(toks []tok, open, end int) (string, error) {
 		return "", errors.New("crosses a group edge")
 	}
 	var spells []rune
-	letter, generic := false, false
+	var generic []*tok
+	letter := false
 	for k := open + 1; k < end; k++ {
 		t := &toks[k]
-		consuming, err := t.inSlot(o.parent)
+		consuming, err := t.inSlot(toks, k, o.parent)
 		if err != nil {
 			return "", err
 		}
 		if !consuming {
 			continue
 		}
-		if err := t.slotAtom(toks, k); err != nil {
-			return "", err
-		}
 		spells = append(spells, t.writes...)
 		letter = letter || t.letters(false)
-		generic = generic || t.generic()
+		if slices.ContainsFunc(t.class, isW) {
+			generic = append(generic, t)
+		}
 	}
-	switch {
-	case generic && strings.ContainsAny(string(spells), "[#~"):
-		return "", errors.New(`holds \W and writes a marker rune \W can take`)
-	case !letter && len(spells) == 0:
+	for _, g := range generic {
+		if !g.writesAll(spells) {
+			return "", fmt.Errorf(`holds %s, whose \W can take a marker rune another atom writes`, g.text)
+		}
+	}
+	if !letter && len(spells) == 0 {
 		return "", errors.New("holds no letter and writes no marker rune or dash")
 	}
 	slices.Sort(spells)
 	return string(slices.Compact(spells)), nil
 }
 
-// inSlot reports whether a token of a slot in the group opening at parent
-// is a consuming atom to check: no group edge, alternation inside a group,
-// quantifier or token inside an assertion.
-func (t *tok) inSlot(parent int) (bool, error) {
+func isW(m member) bool { return m.short == 'W' }
+
+func (t *tok) writesAll(rs []rune) bool {
+	return !slices.ContainsFunc(rs, func(r rune) bool { return !slices.Contains(t.writes, r) })
+}
+
+// inSlot reports whether checkSlot reads toks[k] as a consuming atom, and
+// fails on a token a slot may not hold.
+func (t *tok) inSlot(toks []tok, k, parent int) (bool, error) {
 	switch {
 	case t.text == "|" && t.parent == parent:
 		return false, errors.New("holds an alternation at its own level")
@@ -367,24 +369,14 @@ func (t *tok) inSlot(parent int) (bool, error) {
 		return false, nil
 	case t.open && !t.look && t.text != "(?:" && t.text != "(" && t.text != "(?>":
 		return false, fmt.Errorf("holds the group %s", t.text)
-	}
-	return !t.open && !t.quant && t.text != ")" && t.text != "|", nil
-}
-
-// generic reports \W or a class holding it, which can take any marker rune.
-func (t *tok) generic() bool {
-	return t.text == `\W` || slices.ContainsFunc(t.class, func(m member) bool { return m.short == 'W' })
-}
-
-// slotAtom checks one consuming token of a slot, toks[k].
-func (t *tok) slotAtom(toks []tok, k int) error {
-	switch {
+	case t.open, t.quant, t.text == ")", t.text == "|":
+		return false, nil
 	case !t.atom():
-		return fmt.Errorf("holds %s", t.text)
+		return false, fmt.Errorf("holds %s", t.text)
 	case t.text == `\W` && !besideLetter(toks, k):
-		return errors.New(`holds a \W with no letter of its branch beside it`)
+		return false, errors.New(`holds a \W with no letter of its branch beside it`)
 	}
-	return nil
+	return true, nil
 }
 
 // besideLetter reports whether the \W at toks[k] sits beside a letter its
@@ -509,6 +501,9 @@ func scanTok(s string, i int) (tok, error) {
 	if n, lo, err := quantifier(s[i:]); err != nil || n > 0 {
 		return tok{at: i, text: s[i : i+n], quant: true, min: lo}, err
 	}
+	if r > 0xFFFF {
+		return tok{}, fmt.Errorf("a rune outside the BMP, which .NET reads as two: %c", r)
+	}
 	t := tok{at: i, text: s[i : i+size]}
 	if strings.ContainsRune(`-#~`, r) {
 		t.writes = []rune{r}
@@ -543,13 +538,12 @@ func regexEscape(s string, inClass bool) (text string, lit rune, err error) {
 	return s[:1+n], 0, fmt.Errorf("unsupported escape %s", s[:1+n])
 }
 
-// shorthand reports a shorthand class escape: \d \D \w \W \s \S.
 func shorthand(text string) bool {
 	return len(text) == 2 && text[0] == '\\' && strings.IndexByte("dDwWsS", text[1]) >= 0
 }
 
-// unicodeEscape reads the \uXXXX at s[0]. A surrogate is refused: .NET reads
-// it as half of a UTF-16 pair, which a Go rune cannot hold.
+// unicodeEscape refuses a surrogate: .NET reads it as half of a UTF-16
+// pair, which a Go rune cannot hold.
 func unicodeEscape(s string) (text string, lit rune, err error) {
 	if len(s) < 6 || strings.Trim(s[2:6], "0123456789abcdefABCDEF") != "" {
 		return s[:2], 0, errors.New(`\u takes four hex digits`)
@@ -567,8 +561,7 @@ func punctuation(c byte) bool {
 	return c > ' ' && c < 0x7f && c != '_' && !isNameRune(rune(c))
 }
 
-// backreference reads the \k<name> at s[0]; a number for a name is a
-// numbered backreference.
+// backreference refuses a number for a name: a numbered backreference.
 func backreference(s string) (string, error) {
 	end := strings.IndexByte(s, '>')
 	if !strings.HasPrefix(s, `\k<`) || end < 4 {
@@ -584,10 +577,10 @@ func backreference(s string) (string, error) {
 	return ref, nil
 }
 
-// scanClass reads the class at s[i]. As in .NET, a ] right after [ or [^ is
-// a member, and a - is a range only between two runes, never after a
-// shorthand class or before the closing ]. A [ inside (a subtraction, or a
-// rune .NET reads apart) is refused.
+// scanClass follows .NET's ScanCharClass (RegexParser.cs): a ] right after
+// [ or [^ is a member, and a - is a range only between two runes, never
+// after a shorthand class or before the closing ]. A [ inside (a
+// subtraction, or a rune .NET reads apart) is refused.
 func scanClass(s string, i int) (tok, error) {
 	t := tok{at: i, negated: strings.HasPrefix(s[i+1:], "^")}
 	j := i + 1
@@ -617,9 +610,9 @@ func scanClass(s string, i int) (tok, error) {
 	return t, nil
 }
 
-// classRange reads a member and the range it starts. As in .NET, a
-// shorthand class or an escaped - starts no range; ending one, either is
-// refused (.NET refuses the first, and its versions differ on the second).
+// classRange: as in ScanCharClass, a shorthand class or an escaped - starts
+// no range; ending one, either is refused (.NET throws on the first, and its
+// versions differ on the second).
 func classRange(s string) (member, int, error) {
 	m, n, err := classMember(s)
 	if err != nil || m.short != 0 || s[:n] == `\-` || n+1 >= len(s) || s[n] != '-' || s[n+1] == ']' {
@@ -638,8 +631,8 @@ func classRange(s string) (member, int, error) {
 	return m, n + 1 + k, nil
 }
 
-// classMember reads one member. A rune outside the BMP is refused: .NET
-// reads it as two members, one per UTF-16 unit.
+// classMember refuses a rune outside the BMP, which .NET reads as two
+// members, one per UTF-16 unit.
 func classMember(s string) (member, int, error) {
 	switch s[0] {
 	case '\\':
@@ -661,9 +654,9 @@ func classMember(s string) (member, int, error) {
 	return member{lo: r, hi: r}, n, nil
 }
 
-// groupOpening reads the group opening at s[0]: one of the constructs the
-// sets use. Anything else after (? is an error (an inline option, a
-// conditional, a comment, a balancing group, a numbered group).
+// groupOpening accepts the group constructs the sets use; anything else
+// after (? is an error (an inline option, a conditional, a comment, a
+// balancing group, a numbered group).
 func groupOpening(s string) (string, error) {
 	for _, p := range []string{"(?:", "(?=", "(?!", "(?<=", "(?<!", "(?>"} {
 		if strings.HasPrefix(s, p) {
