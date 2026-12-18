@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"maps"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -383,12 +385,12 @@ func specLines(prev, cur *cfDoc) []string {
 	}
 	before, after := prev.byName(), cur.byName()
 	keys := slices.Collect(maps.Keys(before))
-	for _, key := range slices.Sorted(maps.Keys(after)) {
+	for key := range after {
 		if _, ok := before[key]; !ok {
 			keys = append(keys, key)
 		}
 	}
-	slices.Sort(keys)
+	slices.SortFunc(keys, specRef.compare)
 	for _, key := range keys {
 		o, inPrev := before[key]
 		n, inCur := after[key]
@@ -404,9 +406,20 @@ func specLines(prev, cur *cfDoc) []string {
 	return lines
 }
 
-// byName keys specifications by name, a repeated name by its occurrence.
-func (d *cfDoc) byName() map[string]*cfView {
-	out := map[string]*cfView{}
+// specRef names a specification of a CF by its name and which occurrence
+// of that name it is, counting from 1.
+type specRef struct {
+	name       string
+	occurrence int
+}
+
+func (r specRef) compare(o specRef) int {
+	return cmp.Or(strings.Compare(r.name, o.name), cmp.Compare(r.occurrence, o.occurrence))
+}
+
+// byName keys specifications by name and occurrence.
+func (d *cfDoc) byName() map[specRef]*cfView {
+	out := map[specRef]*cfView{}
 	if d.err != nil {
 		return out
 	}
@@ -414,19 +427,15 @@ func (d *cfDoc) byName() map[string]*cfView {
 	for i := range d.specs {
 		v := &d.specs[i]
 		count[v.name]++
-		key := v.name
-		if count[v.name] > 1 {
-			key = fmt.Sprintf("%s\x00%d", v.name, count[v.name])
-		}
-		out[key] = v
+		out[specRef{name: v.name, occurrence: count[v.name]}] = v
 	}
 	return out
 }
 
-func specLabel(key string, v *cfView) string {
-	label := codeSpan(v.name)
-	if _, n, ok := strings.Cut(key, "\x00"); ok {
-		label += " (occurrence " + n + ")"
+func specLabel(key specRef, v *cfView) string {
+	label := codeSpan(key.name)
+	if key.occurrence > 1 {
+		label += " (occurrence " + strconv.Itoa(key.occurrence) + ")"
 	}
 	attrs := []string{codeSpan(v.impl)}
 	if v.needed {
@@ -523,28 +532,75 @@ func (w *watcher) logicReport(ctx context.Context, k watchKey, from, to string) 
 }
 
 // codeLines is src's code with comments and the manifest's declarations
-// from this file blanked, one whitespace-collapsed line per non-blank line.
+// from this file blanked, one line per non-blank line, its whitespace
+// collapsed outside string and character literals, which keep every byte.
 // A declaration renamed upstream is not found, so it shows as a change.
 func (w *watcher) codeLines(src []byte, k watchKey) ([]string, error) {
-	toks, spans, err := lexSpans(string(src))
+	toks, comments, chars, err := lexSpans(string(src))
 	if err != nil {
 		return nil, err
 	}
+	blank := append(comments, w.declSpans(toks, k)...)
 	text := []byte(string(src))
-	for _, sp := range append(spans, w.declSpans(toks, k)...) {
+	for _, sp := range blank {
 		for i := sp[0]; i < sp[1]; i++ {
 			if text[i] != '\n' {
 				text[i] = ' '
 			}
 		}
 	}
-	var lines []string
-	for line := range strings.SplitSeq(string(text), "\n") {
-		if f := strings.Fields(line); len(f) > 0 {
-			lines = append(lines, strings.Join(f, " "))
+	return collapse(text, literalMask(len(src), toks, chars, blank)), nil
+}
+
+// literalMask marks the bytes of the string and character literals that lie
+// outside the blanked spans.
+func literalMask(n int, toks []csToken, chars, blank [][2]int) []bool {
+	spans := chars
+	for _, t := range toks {
+		if t.kind == tokString {
+			spans = append(spans, [2]int{t.start, t.end})
 		}
 	}
-	return lines, nil
+	keep := make([]bool, n)
+	for _, sp := range spans {
+		if slices.ContainsFunc(blank, func(b [2]int) bool { return b[0] <= sp[0] && sp[0] < b[1] }) {
+			continue
+		}
+		for i := sp[0]; i < sp[1]; i++ {
+			keep[i] = true
+		}
+	}
+	return keep
+}
+
+// collapse splits text into its non-blank lines, each run of whitespace
+// outside the kept bytes written as one space.
+func collapse(text []byte, keep []bool) []string {
+	var (
+		lines []string
+		line  []byte
+		gap   bool
+	)
+	for i, c := range text {
+		switch {
+		case keep[i] || !isSpace(c):
+			if gap && len(line) > 0 {
+				line = append(line, ' ')
+			}
+			line, gap = append(line, c), false
+		case c == '\n':
+			if len(line) > 0 {
+				lines = append(lines, string(line))
+			}
+			line, gap = line[:0], false
+		default:
+			gap = true
+		}
+	}
+	if len(line) > 0 {
+		lines = append(lines, string(line))
+	}
+	return lines
 }
 
 // declSpans are the byte spans of the manifest's declarations from k's file.
@@ -555,7 +611,7 @@ func (w *watcher) declSpans(toks []csToken, k watchKey) [][2]int {
 		if s.Upstream != k.upstream || s.Path != k.name {
 			continue
 		}
-		if at := findDecl(toks, s.Symbol, declTypes[s.Kind]); at >= 2 {
+		if at, err := findDecl(toks, s.Symbol, declTypes[s.Kind]); err == nil {
 			spans = append(spans, [2]int{toks[at-2].start, declEnd(toks, at, s.Kind == kindEnum)})
 		}
 	}

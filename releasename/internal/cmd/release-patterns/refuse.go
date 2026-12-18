@@ -114,14 +114,36 @@ type cfFile struct {
 	Specifications []cfSpec `json:"specifications"`
 }
 
+// cfSpec is one specification. Value is fields.value as JSON, never null.
 type cfSpec struct {
-	Name           string `json:"name"`
-	Implementation string `json:"implementation"`
-	Fields         struct {
-		Value json.RawMessage `json:"value"`
-	} `json:"fields"`
-	Negate   bool `json:"negate"`
-	Required bool `json:"required"`
+	Name, Implementation string
+	Value                json.RawMessage
+	Negate, Required     bool
+}
+
+// UnmarshalJSON refuses a specification missing a field the import reads,
+// or holding it as null, which Go would read as the zero value.
+func (s *cfSpec) UnmarshalJSON(b []byte) error {
+	var raw struct {
+		Name           *string `json:"name"`
+		Implementation *string `json:"implementation"`
+		Fields         struct {
+			Value json.RawMessage `json:"value"`
+		} `json:"fields"`
+		Negate   *bool `json:"negate"`
+		Required *bool `json:"required"`
+	}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	if raw.Name == nil {
+		return errors.New("a specification has no name")
+	}
+	if raw.Implementation == nil || raw.Negate == nil || raw.Required == nil || len(raw.Fields.Value) == 0 || string(raw.Fields.Value) == "null" {
+		return fmt.Errorf("spec %s: implementation, negate, required and fields.value must each be set, and not null", *raw.Name)
+	}
+	*s = cfSpec{Name: *raw.Name, Implementation: *raw.Implementation, Value: raw.Fields.Value, Negate: *raw.Negate, Required: *raw.Required}
+	return nil
 }
 
 // fetchFormat reads one listed CF file and checks it is the one the manifest
@@ -180,8 +202,8 @@ func missingFormat(ctx context.Context, up *upstream, repo, ref string, f *forma
 // arr's enum.
 func sourceValue(id string, s *cfSpec, enum map[int]string) (string, *refusal) {
 	var v int
-	if err := json.Unmarshal(s.Fields.Value, &v); err != nil {
-		return "", &refusal{id: id, reason: fmt.Sprintf("spec %s: value %s is not a number", s.Name, s.Fields.Value)}
+	if err := json.Unmarshal(s.Value, &v); err != nil {
+		return "", &refusal{id: id, reason: fmt.Sprintf("spec %s: value %s is not a number", s.Name, s.Value)}
 	}
 	member, ok := enum[v]
 	if !ok {

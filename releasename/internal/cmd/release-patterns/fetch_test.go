@@ -89,4 +89,34 @@ public enum Source { UNKNOWN = 0, CAM, DVD = 5, TV }
 			t.Errorf("no error")
 		}
 	})
+	t.Run("a comparer and a trailing comma", func(t *testing.T) {
+		s, err := extractSymbol([]byte(`HashSet<string> L = new(StringComparer.OrdinalIgnoreCase) { ".mkv", ".avi", };`), "L", "list")
+		if err != nil || !slices.Equal(s.values, []string{".mkv", ".avi"}) {
+			t.Errorf("got %+v, %v", s, err)
+		}
+	})
+}
+
+// TestExtractSymbolRefusesWhatItDoesNotRead: a declaration in a shape the
+// reader does not model is refused, never read in part.
+func TestExtractSymbolRefusesWhatItDoesNotRead(t *testing.T) {
+	for _, c := range []struct{ name, kind, src, want string }{
+		{"an entry that is a name", "list", `HashSet<string> L = new() { ".mkv", Other };`, `entry "Other" is not one string literal`},
+		{"a concatenated entry", "list", `HashSet<string> L = new() { ".m" + "kv" };`, `"+" after entry ".m" is not read`},
+		{"a collection argument", "list", `HashSet<string> L = new(Other) { ".mkv" };`, `constructor argument "Other" is not read`},
+		{"an upper-case entry", "list", `HashSet<string> L = new() { ".MKV" };`, `entry ".MKV" is not lower case`},
+		{"a dictionary entry that is no pair", "list", `Dictionary<string, Quality> L = new() { ".mkv" };`, `entry ".mkv" is not { key, value }`},
+		{"a dictionary value that is no name", "list", `Dictionary<string, Quality> L = new() { { ".mkv", "x" } };`, `the value of entry ".mkv" is "x", not a name`},
+		{"a dictionary value that is an expression", "list", `Dictionary<string, Quality> L = new() { { ".mkv", new Quality() } };`, `expected "}", got "Quality"`},
+		{"another constructed type", "list", `HashSet<string> L = new List<string>() { ".mkv" };`, "constructs List<string>, not the declared HashSet<string>"},
+		{"another constructed regex", "regex", `Regex L = new Other(@"x");`, "constructs Other, not the declared Regex"},
+		{"a symbol declared twice", "list", `HashSet<string> L = new() { ".mkv" }; HashSet<string> L = new() { ".avi" };`, "declared more than once"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s, err := extractSymbol([]byte(c.src), "L", c.kind)
+			if err == nil || err.Error() != c.want {
+				t.Errorf("got %+v, %v; want %q", s, err, c.want)
+			}
+		})
+	}
 }

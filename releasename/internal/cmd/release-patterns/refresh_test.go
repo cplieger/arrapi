@@ -7,8 +7,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -529,27 +531,73 @@ func TestRefreshMatchesCIsRow(t *testing.T) {
 	})
 }
 
-// TestRefreshStepPausesWorkflowCommands: the workflow pauses the runner's
-// workflow commands, on one merged stream and with a fresh token, before the
-// refresh can print upstream text.
-func TestRefreshStepPausesWorkflowCommands(t *testing.T) {
+// refreshStep splits the workflow at the refresh step into the text before
+// it and the step's run script, which the step runs under bash.
+func refreshStep(t *testing.T) (before, script string) {
+	t.Helper()
 	flow := readText(t, rootPath(repoRoot, ".github/workflows/community-data-refresh.yaml"))
-	last := 0
-	for _, step := range []string{
-		"\n          token=$(openssl rand -hex 16)",
-		"\n          exec 2>&1",
-		"\n          echo \"::stop-commands::$token\"",
-		" run . refresh -root ../../../.. -out ",
-	} {
-		i := strings.Index(flow[last:], step)
-		if i < 0 {
-			t.Fatalf("the refresh step has no %q after the line before it", step)
+	before, step, ok := strings.Cut(flow, "\n      - name: Run the refresh\n")
+	if !ok {
+		t.Fatal("no step named Run the refresh")
+	}
+	step, _, _ = strings.Cut(step, "\n      - ")
+	if !strings.Contains("\n"+step, "\n        shell: bash\n") {
+		t.Fatal("the refresh step does not set shell: bash")
+	}
+	_, body, ok := strings.Cut(step, "        run: |\n")
+	if !ok {
+		t.Fatal("the refresh step has no run block")
+	}
+	var b strings.Builder
+	for line := range strings.Lines(body) {
+		text, in := strings.CutPrefix(line, "          ")
+		if !in && strings.TrimSpace(line) != "" {
+			break
 		}
-		last += i + len(step)
+		b.WriteString(text)
 	}
-	if strings.Count(flow, "$token") != 1 {
-		t.Error("the token is printed outside the stop line")
+	return before, b.String()
+}
+
+// TestRefreshStepPausesWorkflowCommands runs the refresh step's script as the
+// runner runs a bash step, with openssl and go stood in: setup-go's Go
+// problem matcher goes and workflow commands pause before either stream of
+// the tool prints, and a failed openssl stops the step before the refresh.
+func TestRefreshStepPausesWorkflowCommands(t *testing.T) {
+	before, script := refreshStep(t)
+	for line := range strings.Lines(before) {
+		uses, ok := strings.CutPrefix(strings.TrimSpace(line), "uses: ")
+		if ok && !strings.HasPrefix(uses, "actions/checkout@") && !strings.HasPrefix(uses, "actions/setup-go@") {
+			t.Errorf("a step before the refresh uses %s, whose problem matchers the step does not remove", uses)
+		}
 	}
+	const token = "0123456789abcdef0123456789abcdef"
+	run := func(t *testing.T, opensslStatus int) (string, error) {
+		stubs := fmt.Sprintf("openssl() { echo %s; return %d; }\ngo() { echo tool-out; echo tool-err >&2; }\n", token, opensslStatus)
+		file := filepath.Join(t.TempDir(), "step.sh")
+		if err := os.WriteFile(file, []byte(stubs+script), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.CommandContext(t.Context(), "bash", "--noprofile", "--norc", "-eo", "pipefail", file)
+		cmd.Env = append(os.Environ(), "RUNNER_TEMP="+t.TempDir())
+		out, err := cmd.Output()
+		return string(out), err
+	}
+	t.Run("the matcher goes and commands pause before the tool prints", func(t *testing.T) {
+		out, err := run(t, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := "::remove-matcher owner=go::\n::stop-commands::" + token + "\ntool-out\ntool-err\n"; out != want {
+			t.Errorf("the step printed %q, want %q", out, want)
+		}
+	})
+	t.Run("a failed openssl stops the step before the refresh", func(t *testing.T) {
+		out, err := run(t, 1)
+		if err == nil || strings.Contains(out, "tool-") {
+			t.Errorf("the step went on (%v): %q", err, out)
+		}
+	})
 }
 
 func TestCopyModuleLeavesOutGit(t *testing.T) {

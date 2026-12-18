@@ -226,22 +226,26 @@ func extractSymbol(src []byte, symbol, kind string) (csSymbol, error) {
 	if err != nil {
 		return csSymbol{}, err
 	}
-	at := findDecl(toks, symbol, declTypes[kind])
-	if at < 0 {
-		return csSymbol{}, errRenamed
+	at, err := findDecl(toks, symbol, declTypes[kind])
+	if err != nil {
+		return csSymbol{}, err
 	}
 	r := &tokReader{toks: toks, pos: at}
+	typ := toks[at-2].text
 	switch kind {
 	case kindRegex, kindReplace:
-		return r.regexDecl(kind == kindReplace)
+		return r.regexDecl(typ, kind == kindReplace)
 	case kindList:
-		return r.listDecl()
+		return r.listDecl(typ)
 	default:
 		return r.enumDecl()
 	}
 }
 
-var errRenamed = errors.New("renamed or removed")
+var (
+	errRenamed  = errors.New("renamed or removed")
+	errDeclared = errors.New("declared more than once")
+)
 
 type tokKind uint8
 
@@ -262,16 +266,17 @@ type csToken struct {
 // joined, so HashSet<string> is one token), decoded strings and punctuation,
 // dropping whitespace and comments.
 func lexCSharp(src string) ([]csToken, error) {
-	toks, _, err := lexSpans(src)
+	toks, _, _, err := lexSpans(src)
 	return toks, err
 }
 
-// lexSpans is lexCSharp that also returns each comment's byte span.
-func lexSpans(src string) (toks []csToken, comments [][2]int, err error) {
+// lexSpans is lexCSharp that also returns the byte spans of the comments and
+// of the character literals it drops.
+func lexSpans(src string) (toks []csToken, comments, chars [][2]int, err error) {
 	for i := 0; i < len(src); {
 		n, tok, err := lexOne(src[i:])
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		switch {
 		case tok != nil:
@@ -279,10 +284,12 @@ func lexSpans(src string) (toks []csToken, comments [][2]int, err error) {
 			toks = append(toks, *tok)
 		case strings.HasPrefix(src[i:], "//") || strings.HasPrefix(src[i:], "/*"):
 			comments = append(comments, [2]int{i, i + n})
+		case src[i] == '\'':
+			chars = append(chars, [2]int{i, i + n})
 		}
 		i += n
 	}
-	return toks, comments, nil
+	return toks, comments, chars, nil
 }
 
 // lexOne reads the token at the start of s, or skips one space, comment or
@@ -404,21 +411,29 @@ func csEscape(b *strings.Builder, s string) (int, error) {
 	return 0, fmt.Errorf(`escape \%c is not read`, s[0])
 }
 
-// findDecl returns the index after "<type> symbol =" (or "enum symbol"),
-// or -1.
-func findDecl(toks []csToken, symbol string, types []string) int {
+// findDecl returns the index after toks' "<type> symbol" (or "enum
+// symbol"), which must be there once.
+func findDecl(toks []csToken, symbol string, types []string) (int, error) {
+	at := -1
 	for i := 1; i < len(toks); i++ {
 		if toks[i].kind != tokIdent || toks[i].text != symbol || toks[i-1].kind != tokIdent {
 			continue
 		}
 		typ := toks[i-1].text
 		for _, t := range types {
-			if typ == t || strings.HasSuffix(t, ",") && strings.HasPrefix(typ, t) {
-				return i + 1
+			if typ != t && (!strings.HasSuffix(t, ",") || !strings.HasPrefix(typ, t)) {
+				continue
 			}
+			if at >= 0 {
+				return 0, errDeclared
+			}
+			at = i + 1
 		}
 	}
-	return -1
+	if at < 0 {
+		return 0, errRenamed
+	}
+	return at, nil
 }
 
 type tokReader struct {
@@ -443,17 +458,31 @@ func (r *tokReader) expect(text string) error {
 	return nil
 }
 
-// regexDecl reads "= new[ Regex](@"...", [replacement,] options)".
-func (r *tokReader) regexDecl(replace bool) (csSymbol, error) {
+// newCall reads "= new" and the type it constructs, which when written must
+// be typ, the declared one; it returns the token after them.
+func (r *tokReader) newCall(typ string) (csToken, error) {
 	if err := r.expect("="); err != nil {
-		return csSymbol{}, err
+		return csToken{}, err
 	}
 	if t, _ := r.next(); t.text != "new" {
-		return csSymbol{}, errors.New("not a constructor call")
+		return csToken{}, errors.New("not a constructor call")
 	}
 	t, _ := r.next()
-	if t.kind == tokIdent {
-		t, _ = r.next()
+	if t.kind != tokIdent {
+		return t, nil
+	}
+	if t.text != typ {
+		return csToken{}, fmt.Errorf("constructs %s, not the declared %s", t.text, typ)
+	}
+	t, _ = r.next()
+	return t, nil
+}
+
+// regexDecl reads "= new[ typ](@"...", [replacement,] options)".
+func (r *tokReader) regexDecl(typ string, replace bool) (csSymbol, error) {
+	t, err := r.newCall(typ)
+	if err != nil {
+		return csSymbol{}, err
 	}
 	if t.text != "(" {
 		return csSymbol{}, errors.New("not a constructor call")
@@ -502,37 +531,85 @@ func (r *tokReader) options() ([]string, error) {
 	}
 }
 
-// listDecl reads a HashSet's strings, or a Dictionary's string keys, from the
-// collection initializer.
-func (r *tokReader) listDecl() (csSymbol, error) {
-	for {
-		t, ok := r.next()
-		if !ok || t.text == ";" {
-			return csSymbol{}, errors.New("no collection initializer")
-		}
-		if t.text == "{" {
-			break
-		}
+// listDecl reads "= new[ typ][(comparer)] { entries }": a HashSet's string
+// entries, or a Dictionary's { "key", Value } entries' keys. Any other shape
+// is refused, so no entry the reader cannot read drops out of the list.
+func (r *tokReader) listDecl(typ string) (csSymbol, error) {
+	t, err := r.newCall(typ)
+	if err != nil {
+		return csSymbol{}, err
 	}
+	if t.text == "(" {
+		if err := r.comparer(); err != nil {
+			return csSymbol{}, err
+		}
+		t, _ = r.next()
+	}
+	if t.text != "{" {
+		return csSymbol{}, errors.New("no collection initializer")
+	}
+	dict := strings.HasPrefix(typ, "Dictionary<")
 	var sym csSymbol
-	for depth := 1; depth > 0; {
-		t, ok := r.next()
-		switch {
-		case !ok:
-			return csSymbol{}, errors.New("unterminated initializer")
-		case t.text == "{":
-			depth++
-			if r.pos < len(r.toks) && r.toks[r.pos].kind == tokString {
-				sym.values = append(sym.values, r.toks[r.pos].text)
-				r.pos++
-			}
-		case t.text == "}":
-			depth--
-		case t.kind == tokString && depth == 1:
-			sym.values = append(sym.values, t.text)
+	for {
+		if t, _ = r.next(); t.text == "}" {
+			return sym, nil
+		}
+		v, err := r.listEntry(t, dict)
+		if err != nil {
+			return csSymbol{}, err
+		}
+		sym.values = append(sym.values, v)
+		switch t, _ = r.next(); t.text {
+		case "}":
+			return sym, nil
+		case ",":
+		default:
+			return csSymbol{}, fmt.Errorf("%q after entry %q is not read", t.text, v)
 		}
 	}
-	return sym, nil
+}
+
+// comparer reads a collection's argument list after its "(": none, or one
+// StringComparer, which changes no lookup of a lower-case entry.
+func (r *tokReader) comparer() error {
+	t, _ := r.next()
+	if t.text == ")" {
+		return nil
+	}
+	if t.kind != tokIdent || !strings.HasPrefix(t.text, "StringComparer.") {
+		return fmt.Errorf("constructor argument %q is not read", t.text)
+	}
+	return r.expect(")")
+}
+
+// listEntry reads the entry that starts at t: a string literal, or for a
+// Dictionary { "key", Value }, whose key it returns. The parser looks the
+// lowered extension up, so an entry must be lower case.
+func (r *tokReader) listEntry(t csToken, dict bool) (string, error) {
+	if dict {
+		if t.text != "{" {
+			return "", fmt.Errorf("entry %q is not { key, value }", t.text)
+		}
+		t, _ = r.next()
+	}
+	if t.kind != tokString {
+		return "", fmt.Errorf("entry %q is not one string literal", t.text)
+	}
+	if dict {
+		if err := r.expect(","); err != nil {
+			return "", err
+		}
+		if v, _ := r.next(); v.kind != tokIdent {
+			return "", fmt.Errorf("the value of entry %q is %q, not a name", t.text, v.text)
+		}
+		if err := r.expect("}"); err != nil {
+			return "", err
+		}
+	}
+	if strings.ToLower(t.text) != t.text {
+		return "", fmt.Errorf("entry %q is not lower case", t.text)
+	}
+	return t.text, nil
 }
 
 // enumDecl reads members and their values, implicit ones counting on.

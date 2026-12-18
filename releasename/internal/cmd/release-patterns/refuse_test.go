@@ -453,6 +453,20 @@ func TestImportRefusesDrift(t *testing.T) {
 		{"source value outside enum", func(f *fixture) {
 			f.files[trashRepo+"/"+cfPath] = strings.Replace(fixtureCF, `"value": 1}`, `"value": 7}`, 1)
 		}, "Source value 7 is outside the arr's enum"},
+		{"a title value that is null", func(f *fixture) {
+			f.files[trashRepo+"/"+cfPath] = strings.Replace(fixtureCF, `"value": "\\b(strm|streamer(hd)?)\\b"`, `"value": null`, 1)
+		}, "spec Streamer: implementation, negate, required and fields.value must each be set, and not null"},
+		{"a source value that is null", func(f *fixture) {
+			f.files[trashRepo+"/"+cfPath] = strings.Replace(fixtureCF, `"value": 1}`, `"value": null}`, 1)
+		}, "spec Online: implementation, negate, required and fields.value must each be set, and not null"},
+		{"a spec with no negate", func(f *fixture) {
+			f.files[trashRepo+"/"+cfPath] = strings.Replace(fixtureCF, `"negate": false, "required": true,`, `"required": true,`, 1)
+		}, "spec Streamer: implementation, negate, required and fields.value must each be set, and not null"},
+		{"a specification that is null", func(f *fixture) {
+			f.files[trashRepo+"/"+cfPath] = strings.Replace(fixtureCF, `"specifications": [`, `"specifications": [null,`, 1)
+		}, cfPath + ": a specification has no name"},
+		{"a replacement that inserts text", func(f *fixture) { replaceSource(f, "x") }, `replacement "x" is not empty: a cleanup that inserts or substitutes text needs an override`},
+		{"a replacement that substitutes a group", func(f *fixture) { replaceSource(f, "$1") }, `replacement "$1" is not empty`},
 		{"symbol renamed", func(f *fixture) {
 			f.files[fixtureRepo+"/"+parserPath] = strings.Replace(fixtureParser, "SourceRegex", "SourceRegexV2", 1)
 		}, "SourceRegex: renamed or removed"},
@@ -505,6 +519,14 @@ func TestImportRefusesDrift(t *testing.T) {
 			}
 		})
 	}
+}
+
+// replaceSource declares the fixture's SourceRegex as a RegexReplace with
+// replacement.
+func replaceSource(f *fixture, replacement string) {
+	src := strings.Replace(fixtureParser, "Regex SourceRegex", "RegexReplace SourceRegex", 1)
+	f.files[fixtureRepo+"/"+parserPath] = strings.Replace(src, `)\b",`, `)\b", "`+replacement+`",`, 1)
+	f.manifest["symbols"].([]any)[0].(map[string]any)["kind"] = "replace"
 }
 
 // TestRefusalsAreOneLineEach: upstream text with a line break in a refusal
