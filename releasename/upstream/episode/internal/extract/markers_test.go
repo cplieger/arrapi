@@ -78,6 +78,18 @@ func TestMark(t *testing.T) {
 			sites:   []Site{{"episode", []int{0}}, {"season", []int{1}}},
 			spells:  []string{"", ""},
 		},
+		{ // a later branch's chain goes on before its group, as the first branch's does
+			in:      `^«S»(?:(?<season>\d)Z|«-»(?<season>\d))$`,
+			pattern: `^(?<_m0>S)(?:(?<season>\d)Z|(?<_m1>-)(?<season>\d))$`,
+			sites:   []Site{{"season", []int{0}}, {"season", []int{1, 0}}},
+			spells:  []string{"", "-"},
+		},
+		{ // a branch of the whole pattern starts at its start
+			in:      `«S»(?<season>\d)|«-»(?<episode>\d)`,
+			pattern: `(?<_m0>S)(?<season>\d)|(?<_m1>-)(?<episode>\d)`,
+			sites:   []Site{{"season", []int{0}}, {"episode", []int{1}}},
+			spells:  []string{"", "-"},
+		},
 	} {
 		got, err := Mark(tc.in, testNumbers)
 		if err != nil {
@@ -97,7 +109,7 @@ func TestMarkRefuses(t *testing.T) {
 		`(?<=«S»)(?<season>\d)`:                      "sits inside an assertion",
 		`(?!«x»)(?<season>\d)`:                       "sits inside an assertion",
 		`(?:«S»|x)(?<season>\d)`:                     "in no site's chain",
-		`(?:x|«S»)(?<season>\d)`:                     "in no site's chain", // the walk never depends on branch order
+		`(?:x|«S»)(?<season>\d)`:                     "in no site's chain",
 		`a)«x»(?<episode>\d)`:                        "a ) that closes no group",
 		`(a«x»(?<episode>\d)`:                        "an unclosed group",
 		`«a|b»(?<episode>\d)`:                        "alternation",

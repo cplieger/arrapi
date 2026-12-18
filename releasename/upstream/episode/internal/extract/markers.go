@@ -167,9 +167,9 @@ func withSlots(donor []tok, edges []edge, end int) ([]tok, error) {
 	return out, nil
 }
 
-// structure is the one pass over the group tree that every later check
-// reads, so no check keeps a stack or rescans; it returns the slot count and
-// fails on an unbalanced group.
+// structure records each token's place in the group tree and pairs group
+// edges and slot delimiters; it returns the slot count and fails on an
+// unbalanced group.
 func structure(toks []tok) (int, error) {
 	var groups []int
 	slots, openAt := 0, -1
@@ -251,14 +251,18 @@ func inOwnName(toks []tok, k int) bool {
 }
 
 // chainBack reads the slot chain of the group opening at toks[k] back from
-// it. It steps over the opening of a group whose first branch starts there
-// and over the end of a group of one branch that is no assertion and that
-// no quantifier follows; a slot right before joins the chain.
+// it. A branch starts where its group opens (or the pattern starts), so at a
+// | the walk goes on from there, as from the first branch. It steps over an
+// opening that is no assertion and no named group, and over the end of a
+// group of one branch that is no assertion and that no quantifier follows; a
+// slot right before joins the chain.
 func chainBack(toks []tok, k int) []int {
 	var chain []int
 	for j := k - 1; j >= 0; j-- {
 		t := &toks[j]
 		switch {
+		case t.text == "|":
+			j = t.parent + 1
 		case t.open && !t.look && !strings.HasPrefix(t.text, "(?<"):
 		case t.text == ")" && !toks[t.pair].look && !toks[t.pair].alt && !toks[j+1].quant:
 		case t.text == string(slotClose):
@@ -359,8 +363,7 @@ func (t *tok) writesAll(rs []rune) bool {
 	return !slices.ContainsFunc(rs, func(r rune) bool { return !slices.Contains(t.writes, r) })
 }
 
-// inSlot reports whether checkSlot reads toks[k] as a consuming atom, and
-// fails on a token a slot may not hold.
+// inSlot reports a consuming atom; it fails on a token a slot may not hold.
 func (t *tok) inSlot(toks []tok, k, parent int) (bool, error) {
 	switch {
 	case t.text == "|" && t.parent == parent:
