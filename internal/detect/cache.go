@@ -36,37 +36,51 @@ func (c *cache) get(ctx context.Context) (d *transport.Detection, ran bool, err 
 	if cur := c.t.Current(); cur != nil {
 		return cur, false, nil
 	}
-	d, err = c.run(ctx)
-	return d, true, err
+	return c.join(ctx, true)
 }
 
 // run leads or joins the one in-flight lazy run, whatever is installed, and installs
-// its detection. A waiter whose leader's context ended, or whose run was doomed when
-// it joined, leads or joins the next run once, never a run beside it; that next
-// run's outcome is final.
+// its detection.
 func (c *cache) run(ctx context.Context) (*transport.Detection, error) {
+	d, _, err := c.join(ctx, false)
+	return d, err
+}
+
+// join is run for get when lazy: with no run in flight, a lazy caller takes the
+// detection installed since its own check instead of leading, read under mu, which a
+// leader takes only after it installs. A waiter whose leader's context ended, or
+// whose run was doomed when it joined, leads or joins the next run once, never a run
+// beside it; that next run's outcome is final.
+func (c *cache) join(ctx context.Context, lazy bool) (*transport.Detection, bool, error) {
 	for again := true; ; again = false {
 		c.mu.Lock()
 		f := c.flight
+		if f == nil && lazy {
+			if cur := c.t.Current(); cur != nil {
+				c.mu.Unlock()
+				return cur, false, nil
+			}
+		}
 		if f == nil {
 			f = &flight{done: make(chan struct{})}
 			c.flight = f
 			c.mu.Unlock()
-			return c.lead(ctx, f)
+			d, err := c.lead(ctx, f)
+			return d, true, err
 		}
 		joined := c.t.State().Epoch
 		c.mu.Unlock()
 		select {
 		case <-f.done:
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return nil, true, ctx.Err()
 		}
 		// A run anchored before the epoch the waiter read could not pass its end
 		// check, since the epoch only grows: its failure says nothing about the
 		// server the waiter asked about.
 		doomed := f.anchored && f.anchor < joined
 		if f.err == nil || !again || (!f.canceled && !doomed) {
-			return f.det, f.err
+			return f.det, true, f.err
 		}
 	}
 }
