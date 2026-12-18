@@ -32,3 +32,10 @@ func TestReadLongNames(t *testing.T) {
 		}
 	}
 }
+
+// TestMarkedMatchesInBudget is TestMarkedMatches with the production match
+// timeout, run serially so no other shard competes for the CPU: a rule the
+// slot groups slow past the timeout fails.
+func TestMarkedMatchesInBudget(t *testing.T) {
+	markedMatches(t, matchTimeout, 1)
+}

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/dlclark/regexp2/v2"
@@ -16,23 +17,33 @@ import (
 // TestMarkedMatches: every report rule's marked pattern, which the reader
 // runs, matches as its donor pattern does: the same matches, and for every
 // donor group the same captures in order. The titles are the simple titles
-// of every oracle name, span seed and marker witness, and of each with its
-// last rune cut and with a 0 after its first digit, which move the rules'
-// numeric boundaries. Every marked rule must match some title. Both run with
-// the production match timeout, so a rule the added groups slow past it
-// fails here too; a race build, too slow for that timeout, runs with none.
+// of every oracle name, span seed and marker pin, and of each with its last
+// rune cut and with a 0 after its first digit, which move the rules' numeric
+// boundaries. Every marked rule must match some title. It runs with no match
+// timeout; TestMarkedMatchesInBudget repeats it with the production one.
 func TestMarkedMatches(t *testing.T) {
-	timeout := matchTimeout
-	if raceDetector {
-		timeout = regexp2.DefaultMatchTimeout
+	matched := markedMatches(t, regexp2.DefaultMatchTimeout, 4)
+	for i, p := range sonarrV4Table.reportTitle {
+		if p.marked != "" && !matched[i] {
+			t.Errorf("rule line %d: no title matches it; add a marker pin", p.line)
+		}
 	}
+}
+
+// markedMatches compares every report rule with its donor over the titles
+// in shards parallel subtests and reports which rules matched.
+func markedMatches(t *testing.T, timeout time.Duration, shards int) []bool {
+	t.Helper()
 	v := newV4Rules(timeout)
 	donors := make([]*regex, len(sonarrV4Table.reportTitle))
 	for i := range sonarrV4Table.reportTitle {
 		p := &sonarrV4Table.reportTitle[i]
 		donors[i] = mustCompile(&pattern{expr: p.expr, opts: p.opts, line: p.line}, timeout)
 	}
-	names := slices.Concat(spanSeeds, markedWitnesses)
+	names := slices.Clone(spanSeeds)
+	for _, pin := range markerPins {
+		names = append(names, pin.name)
+	}
 	for _, f := range []string{"sonarr-v4.tsv", "sonarr2-v4.tsv"} {
 		for _, row := range readOracle(t, "sonarr-v4", f) {
 			names = append(names, row.cells["title"])
@@ -46,25 +57,25 @@ func TestMarkedMatches(t *testing.T) {
 			names = append(names, n[:k+1]+"0"+n[k+1:])
 		}
 	}
-	// Parallel shards keep a race build's run short.
-	const shards = 4
-	matched := make([][]bool, shards)
+	found := make([][]bool, shards)
 	t.Run("shards", func(t *testing.T) {
 		for sh := range shards {
 			t.Run(strconv.Itoa(sh), func(t *testing.T) {
 				t.Parallel()
-				matched[sh] = make([]bool, len(donors))
+				found[sh] = make([]bool, len(donors))
 				for k := sh; k < len(names); k += shards {
-					compareMarked(t, v, donors, names[k], matched[sh])
+					compareMarked(t, v, donors, names[k], found[sh])
 				}
 			})
 		}
 	})
-	for i, p := range sonarrV4Table.reportTitle {
-		if p.marked != "" && !slices.ContainsFunc(matched, func(m []bool) bool { return m[i] }) {
-			t.Errorf("rule line %d: no title matches it; add a witness", p.line)
+	matched := make([]bool, len(donors))
+	for _, f := range found {
+		for i, m := range f {
+			matched[i] = matched[i] || m
 		}
 	}
+	return matched
 }
 
 // compareMarked runs every donor rule and its marked copy over name's simple
@@ -99,14 +110,6 @@ func compareMarked(t *testing.T, v *v4Rules, donors []*regex, name string, match
 }
 
 func isASCIIDigit(r rune) bool { return r >= '0' && r <= '9' }
-
-// markedWitnesses are names for marked rules the oracle names never match,
-// one per rule, by its donor line.
-var markedWitnesses = []string{
-	"1x01 1x02 Show",        // 79
-	"[Grp] Show [05.5]",     // 337: the pre-substitutions rewrite a whole number in brackets
-	"Season.1.05.720p.HDTV", // 410
-}
 
 // matchDiff says how two match lists differ in their matches or in any
 // donor group's captures; "" when they agree.

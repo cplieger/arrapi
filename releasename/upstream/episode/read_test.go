@@ -7,6 +7,7 @@ package episode
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -358,80 +359,154 @@ func TestReadUnknownSet(t *testing.T) {
 	}
 }
 
-// TestReadMarkers pins each number's marker and form on the chosen reading,
-// as the rule's slots in testdata/markers.txt read them. Names are oracle
-// rows (S01.E.01, 01 ~ 12, afl.3 en 4) or follow the report rule line that
-// chooses them.
+// markerPin is one number's marker and form on one report rule's reading of
+// a name, as the rule's slots in testdata/markers.txt read them.
+type markerPin struct {
+	name, marker string
+	line         int // the rule's donor line
+	capture      Capture
+	nth          int // the capture's occurrence among the reading's captures of its kind
+	at           int // the marker's byte offset in name
+	form         Form
+}
+
+// markerPins: names are oracle rows (S01.E.01, 01 ~ 12, afl.3 en 4), span
+// seeds, or follow the rule they pin. Every report rule with slots has one
+// with a marker, so a rule that loses its slots fails TestReadMarkers.
+var markerPins = []markerPin{
+	{"2x04x05.720p.BluRay-FUTV", "2x04", 83, CaptureEpisode, 0, 0, FormX},
+	{"2x04x05.720p.BluRay-FUTV", "x05", 83, CaptureEpisode, 1, 4, FormX},
+	{"Show.1x05x06.720p.HDTV-Grp", "1x05", 223, CaptureEpisode, 0, 5, FormX},
+	{"Show.1x05x06.720p.HDTV-Grp", "x06", 223, CaptureEpisode, 1, 9, FormX},
+	{"Show.1xx05.720p.HDTV-Grp", "1xx05", 223, CaptureEpisode, 0, 5, FormX},
+	{"Show.S01xE05.720p.HDTV-Grp", "xE05", 223, CaptureEpisode, 0, 8, FormEPrefix},
+	{"Show.S02EE05.720p.HDTV-Grp", "EE05", 223, CaptureEpisode, 0, 8, FormEPrefix},
+	{"Series.Title.S01.E.01.English.AC3.DL.1080p.BluRay-Sonarr", "S01", 303, CaptureSeason, 0, 13, FormSPrefix},
+	{"Series.Title.S01.E.01.English.AC3.DL.1080p.BluRay-Sonarr", "E.01", 303, CaptureEpisode, 0, 17, FormEPrefix},
+	{"Show.S01E05-E06.720p.HDTV-Grp", "E06", 223, CaptureEpisode, 1, 12, FormEPrefix},
+	{"Show.S01E05-06.720p.HDTV-Grp", "06", 215, CaptureEpisode, 1, 12, FormDash},
+	{"Show (S01E05) 720p", "S01", 287, CaptureSeason, 0, 6, FormSPrefix},
+	{"[REQ] S01E05 720p HDTV x264-Grp", "S01", 223, CaptureSeason, 0, 6, FormSPrefix},
+	{"[Grp] Show - 01 ~ 12 [1080p]", "01", 119, CaptureAbsolute, 0, 13, FormDash},
+	{"[Grp] Show - 01 ~ 12 [1080p]", "~ 12", 119, CaptureAbsolute, 1, 16, FormTilde},
+	{"[Grp] The Part - 05 [1080p]", "05", 127, CaptureAbsolute, 0, 17, FormDash},
+	{"[Grp] Show #05 [1080p]", "#05", 151, CaptureAbsolute, 0, 11, FormHash},
+	{"Show [01-02] [1080p] [ABCDEF12]", "[01", 438, CaptureAbsolute, 0, 5, FormBracket},
+	{"Show [01-02] [1080p] [ABCDEF12]", "02", 438, CaptureAbsolute, 1, 9, FormDash},
+	{"Show.Name.Part:2.720p.HDTV.x264-Grp", "Part:2", 267, CaptureEpisode, 0, 10, FormWord},
+	{"Show Name Episode . 12 720p", "Episode . 12", 426, CaptureAbsolute, 0, 10, FormWord},
+	{"The Series (2020).2024-04-05.12.34.56", "2020", 67, CaptureTitleYear, 0, 12, FormBare},
+	{"The Series (2020).2024-04-05.12.34.56", "2024", 67, CaptureAirYear, 0, 18, FormBare},
+	{"Show.2024.04.05.BonusS02E03", "S02", 203, CaptureSeason, 0, 21, FormSPrefix},
+	{"Show.2024.04.05.BonusS02E03", "E03", 203, CaptureEpisode, 0, 24, FormEPrefix},
+	{"Show.Name.Part#2.720p.HDTV.x264-Grp", "Part#2", 267, CaptureEpisode, 0, 10, FormWord}, // \W takes the #
+	{"Show / S1#05 [Group]", "05", 211, CaptureEpisode, 0, 10, FormBare},                    // \W takes the #
+	{"Show / (S1[ 05) [Group]", "05", 211, CaptureEpisode, 0, 12, FormBare},
+	{"Show / S1-05 [Group]", "05", 211, CaptureEpisode, 0, 10, FormBare}, // \W takes the -, which no slot writes
+	{"Show / S1#05-06 of 10 [Group]", "06", 211, CaptureEpisode, 1, 13, FormDash},
+	{"Show / S1#05-06 of 10 [Group]", "of 10", 211, CaptureEpisodeCount, 0, 16, FormWord},
+	{"Show (S1#05) / Other (S2E01)", "05", 299, CaptureEpisode, 0, 9, FormBare},
+	{"Series T Se.3 afl.3 en 4", "Se.3", 402, CaptureSeason, 0, 9, FormWord},
+	{"Series T Se.3 afl.3 en 4", "afl.3", 402, CaptureEpisode, 0, 14, FormWord},
+	{"Series T Se.3 afl.3 en 4", "4", 402, CaptureEpisode, 1, 23, FormDash},
+	{"Show.S01ex05", "ex05", 223, CaptureEpisode, 0, 8, FormX},
+	{"Show.S01e.x05", "e.x05", 223, CaptureEpisode, 0, 8, FormX}, // the last letter run decides
+	{"Show.Episode.7", "Episode.7", 333, CaptureAbsolute, 0, 5, FormWord},
+	{"Show.S01EE05.720p", "EE05", 223, CaptureEpisode, 0, 8, FormEPrefix},
+	{"Show.S01xE05.720p", "xE05", 223, CaptureEpisode, 0, 8, FormEPrefix},
+	{"Show.S01x05.720p.HDTV-Grp", "x05", 223, CaptureEpisode, 0, 8, FormX},
+	{"Show.Name.S01e01-e02.720p", "e02", 223, CaptureEpisode, 1, 17, FormEPrefix},
+	{"Show [HDTV][Cap.101-102]", "Cap.1", 357, CaptureSeason, 0, 12, FormWord},
+	{"Show [HDTV][Cap.101-102]", "1", 357, CaptureSeason, 1, 20, FormDash},
+	{"Show.1x12345", "1", 311, CaptureSeason, 0, 5, FormBare},
+	{"Show.1x12345", "1x12345", 311, CaptureEpisode, 0, 5, FormX},
+	{"Show.S01.P02.720p", "P02", 243, CaptureSeasonPart, 0, 9, FormOther},
+	{"Show Complete Series S01-03 720p", "03", 239, CaptureSeason, 1, 25, FormDash},
+	{"Show Complete Series S01-S03", "S03", 239, CaptureSeason, 1, 25, FormSPrefix},
+	{"[Grp] Show - 01-02 [ABCDEF12]", "02", 131, CaptureAbsolute, 1, 16, FormDash},
+	{"Show.Part.One.HDTV", "Part.One", 271, CaptureEpisode, 0, 5, FormWord},
+	{"Show [Season 2]", "Season 2", 454, CaptureSeason, 0, 6, FormWord},
+	{"Show #123 720p", "123", 446, CaptureAbsolute, 0, 6, FormBare},    // \W takes the #, which no slot writes
+	{"Show [01x05] [Group]", "01", 325, CaptureSeason, 0, 6, FormBare}, // the [ encloses the pair
+	{"Show [01x05] [Group]", "01x05", 325, CaptureEpisode, 0, 6, FormX},
+	{"Show [S01x05] [Group]", "S01", 325, CaptureSeason, 0, 6, FormSPrefix},
+	{"Show [S01x05] [Group]", "x05", 325, CaptureEpisode, 0, 9, FormX},
+	{"S03E01.S03E02.720p.HDTV.X264-DIMENSION", "E02", 75, CaptureEpisode, 1, 10, FormEPrefix},
+	{"1x01 1x02 Show", "1x02", 79, CaptureEpisode, 1, 5, FormX},
+	{"Series.Title.S06E01b.Fade.Out.Fade.in.Part.2.1080p.DSNP.WEB-DL.AAC2.0.H.264-FLUX", "E01", 87, CaptureEpisode, 0, 16, FormEPrefix},
+	{"S07E23 .avi", "E23", 91, CaptureEpisode, 0, 3, FormEPrefix},
+	{"[Kaleido-subs] Animation - 12 (S01E12) - (WEB 1080p HEVC x265 10-bit E-AC3 2.0) [1ADD8F6D]", "12", 95, CaptureAbsolute, 0, 27, FormDash},
+	{"[Dae-P9] Anime Series - 05 - S01E05 - Marrying by Contesting (BD 1080p HEVC FLAC AAC) [Dual Audio] [5BCD56B8]", "05", 99, CaptureAbsolute, 0, 24, FormDash},
+	{"[scnzbefnet][509103] 2.Developers.Series.S03E18.720p.HDTV.X264-DIMENSION", "E18", 103, CaptureEpisode, 0, 44, FormEPrefix},
+	{"[MGS] - Series Title - Episode 02v2 - [D8B6C90D]", "Episode 02", 107, CaptureAbsolute, 0, 23, FormWord},
+	{"[K-F] Some Anime Show 214 10x14", "10x14", 111, CaptureEpisode, 0, 26, FormX},
+	{"[K-F] Some Anime Show S10E14 214", "E14", 115, CaptureEpisode, 0, 25, FormEPrefix},
+	{"[DameDesuYo] Another Anime With Special Naming (Season 2) - 33 (1280x720 10bit EAC3) [42A12A76].mkv", "Season 2", 123, CaptureSeason, 0, 48, FormWord},
+	{"[Vivid] Some Anime Show S01 [Web][MKV][h264 10-bit][1080p][AAC 2.0]", "S01", 135, CaptureSeason, 0, 24, FormSPrefix},
+	{"[Judas] Some Anime Show 091-123 [1080p][HEVC x265 10bit][Dual-Audio][Multi-Subs]", "123", 139, CaptureAbsolute, 1, 28, FormDash},
+	{"【Grp】 Show - 05 【1080p】", "05", 143, CaptureAbsolute, 0, 17, FormDash},
+	{"[HorribleSubs] Some Anime Show 01 - 119 [1080p] [Batch]", "119", 147, CaptureAbsolute, 1, 36, FormDash},
+	{"Series.S03E01.S03E02.720p.HDTV.X264-DIMENSION", "E02", 155, CaptureEpisode, 1, 17, FormEPrefix},
+	{"Series.Title.2x04.2x05.720p.BluRay-FUTV", "2x05", 159, CaptureEpisode, 1, 18, FormX},
+	{"Series Title S01E11.5 [SP]-The Poppies Bloom Red on the Battlefield", "E11", 163, CaptureEpisode, 0, 16, FormEPrefix},
+	{"Anime Title - S01E01 - (BD 1080p HEVC FLAC) [Dual Audio] [Group]", "E01", 167, CaptureEpisode, 0, 17, FormEPrefix},
+	{"Series Title (2010) - S01E01-02 (001-002) - Episode Title (1) HDTV-720p v2 [RlsGrp]", "002", 171, CaptureAbsolute, 1, 37, FormDash},
+	{"The Shadow Series S01 E01-08 WebRip Dual Audio [Hindi 5.1] 720p x264 AAC ESub", "08", 175, CaptureEpisode, 1, 26, FormDash},
+	{"Series Title Episode 56 [VOSTFR V2][720p][AAC]-Mystic Z-Team", "Episode 56", 179, CaptureAbsolute, 0, 13, FormWord},
+	{"Show - 101.5 [Grp]", "101.5", 183, CaptureAbsolute, 0, 7, FormDash},
+	{"Anime Title the Final - 09 (2021) [SubsPlease] [WEBRip] [HD 1080p]", "09", 187, CaptureAbsolute, 0, 24, FormDash},
+	{"Series Title - 010 (720p) [27AAA0A0].mkv", "010", 191, CaptureAbsolute, 0, 15, FormDash},
+	{"Some Show - 001 [6AFFEF6B]", "001", 195, CaptureAbsolute, 0, 12, FormDash},
+	{"Judge Developer 2016 02 25 S20E142", "E142", 199, CaptureEpisode, 0, 30, FormEPrefix},
+	{"The.Name.of.the.Series.S01E05-6.PL.1080p.WEBRip.x264-666", "6", 219, CaptureEpisode, 1, 30, FormDash},
+	{"Series Week S2009E09 [SDTV].avi", "S2009", 227, CaptureSeason, 0, 12, FormSPrefix},
+	{"Show 2016x05 1080p", "2016x05", 231, CaptureEpisode, 0, 5, FormX},
+	{"Show.S01.05", "S01", 235, CaptureSeason, 0, 5, FormSPrefix},
+	{"[Cheetah-Raws] Super Long Anime - 1000 (YTV 1280x720 x264 AAC)", "1000", 247, CaptureAbsolute, 0, 34, FormDash},
+	{"Anime Title - 1004 [Grp]", "1004", 251, CaptureAbsolute, 0, 14, FormDash},
+	{"Show.Name.2016.E05.720p", "E05", 255, CaptureEpisode, 0, 15, FormEPrefix},
+	{"Series.Title.E07-E08.180612.1080p-NEXT", "E08", 259, CaptureEpisode, 1, 17, FormEPrefix},
+	{"Series.Title.2015.09.07.Part.2.720p.HULU.WEBRip.AAC2.0.H.264-Sonarr", "Part.2", 263, CapturePart, 0, 24, FormWord},
+	{"Series Title Season 01 Episode 05-06 720p", "Episode 05", 279, CaptureEpisode, 0, 23, FormWord},
+	{"Series Title [S01E05] Episode Title", "E05", 283, CaptureEpisode, 0, 17, FormEPrefix},
+	{"grp-zoos01e11e12-1080p", "e12", 291, CaptureEpisode, 1, 13, FormEPrefix},
+	{"Series Title.S6.E1.E2.Episode Name.1080p.WEB-DL", "E2", 295, CaptureEpisode, 1, 19, FormEPrefix},
+	{"Show (S1#05) / Other (S2E01)", "S1", 299, CaptureSeason, 0, 6, FormSPrefix},
+	{"Series.S010E16.720p.HDTV.X264-DIMENSION", "S010", 307, CaptureSeason, 0, 7, FormSPrefix},
+	{"The Series And The Code - S42 Ep10718 - Ep10722", "Ep10722", 315, CaptureEpisode, 1, 40, FormEPrefix},
+	{"Show - S01 - E02 [1080p]", "E02", 319, CaptureEpisode, 0, 13, FormEPrefix},
+	{"Series Title S03 - EP14 VOSTFR [1080p] [HardSub] Yass'Kun", "EP14", 329, CaptureAbsolute, 0, 19, FormEPrefix},
+	{"[Grp] Show [05.5]", "[05.5", 337, CaptureAbsolute, 0, 11, FormBracket},
+	{"221205 ABC123 17研究所！ #17.ts", "#17", 341, CaptureEpisode, 0, 29, FormHash},
+	{"Series.Title.S01.2019.720p_Eng-Spa(Latino)_MovieClubMx", "S01", 345, CaptureSeason, 0, 13, FormSPrefix},
+	{"Title.the.Series.S02.Special-Inside.Chesters.Mill.HDTV.x264-BAJSKORV", "S02", 349, CaptureSeason, 0, 17, FormSPrefix},
+	{"Death.Series.2017.German.DD51.DL.1080p.NetflixHD.x264-TVS", "Series.2017", 353, CaptureSeason, 0, 6, FormWord},
+	{"S01E0000", "E0000", 366, CaptureEpisode, 0, 3, FormEPrefix},
+	{"Shortland.Series.S22E5363-E5366.HDTV.x264-FiHTV", "E5366", 371, CaptureEpisode, 1, 26, FormEPrefix},
+	{"SeriesTitle.E1135.Lasst.den.Mond.am.Himmel.stehen.GERMAN.1080p.WEBRip.x264-Group", "E1135", 394, CaptureAbsolute, 0, 12, FormEPrefix},
+	{"series title 7x4 audio latino", "7x4", 406, CaptureEpisode, 0, 13, FormX},
+	{"Season.1.05.720p.HDTV", "Season.1", 410, CaptureSeason, 0, 0, FormWord},
+	{"11-02 The Series Reaction (HD).m4v", "02", 414, CaptureEpisode, 0, 3, FormDash},
+	{"Michiko and Hatchin EP01-12 [1080p]", "12", 418, CaptureAbsolute, 1, 25, FormDash},
+	{"Some_Anime_Show_e66_time_is_money_part_one_marking_time", "e66", 422, CaptureAbsolute, 0, 16, FormEPrefix},
+	{"Some Anime Show 1-13 (English Dub) [720p]", "13", 430, CaptureAbsolute, 1, 18, FormDash},
+	{"Series Title Kai Episodio 13 Audio Latino", "Episodio 13", 434, CaptureAbsolute, 0, 17, FormWord},
+	{"Some Anime Show - 031 - The Resolution to Kill [Lunar].avi", "031", 442, CaptureAbsolute, 0, 18, FormDash},
+	{"Show - 123 720p", "123", 446, CaptureAbsolute, 0, 7, FormDash},
+	{"1x1", "1x1", 458, CaptureEpisode, 0, 0, FormX},
+}
+
+// TestReadMarkers pins each number's marker and form on its rule's reading,
+// and holds every report rule with slots to a pin with a marker.
 func TestReadMarkers(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		marker  string
-		capture Capture
-		nth     int // the capture's occurrence among the reading's captures of its kind
-		at      int // the marker's byte offset in name
-		form    Form
-	}{
-		{"2x04x05.720p.BluRay-FUTV", "2x04", CaptureEpisode, 0, 0, FormX},
-		{"2x04x05.720p.BluRay-FUTV", "x05", CaptureEpisode, 1, 4, FormX},
-		{"Show.1x05x06.720p.HDTV-Grp", "1x05", CaptureEpisode, 0, 5, FormX},
-		{"Show.1x05x06.720p.HDTV-Grp", "x06", CaptureEpisode, 1, 9, FormX},
-		{"Show.1xx05.720p.HDTV-Grp", "1xx05", CaptureEpisode, 0, 5, FormX},
-		{"Show.S01xE05.720p.HDTV-Grp", "xE05", CaptureEpisode, 0, 8, FormEPrefix},
-		{"Show.S02EE05.720p.HDTV-Grp", "EE05", CaptureEpisode, 0, 8, FormEPrefix},
-		{"Series.Title.S01.E.01.English.AC3.DL.1080p.BluRay-Sonarr", "S01", CaptureSeason, 0, 13, FormSPrefix},
-		{"Series.Title.S01.E.01.English.AC3.DL.1080p.BluRay-Sonarr", "E.01", CaptureEpisode, 0, 17, FormEPrefix},
-		{"Show.S01E05-E06.720p.HDTV-Grp", "E06", CaptureEpisode, 1, 12, FormEPrefix},
-		{"Show.S01E05-06.720p.HDTV-Grp", "06", CaptureEpisode, 1, 12, FormDash},
-		{"Show (S01E05) 720p", "S01", CaptureSeason, 0, 6, FormSPrefix},
-		{"[REQ] S01E05 720p HDTV x264-Grp", "S01", CaptureSeason, 0, 6, FormSPrefix},
-		{"[Grp] Show - 01 ~ 12 [1080p]", "01", CaptureAbsolute, 0, 13, FormDash},
-		{"[Grp] Show - 01 ~ 12 [1080p]", "~ 12", CaptureAbsolute, 1, 16, FormTilde},
-		{"[Grp] The Part - 05 [1080p]", "05", CaptureAbsolute, 0, 17, FormDash},
-		{"[Grp] Show #05 [1080p]", "#05", CaptureAbsolute, 0, 11, FormHash},
-		{"Show [01-02] [1080p] [ABCDEF12]", "[01", CaptureAbsolute, 0, 5, FormBracket},
-		{"Show [01-02] [1080p] [ABCDEF12]", "02", CaptureAbsolute, 1, 9, FormDash},
-		{"Show.Name.Part:2.720p.HDTV.x264-Grp", "Part:2", CaptureEpisode, 0, 10, FormWord},
-		{"Show Name Episode . 12 720p", "Episode . 12", CaptureAbsolute, 0, 10, FormWord},
-		{"The Series (2020).2024-04-05.12.34.56", "2020", CaptureTitleYear, 0, 12, FormBare}, // line 67
-		{"The Series (2020).2024-04-05.12.34.56", "2024", CaptureAirYear, 0, 18, FormBare},
-		{"Show.2024.04.05.BonusS02E03", "S02", CaptureSeason, 0, 21, FormSPrefix}, // line 203
-		{"Show.2024.04.05.BonusS02E03", "E03", CaptureEpisode, 0, 24, FormEPrefix},
-		{"Show.Name.Part#2.720p.HDTV.x264-Grp", "Part#2", CaptureEpisode, 0, 10, FormWord}, // line 267: \W takes the #
-		{"Show / S1#05 [Group]", "05", CaptureEpisode, 0, 10, FormBare},                    // line 211: \W takes the #
-		{"Show / (S1[ 05) [Group]", "05", CaptureEpisode, 0, 12, FormBare},
-		{"Show / S1-05 [Group]", "05", CaptureEpisode, 0, 10, FormBare}, // \W takes the -, which no slot writes
-		{"Show / S1#05-06 of 10 [Group]", "06", CaptureEpisode, 1, 13, FormDash},
-		{"Show / S1#05-06 of 10 [Group]", "of 10", CaptureEpisodeCount, 0, 16, FormWord},
-		{"Show (S1#05) / Other (S2E01)", "05", CaptureEpisode, 0, 9, FormBare}, // line 299
-		{"Series T Se.3 afl.3 en 4", "Se.3", CaptureSeason, 0, 9, FormWord},    // line 402
-		{"Series T Se.3 afl.3 en 4", "afl.3", CaptureEpisode, 0, 14, FormWord},
-		{"Series T Se.3 afl.3 en 4", "4", CaptureEpisode, 1, 23, FormDash},
-		{"Show.S01ex05", "ex05", CaptureEpisode, 0, 8, FormX},            // line 223
-		{"Show.S01e.x05", "e.x05", CaptureEpisode, 0, 8, FormX},          // the last letter run decides
-		{"Show.Episode.7", "Episode.7", CaptureAbsolute, 0, 5, FormWord}, // line 333
-		{"Show.S01EE05.720p", "EE05", CaptureEpisode, 0, 8, FormEPrefix},
-		{"Show.S01xE05.720p", "xE05", CaptureEpisode, 0, 8, FormEPrefix},
-		{"Show.S01x05.720p.HDTV-Grp", "x05", CaptureEpisode, 0, 8, FormX},
-		{"Show.Name.S01e01-e02.720p", "e02", CaptureEpisode, 1, 17, FormEPrefix},
-		{"Show [HDTV][Cap.101-102]", "Cap.1", CaptureSeason, 0, 12, FormWord}, // line 357
-		{"Show [HDTV][Cap.101-102]", "1", CaptureSeason, 1, 20, FormDash},
-		{"Show.1x12345", "1", CaptureSeason, 0, 5, FormBare}, // line 311
-		{"Show.1x12345", "1x12345", CaptureEpisode, 0, 5, FormX},
-		{"Show.S01.P02.720p", "P02", CaptureSeasonPart, 0, 9, FormOther},           // line 243
-		{"Show Complete Series S01-03 720p", "03", CaptureSeason, 1, 25, FormDash}, // line 239
-		{"Show Complete Series S01-S03", "S03", CaptureSeason, 1, 25, FormSPrefix},
-		{"[Grp] Show - 01-02 [ABCDEF12]", "02", CaptureAbsolute, 1, 16, FormDash}, // line 131
-		{"Show.Part.One.HDTV", "Part.One", CaptureEpisode, 0, 5, FormWord},        // line 271
-		{"Show [Season 2]", "Season 2", CaptureSeason, 0, 6, FormWord},            // line 454
-		{"Show #123 720p", "123", CaptureAbsolute, 0, 6, FormBare},                // line 446: \W takes the #, which no slot writes
-		{"Show [01x05] [Group]", "01", CaptureSeason, 0, 6, FormBare},             // line 325: the [ encloses the pair
-		{"Show [01x05] [Group]", "01x05", CaptureEpisode, 0, 6, FormX},
-		{"Show [S01x05] [Group]", "S01", CaptureSeason, 0, 6, FormSPrefix},
-		{"Show [S01x05] [Group]", "x05", CaptureEpisode, 0, 9, FormX},
-	} {
+	for _, tc := range markerPins {
 		t.Run(tc.marker, func(t *testing.T) {
-			_, rd := mustChoose(t, tc.name)
-			tok, ok := nthToken(rd, tc.capture, tc.nth)
+			rds := Read(t.Context(), SetSonarrV4, tc.name).Readings
+			i := slices.IndexFunc(rds, func(rd Reading) bool { return rd.Line == tc.line })
+			if i < 0 {
+				t.Fatalf("%q: rule line %d does not read it", tc.name, tc.line)
+			}
+			tok, ok := nthToken(rds[i], tc.capture, tc.nth)
 			if !ok {
 				t.Fatalf("%q: no capture %d of kind %d", tc.name, tc.nth, tc.capture)
 			}
@@ -440,6 +515,11 @@ func TestReadMarkers(t *testing.T) {
 				t.Errorf("%q: marker %+v form %v, want %+v %v", tc.name, tok.Marker, tok.Form, want, tc.form)
 			}
 		})
+	}
+	for _, p := range sonarrV4Table.reportTitle {
+		if p.marked != "" && !slices.ContainsFunc(markerPins, func(pin markerPin) bool { return pin.line == p.line && pin.form != FormBare }) {
+			t.Errorf("rule line %d has slots and no pin with a marker", p.line)
+		}
 	}
 }
 
