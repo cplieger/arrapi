@@ -18,14 +18,19 @@ import (
 // donor group the same captures in order. The titles are the simple titles
 // of every oracle name, span seed and marker witness, and of each with its
 // last rune cut and with a 0 after its first digit, which move the rules'
-// numeric boundaries. Both run with the production match timeout, and every
-// marked rule must match some title.
+// numeric boundaries. Every marked rule must match some title. Both run with
+// the production match timeout, so a rule the added groups slow past it
+// fails here too; a race build, too slow for that timeout, runs with none.
 func TestMarkedMatches(t *testing.T) {
-	v := v4()
+	timeout := matchTimeout
+	if raceDetector {
+		timeout = regexp2.DefaultMatchTimeout
+	}
+	v := newV4Rules(timeout)
 	donors := make([]*regex, len(sonarrV4Table.reportTitle))
 	for i := range sonarrV4Table.reportTitle {
 		p := &sonarrV4Table.reportTitle[i]
-		donors[i] = mustCompile(&pattern{expr: p.expr, opts: p.opts, line: p.line}, matchTimeout)
+		donors[i] = mustCompile(&pattern{expr: p.expr, opts: p.opts, line: p.line}, timeout)
 	}
 	names := slices.Concat(spanSeeds, markedWitnesses)
 	for _, f := range []string{"sonarr-v4.tsv", "sonarr2-v4.tsv"} {
