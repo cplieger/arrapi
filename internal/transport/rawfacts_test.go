@@ -26,7 +26,7 @@ type keyedErr struct {
 
 func (e *keyedErr) Error() string                 { return "upstream refused key " + e.key }
 func (e *keyedErr) Timeout() bool                 { return e.timeout }
-func (e *keyedErr) Temporary() bool               { return false }
+func (*keyedErr) Temporary() bool                 { return false }
 func (e *keyedErr) RetryAfterHint() time.Duration { return e.hint }
 
 // keyedTransient is a keyedErr that says it is worth another attempt.
