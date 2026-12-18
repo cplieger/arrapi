@@ -3,8 +3,8 @@
 // SPDX-FileCopyrightText: Sonarr contributors
 //
 // Modified by cplieger on 17 Dec 2026: ported to Go from Sonarr v4.0.20.3014
-// (commit cab419ad): QualityParser.cs and QualityFinder.cs, listed in
-// THIRD_PARTY_NOTICES.md.
+// (commit cab419ad): QualityParser.cs and QualityFinder.cs, whose code is the
+// same at 5.0.0.3119 (commit 5c6c271f), listed in THIRD_PARTY_NOTICES.md.
 
 package episode
 
