@@ -98,7 +98,7 @@ func TestDecodeErrorRendersNoAnswerChosenTypeOrOffset(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			body := `{"hostile":` + strconv.Quote(tc.value) + `}`
-			readErr, err := decodeBody(c, []byte(body), "application/json", &hostileProbe{})
+			_, readErr, err := decodeBody(c, []byte(body), "application/json", &hostileProbe{})
 			if readErr != nil || err == nil {
 				t.Fatalf("readInto = %v, %v; want a decode error", readErr, err)
 			}

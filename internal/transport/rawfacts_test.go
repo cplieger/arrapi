@@ -1,0 +1,153 @@
+package transport_test
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/arrapi/v4/internal/transport"
+	"github.com/cplieger/go/httpclient/v2"
+	"github.com/cplieger/go/masked"
+)
+
+// keyedErr is a caller transport's error whose text renders the key it was handed, so
+// the public error keeps none of its facts: they must be read before presentation.
+type keyedErr struct {
+	key     string
+	timeout bool
+	hint    time.Duration
+}
+
+func (e *keyedErr) Error() string                 { return "upstream refused key " + e.key }
+func (e *keyedErr) Timeout() bool                 { return e.timeout }
+func (e *keyedErr) Temporary() bool               { return false }
+func (e *keyedErr) RetryAfterHint() time.Duration { return e.hint }
+
+// keyedTransient is a keyedErr that says it is worth another attempt.
+type keyedTransient struct{ keyedErr }
+
+func (*keyedTransient) IsTransient() bool { return true }
+
+// failingBody is an accepted answer's body whose read fails with err.
+type failingBody struct{ err error }
+
+func (b failingBody) Read([]byte) (int, error) { return 0, b.err }
+func (failingBody) Close() error               { return nil }
+
+// rawFactsClient answers the status probe as Sonarr 4 and every other request with
+// fail: a Do error, or with body set, a 200 whose body read fails with it.
+func rawFactsClient(t *testing.T, fail error, body bool, cfg transport.Config) (*transport.Client, *transport.Detection) {
+	t.Helper()
+	cfg.HTTPClient = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		h := http.Header{"X-Application-Version": {v4}}
+		switch {
+		case req.URL.Path == "/api/v3/system/status":
+			return &http.Response{StatusCode: 200, Header: h, Body: io.NopCloser(strings.NewReader(`{"appName":"Sonarr","version":"` + v4 + `"}`)), Request: req}, nil
+		case body:
+			return &http.Response{StatusCode: 200, Header: h, Body: failingBody{fail}, Request: req}, nil
+		}
+		return nil, fail
+	})}
+	c := newClient(t, "http://sonarr:8989", cfg)
+	r := transport.NewProbeRun()
+	var status struct{ AppName string }
+	meta, res := c.Probe(t.Context(), r, "/api/v3/system/status", "/api/v3/system/status", &status)
+	epoch, ok := r.Anchor()
+	if res.Err != nil || !ok {
+		t.Fatalf("detection probe: %v (anchored %v)", res.Err, ok)
+	}
+	d := &transport.Detection{Identity: transport.Identity{App: "Sonarr", AppVersion: meta.AppVersion}, Epoch: epoch, API: arrapi.APIv3}
+	c.Install(d)
+	return c, d
+}
+
+// TestFailureFactsReadTheRawError pins that a Do or body-read failure's retry verdict,
+// wait and cause are read from the error as the attempt met it: the public error of an
+// error rendering the key is a redacted copy that keeps none of them.
+func TestFailureFactsReadTheRawError(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err        error
+		next       transport.Next
+		retryAfter time.Duration
+		cause      httpclient.Cause
+	}{
+		"a transient error":      {&keyedTransient{keyedErr{key: testKeyText}}, transport.NextRetry, 0, httpclient.CauseUnknown},
+		"a terminal error":       {&keyedErr{key: testKeyText}, transport.NextDone, 0, httpclient.CauseUnknown},
+		"a hint":                 {&keyedTransient{keyedErr{key: testKeyText, hint: 5 * time.Second}}, transport.NextRetry, 5 * time.Second, httpclient.CauseUnknown},
+		"a hint above the cap":   {&keyedTransient{keyedErr{key: testKeyText, hint: 2 * httpclient.RetryAfterCap}}, transport.NextRetry, httpclient.RetryAfterCap, httpclient.CauseUnknown},
+		"a negative hint":        {&keyedTransient{keyedErr{key: testKeyText, hint: -time.Second}}, transport.NextRetry, 0, httpclient.CauseUnknown},
+		"a cause the copy loses": {&keyedErr{key: testKeyText, timeout: true}, transport.NextRetry, 0, httpclient.CauseTimeout},
+	} {
+		for _, body := range []bool{false, true} {
+			t.Run(name+map[bool]string{false: " on Do", true: " on the body read"}[body], func(t *testing.T) {
+				c, d := rawFactsClient(t, tc.err, body, transport.Config{})
+				var out any
+				r := c.GetJSON(t.Context(), d, "/api/v3/series", transport.MaxListBytes, &out)
+				if r.Verdict != transport.VerdictTransport || r.Next != tc.next {
+					t.Errorf("verdict %v next %v, want VerdictTransport and %v", r.Verdict, r.Next, tc.next)
+				}
+				if r.RetryAfter != tc.retryAfter || r.Cause != tc.cause || r.Status != 0 {
+					t.Errorf("RetryAfter %v Cause %v Status %d, want %v, %v and 0", r.RetryAfter, r.Cause, r.Status, tc.retryAfter, tc.cause)
+				}
+				if strings.Contains(r.Err.Error(), testKeyText) {
+					t.Errorf("Err = %q, holds the key", r.Err)
+				}
+			})
+		}
+	}
+}
+
+// TestAttemptTimeoutMarksBothChains pins the one attempt-timeout decision: under a
+// live caller the expired attempt is retried and its public error is marked; once the
+// caller's own deadline has passed it is not.
+func TestAttemptTimeoutMarksBothChains(t *testing.T) {
+	block := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		<-req.Context().Done()
+		return nil, req.Context().Err()
+	})
+	c := newClient(t, "http://sonarr:8989", transport.Config{HTTPClient: &http.Client{Transport: block}, Timeout: 10 * time.Millisecond})
+	var out any
+	r := c.GetJSON(t.Context(), &transport.Detection{}, "/api/v3/series", transport.MaxListBytes, &out)
+	if r.Next != transport.NextRetry || r.Cause != httpclient.CauseTimeout || !httpclient.IsAttemptTimeout(r.Err) {
+		t.Errorf("live caller: next %v cause %v marked %v, want NextRetry, timeout and marked", r.Next, r.Cause, httpclient.IsAttemptTimeout(r.Err))
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Millisecond)
+	defer cancel()
+	c = newClient(t, "http://sonarr:8989", transport.Config{HTTPClient: &http.Client{Transport: block}, Timeout: time.Minute})
+	r = c.GetJSON(ctx, &transport.Detection{}, "/api/v3/series", transport.MaxListBytes, &out)
+	if r.Next != transport.NextDone || httpclient.IsAttemptTimeout(r.Err) || !errors.Is(r.Err, context.DeadlineExceeded) {
+		t.Errorf("expired caller: next %v marked %v err %v, want NextDone, unmarked and the deadline", r.Next, httpclient.IsAttemptTimeout(r.Err), r.Err)
+	}
+}
+
+// TestChangedNamesAnotherRawVersion pins that To is set from the raw versions: a key
+// "11" presents 4.1111.0.1 and 4.111.0.1 alike, and the answer still reads as a
+// change, with the failure's status and Retry-After on the Result.
+func TestChangedNamesAnotherRawVersion(t *testing.T) {
+	f := newFake(t, nil)
+	c, err := transport.New(f.srv.URL, masked.NewSecret("11"), transport.Config{BaseDelay: time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(c.Close)
+	d := detect(t, c, f, "4.1111.0.1")
+	f.set(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-Application-Version", "4.111.0.1")
+		w.Header().Set("Retry-After", "7")
+		w.WriteHeader(http.StatusServiceUnavailable)
+	})
+	var out any
+	r := c.GetJSON(t.Context(), d, "/api/v3/series", transport.MaxListBytes, &out)
+	sc, ok := errors.AsType[*arrapi.ServerChangedError](r.Err)
+	if !ok || sc.To == "" || sc.From != sc.To || !strings.Contains(sc.Error(), "the server behind the URL changed") {
+		t.Fatalf("Err = %v, want a change between two versions the key presents alike", r.Err)
+	}
+	if r.Status != http.StatusServiceUnavailable || r.RetryAfter != 7*time.Second {
+		t.Errorf("Status %d RetryAfter %v, want 503 and 7s", r.Status, r.RetryAfter)
+	}
+}

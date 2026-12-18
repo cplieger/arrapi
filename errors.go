@@ -20,12 +20,8 @@ func init() {
 	decodehook.New = func(f decodehook.Fields) error {
 		return &DecodeError{
 			Err: f.Err, Method: f.Method, Path: f.Path, ContentType: f.ContentType,
-			field: f.Field, reason: f.Reason, Status: f.Status, cutJSON: f.CutJSON,
+			field: f.Field, reason: f.Reason, Status: f.Status,
 		}
-	}
-	decodehook.CutJSON = func(err error) bool {
-		de, ok := errors.AsType[*DecodeError](err)
-		return ok && de.cutJSON
 	}
 }
 
@@ -184,8 +180,7 @@ type DecodeError struct {
 	ContentType string // the answer's Content-Type media type for display: parameters dropped, key redacted, single-line, at most 64 bytes; "" when absent; a status answer's kind is its UnsupportedReason, not this
 	field       string
 	reason      string
-	Status      int  // the answer's HTTP status; 200 for every DecodeError arrapi returns, since a read or probe accepts only 200
-	cutJSON     bool // the answer as sent has a JSON media type and JSON that does not parse; ContentType and Err are presented, so either can hide it
+	Status      int // the answer's HTTP status; 200 for every DecodeError arrapi returns, since a read or probe accepts only 200
 }
 
 // Error renders "arrapi: decode <path>: [field <field>: ]<reason>" on one line, with
@@ -240,18 +235,22 @@ type UnsupportedAPIError struct {
 // Unwrap returns Err.
 func (e *UnsupportedAPIError) Unwrap() error { return e.Err }
 
-// Error renders one line naming the fix, holding no value the server sent: a
-// generation or an application name renders only when it is identical to a constant
-// arrapi declares, and App, Version, Current and Deprecated are otherwise fields a
-// caller reads deliberately.
+// Error renders one line naming the fix, holding no value the server sent: an
+// application name renders only when it is identical to a constant arrapi declares,
+// and App, Version, Current and Deprecated are otherwise fields a caller reads
+// deliberately. A ReasonV5Unreachable's claim follows Path, the status path that
+// answered 404 or, for the hidden arm, the /api/v3 one that answered.
 func (e *UnsupportedAPIError) Error() string {
 	want, path := textsafe.SanitizeSingleLine(e.Want), textsafe.SanitizeSingleLine(e.Path)
 	switch e.Reason {
 	case ReasonV5Unreachable:
-		if current, owned := ownedAPI(e.Current); owned {
-			return fmt.Sprintf("arrapi: %s announces API %s but /api/%s answers 404: let /api/%s through the reverse proxy", want, current, current, current)
+		switch e.Path {
+		case pathV3Status:
+			return fmt.Sprintf("arrapi: this %s answers only over /api/v3, and arrapi reads Sonarr 5 and later only over /api/v5: let /api/v5 through the reverse proxy", want)
+		case pathV5Status:
+			return fmt.Sprintf("arrapi: %s announces API v5 but /api/v5 answers 404: let /api/v5 through the reverse proxy", want)
 		}
-		return fmt.Sprintf("arrapi: this %s answers only over /api/v3, and arrapi reads Sonarr 5 and later only over /api/v5: let /api/v5 through the reverse proxy", want)
+		return fmt.Sprintf("arrapi: %s announces an API generation arrapi does not declare, and its status path answers 404", want)
 	case ReasonUnsupportedVersion:
 		return fmt.Sprintf("arrapi: this %s version is not supported: arrapi reads Sonarr 4 over /api/v3 and Sonarr 5 and later over /api/v5", want)
 	case ReasonUnknownGeneration:
@@ -272,17 +271,11 @@ func (e *UnsupportedAPIError) Error() string {
 	}
 }
 
-// ownedAPI is the generation constant arrapi declares that s equals, and false for any
-// other value, so a token a server sent never renders.
-func ownedAPI(s string) (API, bool) {
-	switch s {
-	case string(APIv3):
-		return APIv3, true
-	case string(APIv5):
-		return APIv5, true
-	}
-	return "", false
-}
+// The status paths detection probes, as UnsupportedAPIError.Path carries them.
+const (
+	pathV3Status = "/api/v3/system/status"
+	pathV5Status = "/api/v5/system/status"
+)
 
 // ownedApp is the application name arrapi declares that s equals, and false for any
 // other value.
@@ -306,15 +299,15 @@ type ServerChangedError struct {
 	Origin string       // scheme://host[:port] of the configured base URL; the only location Error renders
 	Path   string       // the path arrapi built for the call or probe, never a redirect target's
 	From   string       // the X-Application-Version the request or the detection relied on
-	To     string       // the other version that answered; "" when none did (an answer without one, a failed detection, or From again), never From
+	To     string       // the version that answered, set only when it differs from the version the request relied on, though the presented strings can still read alike; "" when no other version answered (an answer without one, or a failed detection)
 }
 
-// Error names Origin and the versions, never Path: a server change when To is a version
-// other than From, else that From is no longer confirmed.
+// Error names Origin and the versions, never Path: a server change when To is set,
+// else that From is no longer confirmed.
 func (e *ServerChangedError) Error() string {
 	origin := originText(e.Origin)
 	from := serverText(e.From)
-	if e.To != "" && e.To != e.From {
+	if e.To != "" {
 		return fmt.Sprintf("arrapi: %s answered with version %s, but version %s also answered this client: the server behind the URL changed", origin, serverText(e.To), from)
 	}
 	return fmt.Sprintf("arrapi: %s: version %s is no longer confirmed (an answer without X-Application-Version, a detection that failed, or another answer since): a later call uses a current detection or detects again", origin, from)

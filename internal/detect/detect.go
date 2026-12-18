@@ -8,11 +8,9 @@ package detect
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 
 	"github.com/cplieger/arrapi/v4"
-	"github.com/cplieger/arrapi/v4/internal/decodehook"
 	"github.com/cplieger/arrapi/v4/internal/transport"
 )
 
@@ -59,8 +57,7 @@ type probeOutcome struct {
 func (o *probeOutcome) verdictAccept() bool { return o.last.Verdict == transport.VerdictAccept }
 
 func (o *probeOutcome) is404() bool {
-	se, ok := errors.AsType[*arrapi.StatusError](o.err)
-	return ok && se.Code == http.StatusNotFound &&
+	return o.last.Status == http.StatusNotFound &&
 		(o.last.Verdict == transport.VerdictStatus || o.last.Verdict == transport.VerdictUnidentified)
 }
 
@@ -158,9 +155,8 @@ func (p *prober) hidden(ctx context.Context) (*transport.Detection, error) {
 	return p.status(o, st, pathV3Status, evidence{current: "v3"})
 }
 
-// status applies the status checks in their fixed order (not the API or a damaged
-// answer, wrong application, no version header), then the selection rule; path is
-// the status path as an error shows it.
+// status applies the status checks, then the selection rule; path is the status path
+// as an error shows it.
 func (p *prober) status(o *probeOutcome, st StatusDoc, path string, ev evidence) (*transport.Detection, error) {
 	if !o.verdictAccept() {
 		return nil, o.err
@@ -178,7 +174,7 @@ func (p *prober) status(o *probeOutcome, st StatusDoc, path string, ev evidence)
 	switch {
 	case o.err != nil || st.AppName == "" || st.Version == "":
 		reason := arrapi.ReasonNotAPI
-		if decodehook.CutJSON(o.err) {
+		if o.last.CutJSON {
 			reason = arrapi.ReasonDamagedAnswer
 		}
 		return nil, &arrapi.UnsupportedAPIError{Reason: reason, Want: p.app, Path: path, Err: o.err}

@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/cplieger/arrapi/v4"
-	"github.com/cplieger/arrapi/v4/internal/decodehook"
 )
 
 const decodePath = "/api/v3/history/since"
@@ -50,7 +49,7 @@ var _ json.Unmarshaler = (*quotingType)(nil)
 
 // decodeBody runs readInto over an accepted 200 GET of decodePath answering body with
 // the given Content-Type.
-func decodeBody(c *Client, body []byte, contentType string, out any) (readErr, err error) {
+func decodeBody(c *Client, body []byte, contentType string, out any) (cutJSON bool, readErr, err error) {
 	a := &attempt{method: http.MethodGet, path: decodePath, shown: decodePath, limit: MaxListBytes, out: out}
 	resp := &http.Response{
 		StatusCode: http.StatusOK,
@@ -63,7 +62,7 @@ func decodeBody(c *Client, body []byte, contentType string, out any) (readErr, e
 func decodeErr(t *testing.T, c *Client, body string) error {
 	t.Helper()
 	var out []decodeProbe
-	readErr, err := decodeBody(c, []byte(body), "application/json", &out)
+	_, readErr, err := decodeBody(c, []byte(body), "application/json", &out)
 	if readErr != nil || err == nil {
 		t.Fatalf("readInto(%.80q) = %v, %v; want a decode error", body, readErr, err)
 	}
@@ -210,7 +209,7 @@ func TestDecodeErrorFieldThroughTheDecoder(t *testing.T) {
 		if body[0] == '{' {
 			out = &decodeKeyed{}
 		}
-		readErr, err := decodeBody(c, []byte(body), "application/json", out)
+		_, readErr, err := decodeBody(c, []byte(body), "application/json", out)
 		if readErr != nil || err == nil {
 			t.Errorf("readInto(%q) = %v, %v; want a decode error", body, readErr, err)
 			continue
@@ -231,7 +230,7 @@ func TestDecodeKeyedMapFills(t *testing.T) {
 	c := internalClient(t, "unrelated-client-key")
 	var out decodeKeyed
 	body := []byte(`{"byName":{"":{"count":1},"count":{"count":2},"a.b":{"count":3},"2024abcdef":{"count":4},"12":{"count":5}}}`)
-	readErr, err := decodeBody(c, body, "application/json", &out)
+	_, readErr, err := decodeBody(c, body, "application/json", &out)
 	if readErr != nil || err != nil {
 		t.Fatalf("readInto(%q) = %v, %v; want no error", body, readErr, err)
 	}
@@ -271,19 +270,25 @@ func TestASCIIEqualFold(t *testing.T) {
 
 func TestIsJSONMediaType(t *testing.T) {
 	for mt, want := range map[string]bool{
-		"application/json":             true,
-		"Application/JSON":             true,
-		"application/problem+json":     true,
-		"application/PROBLEM+JSON":     true,
-		"text/html":                    false,
-		"":                             false,
-		"application/jsonp":            false,
-		"application/json+xml":         false,
-		"+json":                        false,
-		"application/+json":            false,
-		"/problem+json":                false,
-		"application/vnd.a/extra+json": false,
-		"appl\u0130cation/json":        false,
+		"application/json":                true,
+		"Application/JSON":                true,
+		"application/problem+json":        true,
+		"application/PROBLEM+JSON":        true,
+		"text/html":                       false,
+		"":                                false,
+		"application/jsonp":               false,
+		"application/json+xml":            false,
+		"+json":                           false,
+		"application/+json":               false,
+		"/problem+json":                   false,
+		"application/vnd.a/extra+json":    false,
+		"appl\u0130cation/json":           false,
+		"appl\u0130cation/problem+json":   false,
+		"application/pr\u00f6blem+json":   false,
+		"application/json; charset=utf-8": true,
+		" application/problem+json ;q=1":  true,
+		"application json":                false,
+		"application/json/x":              false,
 	} {
 		if got := isJSONMediaType(mt); got != want {
 			t.Errorf("isJSONMediaType(%q) = %v, want %v", mt, got, want)
@@ -291,8 +296,8 @@ func TestIsJSONMediaType(t *testing.T) {
 	}
 }
 
-// TestDecodeFailureCutJSON pins that the cut-JSON verdict reads the answer as sent;
-// each row first asserts what the presented error shows, its premise.
+// TestDecodeFailureCutJSON pins that readInto's cut-JSON verdict reads the answer as
+// sent; each row first asserts what the presented error shows, its premise.
 func TestDecodeFailureCutJSON(t *testing.T) {
 	const key = "unrelated-client-key"
 	long := "application/vnd." + strings.Repeat("x", ServerTextBytes) + "+json"
@@ -328,13 +333,23 @@ func TestDecodeFailureCutJSON(t *testing.T) {
 			func(de *arrapi.DecodeError) bool { _, ok := de.Err.(*json.UnmarshalTypeError); return ok },
 			"JSON of another shape", key, "application/json", `[1]`, false,
 		},
+		{
+			func(de *arrapi.DecodeError) bool { return de.ContentType == "application/problem+json" && syntax(de) },
+			"cut problem JSON", key, "application/problem+json", `{"title":"Not`, true,
+		},
+		{
+			func(de *arrapi.DecodeError) bool {
+				return de.ContentType == "appl\u0130cation/problem+json" && syntax(de)
+			},
+			"a non-ASCII media type", key, "appl\u0130cation/problem+json", `{"title":"Not`, false,
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			var out struct {
 				AppName string `json:"appName"`
 			}
-			readErr, err := decodeBody(internalClient(t, tc.key), []byte(tc.body), tc.ct, &out)
+			cutJSON, readErr, err := decodeBody(internalClient(t, tc.key), []byte(tc.body), tc.ct, &out)
 			de, ok := errors.AsType[*arrapi.DecodeError](err)
 			if readErr != nil || !ok {
 				t.Fatalf("readInto = %v, %v; want a *arrapi.DecodeError", readErr, err)
@@ -342,14 +357,9 @@ func TestDecodeFailureCutJSON(t *testing.T) {
 			if !tc.premise(de) {
 				t.Fatalf("the presented error does not show the row's premise: ContentType %q, Err %#v", de.ContentType, de.Err)
 			}
-			for name, e := range map[string]error{"bare": err, "wrapped": fmt.Errorf("wrapped: %w", err)} {
-				if got := decodehook.CutJSON(e); got != tc.want {
-					t.Errorf("%s: CutJSON = %v, want %v", name, got, tc.want)
-				}
+			if cutJSON != tc.want {
+				t.Errorf("cutJSON = %v, want %v", cutJSON, tc.want)
 			}
 		})
-	}
-	if decodehook.CutJSON(&arrapi.DecodeError{ContentType: "application/json", Err: &json.SyntaxError{}}) {
-		t.Error("CutJSON read a verdict from a caller-built DecodeError's fields")
 	}
 }

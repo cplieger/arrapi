@@ -1,7 +1,6 @@
 package detect
 
 import (
-	"errors"
 	"time"
 
 	"github.com/cplieger/arrapi/v4/internal/transport"
@@ -38,8 +37,8 @@ func (o *observation) begin() {
 	}
 }
 
-// end closes the open attempt with r's error, redacted, and the status and
-// Retry-After that error carries, read before the redaction as httpclient does.
+// end closes the open attempt with r's error, redacted, and the status, Retry-After
+// and cause the attempt met before any presentation.
 func (o *observation) end(r transport.Result) {
 	if !o.on {
 		return
@@ -47,18 +46,7 @@ func (o *observation) end(r transport.Result) {
 	a := &o.attempt
 	a.Duration = time.Since(a.Start)
 	a.Err = httpclient.LogSafeError(r.Err)
-	a.Status, a.RetryAfter, a.Cause = transport.StatusCode(r.Err), retryAfterOf(r.Err), httpclient.CauseOf(a.Err)
-}
-
-// retryAfterOf is the Retry-After err carries, clamped to [0,
-// httpclient.RetryAfterCap] as httpclient reads it from a Do attempt's error; 0 when
-// it carries none.
-func retryAfterOf(err error) time.Duration {
-	h, ok := errors.AsType[httpclient.RetryAfterHint](err)
-	if !ok {
-		return 0
-	}
-	return min(max(h.RetryAfterHint(), 0), httpclient.RetryAfterCap)
+	a.Status, a.RetryAfter, a.Cause = r.Status, r.RetryAfter, r.Cause
 }
 
 // settle reports the open attempt with the wait that follows it, zero when the call

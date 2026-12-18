@@ -46,13 +46,3 @@ func TestLogError(t *testing.T) {
 		t.Errorf("LogError(err, true) = %q, holds the server's message", got)
 	}
 }
-
-func TestStatusCode(t *testing.T) {
-	status := &arrapi.StatusError{Code: 429}
-	if got := transport.StatusCode(&arrapi.ServerChangedError{Status: status}); got != 429 {
-		t.Errorf("StatusCode(a wrapped status) = %d, want 429", got)
-	}
-	if got := transport.StatusCode(errors.New("x")); got != 0 {
-		t.Errorf("StatusCode(no status) = %d, want 0", got)
-	}
-}

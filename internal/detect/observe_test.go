@@ -249,7 +249,7 @@ func TestObserverWaits(t *testing.T) {
 	own, inst, fromRun := loopDetections()
 	rateLimited := func() transport.Result {
 		r := rHeadered(429, transport.NextRetry)
-		r.Err = statusErr(429, 2*time.Second)
+		r.Err, r.RetryAfter = statusErr(429, 2*time.Second), 2*time.Second
 		return r
 	}
 	t.Run("the Retry-After of the attempt it follows", func(t *testing.T) {
@@ -323,10 +323,10 @@ func TestObserverWaits(t *testing.T) {
 	})
 }
 
-// TestObserverCarriesTheAnswer pins that an attempt reports the status and capped
-// Retry-After its error carries, and zero for both when it succeeded, which is what
-// httpclient.Do reports from the error its function returned. Cause is
-// httpclient.CauseOf of the reported error.
+// TestObserverCarriesTheAnswer pins that an attempt reports the status, Retry-After
+// and cause the transport read before presentation, which its Result carries, and
+// zero for each when it succeeded, as httpclient.Do reports them; never what the
+// presented error carries.
 func TestObserverCarriesTheAnswer(t *testing.T) {
 	own, _, fromRun := loopDetections()
 	timeout := &url.Error{Op: "Get", URL: "http://arr.test/api/v3/series", Err: context.DeadlineExceeded}
@@ -349,18 +349,18 @@ func TestObserverCarriesTheAnswer(t *testing.T) {
 			name: "a rate limit", wantStatus: http.StatusTooManyRequests, wantRetryAfter: 30 * time.Second,
 			result: transport.Result{
 				Err: statusErr(429, 30*time.Second), Verdict: transport.VerdictStatus,
-				Next: transport.NextDone, Sent: true,
+				Next: transport.NextDone, Sent: true, Status: 429, RetryAfter: 30 * time.Second,
 			},
 		},
 		{
 			name: "a failure without a Retry-After", wantStatus: http.StatusServiceUnavailable,
 			result: transport.Result{
-				Err: statusErr(503, 0), Verdict: transport.VerdictStatus, Next: transport.NextDone, Sent: true,
+				Err: statusErr(503, 0), Verdict: transport.VerdictStatus, Next: transport.NextDone, Sent: true, Status: 503,
 			},
 		},
 		{
-			name: "a transport error names its cause", wantCause: httpclient.CauseTimeout,
-			result: transport.Result{Err: timeout, Verdict: transport.VerdictTransport, Next: transport.NextDone, Sent: true},
+			name: "a transport error's cause", wantCause: httpclient.CauseTimeout,
+			result: transport.Result{Err: timeout, Verdict: transport.VerdictTransport, Next: transport.NextDone, Sent: true, Cause: httpclient.CauseTimeout},
 		},
 		{
 			name: "a refused send carries no answer",
@@ -369,18 +369,10 @@ func TestObserverCarriesTheAnswer(t *testing.T) {
 			},
 		},
 		{
-			name:           "a hint above the cap is capped, as Do caps every hint it reads",
-			wantRetryAfter: httpclient.RetryAfterCap,
+			name: "the facts, never what the error carries", wantStatus: http.StatusTooManyRequests, wantRetryAfter: time.Second,
 			result: transport.Result{
-				Err:     hintErr{error: errors.New("slow down"), hint: 2 * httpclient.RetryAfterCap},
-				Verdict: transport.VerdictStatus, Next: transport.NextDone, Sent: true,
-			},
-		},
-		{
-			name: "a negative hint reads as none",
-			result: transport.Result{
-				Err:     hintErr{error: errors.New("slow down"), hint: -time.Second},
-				Verdict: transport.VerdictStatus, Next: transport.NextDone, Sent: true,
+				Err:     hintErr{error: statusErr(503, 0), hint: 30 * time.Second},
+				Verdict: transport.VerdictStatus, Next: transport.NextDone, Sent: true, Status: 429, RetryAfter: time.Second,
 			},
 		},
 	}
@@ -401,9 +393,8 @@ func TestObserverCarriesTheAnswer(t *testing.T) {
 	}
 }
 
-// hintErr carries an uncapped Retry-After hint, which no arrapi error can: a
-// *arrapi.StatusError's is clamped where it is built. Only another implementer of
-// httpclient.RetryAfterHint could reach an attempt with one.
+// hintErr carries a Retry-After hint the Result does not: the observer must report
+// the Result's.
 type hintErr struct {
 	error
 	hint time.Duration
@@ -423,11 +414,11 @@ func TestObserverFillsEveryRecordField(t *testing.T) {
 	results := []transport.Result{
 		{
 			Err: statusErr(429, 30*time.Second), Verdict: transport.VerdictStatus,
-			Next: transport.NextRetry, Sent: true,
+			Next: transport.NextRetry, Sent: true, Status: 429, RetryAfter: 30 * time.Second,
 		},
 		{
 			Err:     &url.Error{Op: "Get", URL: base + series, Err: context.DeadlineExceeded},
-			Verdict: transport.VerdictTransport, Next: transport.NextDone, Sent: true,
+			Verdict: transport.VerdictTransport, Next: transport.NextDone, Sent: true, Cause: httpclient.CauseTimeout,
 		},
 	}
 	send := func(context.Context, *transport.Detection) transport.Result {
@@ -505,9 +496,6 @@ func TestObserverRedactsTheRequestURL(t *testing.T) {
 		if c := httpclient.CauseOf(got); c != httpclient.CauseRefused {
 			t.Errorf("%s cause = %v, want %v", name, c, httpclient.CauseRefused)
 		}
-	}
-	if c := w.attempts[0].Cause; c != httpclient.CauseRefused {
-		t.Errorf("attempt Cause = %v, want %v", c, httpclient.CauseRefused)
 	}
 }
 

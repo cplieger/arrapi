@@ -55,7 +55,7 @@ func FuzzDecodeErrorTextIsArrapis(f *testing.F) {
 	f.Fuzz(func(t *testing.T, body []byte, pick uint8) {
 		ct := decodeContentTypes[int(pick)%len(decodeContentTypes)]
 		var out []decodeProbe
-		_, err := decodeBody(c, body, ct.header, &out)
+		_, _, err := decodeBody(c, body, ct.header, &out)
 		if err == nil {
 			return
 		}
@@ -101,12 +101,15 @@ func FuzzGetFileContentType(f *testing.F) {
 			Body:          io.NopCloser(strings.NewReader("\xff\xd8\xff")),
 			ContentLength: -1,
 		}
-		readErr, err := c.readInto(a, resp)
+		_, readErr, err := c.readInto(a, resp)
 		if readErr != nil {
 			t.Fatalf("readInto: read error %v", readErr)
 		}
+		// strings.ToLower turns no non-ASCII rune of "image/jpeg"'s letters into ASCII, so
+		// the raw type matches only in ASCII.
 		mt, _, perr := mime.ParseMediaType(header)
-		if want := perr == nil && mt == "image/jpeg"; (err == nil) != want {
+		raw, _, _ := strings.Cut(header, ";")
+		if want := perr == nil && mt == "image/jpeg" && strings.ToLower(strings.Trim(raw, " \t")) == "image/jpeg"; (err == nil) != want {
 			t.Fatalf("Content-Type %q: accepted %v, want %v (err %v)", header, err == nil, want, err)
 		}
 		if err == nil {

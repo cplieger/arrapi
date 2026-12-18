@@ -309,6 +309,16 @@ func TestCheckNotArrAPI(t *testing.T) {
 	})
 }
 
+// A media type is matched in ASCII only: mime.ParseMediaType would lowercase the
+// U+0130 to "i" and read the answer as JSON.
+func TestCheckNotArrAPIForANonASCIIJSONMediaType(t *testing.T) {
+	f := newFake().sonarr4(v4)
+	f.on("GET /api/v3/system/status", typed(v4, "appl\u0130cation/problem+json", `{"a`))
+	_, err := checkVia(t, f, fakeBase, testKey)
+	wantCheck(t, err, arrapi.CheckNotArrAPI)
+	wantUnsupported(t, err, arrapi.ReasonNotAPI)
+}
+
 func TestCheckServer(t *testing.T) {
 	for _, tc := range []struct{ name, ct, body string }{
 		{"cut JSON", "application/json; charset=utf-8", `{"appName":"Son`},

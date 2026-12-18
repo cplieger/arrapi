@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"reflect"
 
-	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/arrapi/v4/internal/transport"
 )
 
@@ -30,7 +29,7 @@ func Get(ctx context.Context, t *transport.Client, d *transport.Detection, path 
 
 // ErrorAnswer is a recorded error answer.
 type ErrorAnswer struct {
-	Body       any    // the captured body as Decode returns it; nil when empty
+	Body       any    // the raw body as Decode returns it; nil when empty
 	AppVersion string // its X-Application-Version; "" when it had none
 	Code       int
 }
@@ -38,30 +37,31 @@ type ErrorAnswer struct {
 // GetError reads path on d as a probe of a run anchored at d, so Decide and the send
 // check judge it, and requires an error answer from d's server whose header presence
 // is header: an error path that starts or stops sending X-Application-Version fails
-// the recording instead of refusing a later read. A header-less answer ends d.
+// the recording instead of refusing a later read. A header-less answer ends d. The
+// body is the raw one, never the presented copy a key could have changed, so it holds
+// server text the Recording's rules and secret scan must clear: a body not read whole,
+// or not JSON, fails the recording.
 func GetError(ctx context.Context, t *transport.Client, d *transport.Detection, path string, header bool) (ErrorAnswer, error) {
-	var discard json.RawMessage
-	meta, r := t.Probe(ctx, transport.AnchoredRun(d), path, path, &discard)
+	meta, r, body := t.ProbeError(ctx, transport.AnchoredRun(d), path)
 	if r.Verdict != transport.VerdictStatus && r.Verdict != transport.VerdictUnidentified {
 		if r.Err != nil {
 			return ErrorAnswer{}, r.Err
 		}
 		return ErrorAnswer{}, errors.New("fixturegen: an error read was answered with a success")
 	}
-	se, ok := errors.AsType[*arrapi.StatusError](r.Err)
-	if !ok {
-		return ErrorAnswer{}, r.Err
-	}
 	if (meta.AppVersion != "") != header {
-		return ErrorAnswer{}, fmt.Errorf("fixturegen: %s: X-Application-Version present is %t, the recording expects %t", se.Path, meta.AppVersion != "", header)
+		return ErrorAnswer{}, fmt.Errorf("fixturegen: %s: X-Application-Version present is %t, the recording expects %t", r.Path, meta.AppVersion != "", header)
 	}
-	a := ErrorAnswer{AppVersion: meta.AppVersion, Code: se.Code}
-	if se.Body != "" {
-		body, err := Decode([]byte(se.Body))
+	if !body.Whole {
+		return ErrorAnswer{}, fmt.Errorf("fixturegen: %s: the error body was not read whole", r.Path)
+	}
+	a := ErrorAnswer{AppVersion: meta.AppVersion, Code: r.Status}
+	if len(body.Raw) > 0 {
+		v, err := Decode(body.Raw)
 		if err != nil {
-			return ErrorAnswer{}, fmt.Errorf("fixturegen: %s: the error body is not JSON", se.Path)
+			return ErrorAnswer{}, fmt.Errorf("fixturegen: %s: the error body is not JSON", r.Path)
 		}
-		a.Body = body
+		a.Body = v
 	}
 	return a, nil
 }

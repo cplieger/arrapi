@@ -53,11 +53,3 @@ func LogError(err error, text bool) any {
 	}
 	return ErrorClass(err)
 }
-
-// StatusCode is the status of the *arrapi.StatusError err's chain holds; 0 when none.
-func StatusCode(err error) int {
-	if se, ok := errors.AsType[*arrapi.StatusError](err); ok {
-		return se.Code
-	}
-	return 0
-}

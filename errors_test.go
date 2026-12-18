@@ -152,9 +152,9 @@ func TestResponseTooLargeErrorError(t *testing.T) {
 	}
 }
 
-// TestUnsupportedAPIErrorNamesTheFix: the text names the fix for every reason, and
-// renders a generation or an application name only when it equals a constant arrapi
-// declares, so nothing else the server sent reaches it.
+// TestUnsupportedAPIErrorNamesTheFix: the text names the fix for every reason, renders
+// an application name only when it equals a constant arrapi declares, and chooses a
+// ReasonV5Unreachable claim from Path alone, so nothing the server sent reaches it.
 func TestUnsupportedAPIErrorNamesTheFix(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -175,10 +175,16 @@ func TestUnsupportedAPIErrorNamesTheFix(t *testing.T) {
 			[]string{"v3"},
 		},
 		{
-			"an unreachable v5 announcing a generation arrapi does not declare",
-			&arrapi.UnsupportedAPIError{Reason: arrapi.ReasonV5Unreachable, Current: "v9-rogue", Version: "5.0.0.2635", Want: "Sonarr", Path: "/api/v9/system/status"},
-			[]string{"this Sonarr answers only over /api/v3", "let /api/v5 through the reverse proxy"},
-			[]string{"v9-rogue", "5.0.0.2635"},
+			"Sonarr v5 (API v5) announced under a key that redacts Current",
+			&arrapi.UnsupportedAPIError{Reason: arrapi.ReasonV5Unreachable, Current: "[redacted]", Want: "Sonarr", Path: "/api/v5/system/status"},
+			[]string{"Sonarr announces API v5 but /api/v5 answers 404", "let /api/v5 through the reverse proxy"},
+			[]string{"[redacted]", "/api/v3"},
+		},
+		{
+			"an announced generation arrapi does not declare, its status path 404",
+			&arrapi.UnsupportedAPIError{Reason: arrapi.ReasonV5Unreachable, Current: "v6", Version: "6.0.0.1", Want: "Sonarr", Path: "/api/{current}/system/status"},
+			[]string{"Sonarr announces an API generation arrapi does not declare, and its status path answers 404"},
+			[]string{"v6", "6.0.0.1", "/api/v3", "/api/v5", "reverse proxy"},
 		},
 		{
 			"Sonarr v3 (unsupported)",
@@ -315,7 +321,11 @@ func TestServerChangedErrorError(t *testing.T) {
 	}{
 		{"another version answered", &arrapi.ServerChangedError{Origin: origin, Path: keyPath, From: "4.0.20.3014", To: "5.0.0.2635"}, changed},
 		{"no version answered", &arrapi.ServerChangedError{Origin: origin, Path: keyPath, From: "4.0.20.3014"}, unconfirmed},
-		{"the same version again", &arrapi.ServerChangedError{Origin: origin, Path: keyPath, From: "4.0.20.3014", To: "4.0.20.3014"}, unconfirmed},
+		{
+			"two versions the key presents alike",
+			&arrapi.ServerChangedError{Origin: origin, Path: keyPath, From: "4.[redacted].0.1", To: "4.[redacted].0.1"},
+			"arrapi: http://sonarr.example:8989 answered with version 4.[redacted].0.1, but version 4.[redacted].0.1 also answered this client: the server behind the URL changed",
+		},
 		{
 			"with the answer that failed",
 			&arrapi.ServerChangedError{Status: &arrapi.StatusError{Code: 503, Path: keyPath}, Origin: origin, Path: keyPath, From: "4.0.20.3014", To: "5.0.0.2635"},

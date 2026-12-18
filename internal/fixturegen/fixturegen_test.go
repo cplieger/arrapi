@@ -668,9 +668,14 @@ func sonarr4(extra server) server {
 
 func detection(t *testing.T, h http.Handler) (*transport.Client, *transport.Detection) {
 	t.Helper()
+	return detectionKey(t, h, "test-key-5d1c")
+}
+
+func detectionKey(t *testing.T, h http.Handler, key string) (*transport.Client, *transport.Detection) {
+	t.Helper()
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
-	tc, err := transport.New(srv.URL, masked.NewSecret("test-key-5d1c"), transport.Config{})
+	tc, err := transport.New(srv.URL, masked.NewSecret(key), transport.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -734,6 +739,48 @@ func TestGetErrorChecksTheHeaderItExpects(t *testing.T) {
 	// A header-less answer ends the detection, so no read follows on it.
 	if _, err := fixturegen.Get(ctx, tc, d, "/api/v3/tag", transport.MaxListBytes); err == nil {
 		t.Fatal("a read was sent on a detection a header-less answer ended")
+	}
+}
+
+// TestGetErrorReadsTheRawBody pins that an error answer is recorded from its raw body,
+// never the presented copy a key can change: a key "0" redacts the status number of
+// the body, which still records as JSON projected onto ErrorDoc, and a body that is not
+// JSON, or not read whole, fails the recording.
+func TestGetErrorReadsTheRawBody(t *testing.T) {
+	ctx := t.Context()
+	h := sonarr4(server{
+		"/api/v3/series/9": {"4.0.20.3014", `{"message":"Series 9 was not found","status":400}`, 404},
+		"/api/v3/series/7": {"4.0.20.3014", `{"message":`, 404},
+		"/api/v3/series/6": {"4.0.20.3014", `{"message":"` + strings.Repeat("y", 64<<10) + `"}`, 404},
+	})
+	tc, d := detectionKey(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v3/series/5" {
+			w.Header().Set("X-Application-Version", "4.0.20.3014")
+			w.Header().Set("Content-Length", "1000")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = io.WriteString(w, `{"message"`)
+			return
+		}
+		h.ServeHTTP(w, r)
+	}), "0")
+	rec := fixturegen.NewRecording(rules)
+	r := fixturegen.NewReader(rec, tc, d, "a")
+	r.Error(ctx, "series-9", "/api/v3/series/9", true)
+	if r.Err != nil {
+		t.Fatalf("Error = %v, want the answer recorded", r.Err)
+	}
+	got, ok := written(t, rec)["a/series-9.json"]
+	if !ok || strings.Contains(got, "Series 9 was not found") || strings.Contains(got, "status") || strings.Contains(got, "400") {
+		t.Errorf("series-9.json = %q (written %v), want the message replaced and the status member dropped", got, ok)
+	}
+	for path, want := range map[string]string{
+		"/api/v3/series/7": "fixturegen: /api/v3/series/7: the error body is not JSON",
+		"/api/v3/series/6": "fixturegen: /api/v3/series/6: the error body was not read whole",
+		"/api/v3/series/5": "fixturegen: /api/v3/series/5: the error body was not read whole",
+	} {
+		if _, err := fixturegen.GetError(ctx, tc, d, path, true); err == nil || err.Error() != want {
+			t.Errorf("GetError(%s) = %v, want %q", path, err, want)
+		}
 	}
 }
 

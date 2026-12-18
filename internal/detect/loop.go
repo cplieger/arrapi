@@ -198,8 +198,8 @@ func (st *callState) wait(ctx context.Context, r transport.Result) (time.Duratio
 		return 0, err
 	}
 	d := httpclient.JitteredBackoff(st.backoff)
-	if h, ok := errors.AsType[httpclient.RetryAfterHint](r.Err); ok && h.RetryAfterHint() > 0 {
-		d = h.RetryAfterHint()
+	if r.RetryAfter > 0 {
+		d = r.RetryAfter
 	}
 	st.backoff = httpclient.SafeDouble(st.backoff)
 	return d, httpclient.SleepCtx(ctx, d)
@@ -215,8 +215,8 @@ func (st *callState) logRetry(b budget, r transport.Result, delay time.Duration,
 func attemptAttrs(b budget, r transport.Result, lead ...any) []any {
 	attrs := append(make([]any, 0, len(lead)+8), lead...)
 	attrs = append(attrs, "app", b.app, "path", r.Path)
-	if code := transport.StatusCode(r.Err); code != 0 {
-		attrs = append(attrs, "status", code)
+	if r.Status != 0 {
+		attrs = append(attrs, "status", r.Status)
 	}
 	return append(attrs, "error", transport.LogError(r.Err, b.errText))
 }

@@ -78,7 +78,7 @@ func FuzzDecodeErrorLeavesNoKey(f *testing.F) {
 		body = body[:bodyAt] + key + body[bodyAt:]
 		contentType = contentType[:ctAt] + key + contentType[ctAt:]
 		var out, otherOut []decodeProbe
-		_, err := decodeBody(internalClient(t, key), []byte(body), contentType, &out)
+		_, _, err := decodeBody(internalClient(t, key), []byte(body), contentType, &out)
 		if err == nil {
 			return
 		}
@@ -92,7 +92,7 @@ func FuzzDecodeErrorLeavesNoKey(f *testing.F) {
 		if de.Err != nil && (strings.Contains(de.Err.Error(), key) || strings.Contains(fmt.Sprintf("%+v", de.Err), key)) {
 			t.Fatalf("key %q: body %q gave an Err rendering it: %v", key, body, de.Err)
 		}
-		_, other := decodeBody(internalClient(t, "unrelated-client-key"), []byte(body), contentType, &otherOut)
+		_, _, other := decodeBody(internalClient(t, "unrelated-client-key"), []byte(body), contentType, &otherOut)
 		if other == nil || other.Error() != de.Error() {
 			t.Fatalf("key %q: body %q gave Error() %q, but %v under another key", key, body, de.Error(), other)
 		}
