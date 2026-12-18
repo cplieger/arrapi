@@ -36,39 +36,59 @@ func (c *cache) get(ctx context.Context) (d *transport.Detection, ran bool, err 
 	if cur := c.t.Current(); cur != nil {
 		return cur, false, nil
 	}
-	d, err = c.run(ctx)
-	return d, true, err
+	return c.join(ctx, true)
 }
 
-// run leads or joins the one in-flight lazy run, whatever is installed, and installs
-// its detection. A waiter whose leader's context ended, or whose run was doomed when
-// it joined, leads or joins the next run once, never a run beside it; that next
-// run's outcome is final.
+// run leads or joins the one in-flight lazy run even with a detection installed.
 func (c *cache) run(ctx context.Context) (*transport.Detection, error) {
+	d, _, err := c.join(ctx, false)
+	return d, err
+}
+
+// join leads or joins the lazy run. A waiter whose leader's context ended, or whose
+// run was doomed when it joined, leads or joins the next run once, never a run
+// beside it; that next run's outcome is final.
+func (c *cache) join(ctx context.Context, lazy bool) (*transport.Detection, bool, error) {
 	for again := true; ; again = false {
-		c.mu.Lock()
-		f := c.flight
-		if f == nil {
-			f = &flight{done: make(chan struct{})}
-			c.flight = f
-			c.mu.Unlock()
-			return c.lead(ctx, f)
+		cur, f, joined, lead := c.claim(lazy)
+		switch {
+		case cur != nil:
+			return cur, false, nil
+		case lead:
+			d, err := c.lead(ctx, f)
+			return d, true, err
 		}
-		joined := c.t.State().Epoch
-		c.mu.Unlock()
 		select {
 		case <-f.done:
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return nil, true, ctx.Err()
 		}
 		// A run anchored before the epoch the waiter read could not pass its end
 		// check, since the epoch only grows: its failure says nothing about the
 		// server the waiter asked about.
 		doomed := f.anchored && f.anchor < joined
 		if f.err == nil || !again || (!f.canceled && !doomed) {
-			return f.det, f.err
+			return f.det, true, f.err
 		}
 	}
+}
+
+// claim returns, under mu, the run in flight and the epoch the caller joins it at,
+// else for a lazy caller the installed detection, else a new run it leads.
+func (c *cache) claim(lazy bool) (cur *transport.Detection, f *flight, joined uint64, lead bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.flight != nil {
+		return nil, c.flight, c.t.State().Epoch, false
+	}
+	if lazy {
+		// lead tries its Install before it takes mu to clear its flight.
+		if d := c.t.Current(); d != nil {
+			return d, nil, 0, false
+		}
+	}
+	c.flight = &flight{done: make(chan struct{})}
+	return nil, c.flight, 0, true
 }
 
 func (c *cache) lead(ctx context.Context, f *flight) (*transport.Detection, error) {

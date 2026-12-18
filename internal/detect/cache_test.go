@@ -65,6 +65,23 @@ func TestCacheSharesOneRun(t *testing.T) {
 	})
 }
 
+func TestCacheLazyJoinReusesInstalledDetection(t *testing.T) {
+	f := newFake()
+	serveSonarr4(f, v4)
+	c := newClient(t, f, transport.Config{})
+	cache := newCache(c, arrapi.AppSonarr)
+	d, err := cache.fresh(t.Context(), false)
+	if err != nil {
+		t.Fatalf("fresh: %v", err)
+	}
+	f.clearLog()
+	got, ran, err := cache.join(t.Context(), true)
+	if err != nil || ran || got != d {
+		t.Errorf("lazy join = (%p, ran %v, %v), want the installed %p without a run", got, ran, err, d)
+	}
+	wantRequests(t, f)
+}
+
 func TestCacheCancelledWaiterReturnsItsOwnError(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newFake()
