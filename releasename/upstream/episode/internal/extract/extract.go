@@ -7,9 +7,10 @@
 // `static readonly <type> <Name> = <initializer>;` of type Regex,
 // RegexReplace, string[] or a dictionary, whose initializer is a
 // `new Regex(...)`, `new RegexReplace(...)`, target-typed `new (...)`, an array
-// of those or of string literals, or a dictionary initializer whose keys are
-// string literals. Anything else in such a declaration is an error, so a donor
-// change the table cannot express fails the regeneration test.
+// of those or of string literals, or a dictionary initializer (ordinal or
+// OrdinalIgnoreCase) whose keys are string literals. Anything else in such a
+// declaration is an error, so a donor change the table cannot express fails
+// the regeneration test.
 package extract
 
 import (
@@ -33,7 +34,10 @@ type Decl struct {
 	Name    string
 	Regexes []Regex  // a single constructor or an array of them
 	Strings []string // a string array, or a dictionary initializer's keys
+	Values  []string // a dictionary initializer's values as written, one per key
 	Line    int
+	Dict    bool // a dictionary initializer
+	Fold    bool // a dictionary whose keys compare OrdinalIgnoreCase
 }
 
 const (
@@ -152,19 +156,21 @@ func (p *parser) array(typ string) (Decl, error) {
 		return Decl{}, err
 	}
 	d, err := p.arrayBody()
-	if err != nil {
-		return d, err
+	if err == nil {
+		err = arrayType(typ, &d)
 	}
-	return d, arrayType(typ, d)
+	return d, err
 }
 
-// dictionary reads a target-typed dictionary's { ... } after its arguments.
+// dictionary reads a target-typed dictionary's { ... } after its arguments:
+// none (ordinal keys) or the OrdinalIgnoreCase comparer.
 func (p *parser) dictionary(args []arg) (Decl, error) {
-	if len(args) != 1 || argText(args[0]) != ordinalIgnoreCase {
-		return Decl{}, errors.New("a dictionary needs exactly the " + ordinalIgnoreCase + " argument")
+	fold := len(args) == 1 && argText(args[0]) == ordinalIgnoreCase
+	if len(args) > 0 && !fold {
+		return Decl{}, errors.New("a dictionary takes no argument or only " + ordinalIgnoreCase)
 	}
-	keys, err := p.dictionaryBody()
-	return Decl{Strings: keys}, err
+	keys, values, err := p.dictionaryBody()
+	return Decl{Strings: keys, Values: values, Dict: true, Fold: fold}, err
 }
 
 // arrayBody reads { item, item, ... } where every item is a constructor or
@@ -208,33 +214,39 @@ func (p *parser) arrayItem(d *Decl) error {
 	return fmt.Errorf("line %d: unsupported array item %q", p.peek().line, p.peek().text)
 }
 
-// dictionaryBody reads { { "key", Value }, ... } and returns the keys.
-func (p *parser) dictionaryBody() ([]string, error) {
+// dictionaryBody reads { { "key", Value }, ... }.
+func (p *parser) dictionaryBody() (keys, values []string, err error) {
 	if err := p.expect(kindPunct, "{"); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var keys []string
 	for !p.at(kindPunct, "}") {
 		if err := p.expect(kindPunct, "{"); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if p.peek().kind != kindString {
-			return nil, fmt.Errorf("line %d: dictionary key is not a string literal", p.peek().line)
+			return nil, nil, fmt.Errorf("line %d: dictionary key is not a string literal", p.peek().line)
 		}
 		keys = append(keys, p.peek().text)
+		p.pos++
+		if err := p.expect(kindPunct, ","); err != nil {
+			return nil, nil, err
+		}
+		var value strings.Builder
 		for !p.at(kindPunct, "}") {
 			if p.peek().kind == kindEOF {
-				return nil, errors.New("unterminated dictionary entry")
+				return nil, nil, errors.New("unterminated dictionary entry")
 			}
+			value.WriteString(p.peek().text)
 			p.pos++
 		}
+		values = append(values, value.String())
 		p.pos++
 		if p.at(kindPunct, ",") {
 			p.pos++
 		}
 	}
 	p.pos++
-	return keys, nil
+	return keys, values, nil
 }
 
 type arg []token
@@ -252,7 +264,7 @@ func argText(a arg) string {
 }
 
 // arrayType checks an array's declared element type against its items.
-func arrayType(typ string, d Decl) error {
+func arrayType(typ string, d *Decl) error {
 	switch {
 	case typ == "":
 	case typ == "string" && d.Regexes == nil:

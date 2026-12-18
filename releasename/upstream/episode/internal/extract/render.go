@@ -21,7 +21,8 @@ const (
 	One        Shape = iota + 1 // one constructor: pattern{...}
 	Many                        // an array of constructors: []pattern{...}
 	ManyMarked                  // Many, each pattern with its marker slots from Table.Markers
-	Strings                     // a string array or dictionary keys: []string{...}
+	Strings                     // a string array, or an OrdinalIgnoreCase dictionary's keys (read lower-cased): []string{...}
+	IntMap                      // an ordinal dictionary of int literals: map[string]int{...}
 )
 
 // Field maps one donor declaration to one field of the Go table.
@@ -61,7 +62,7 @@ func Render(t *Table) ([]byte, error) {
 			return nil, fmt.Errorf("%s declares no %s", f.File, f.Decl)
 		}
 		fmt.Fprintf(&b, "\t// %s %s (line %d)\n", f.File, f.Decl, d.Line)
-		lit, err := t.fieldLit(f.Shape, d)
+		lit, err := t.fieldLit(f.Shape, &d)
 		if err != nil {
 			return nil, fmt.Errorf("%s %s: %w", f.File, f.Decl, err)
 		}
@@ -72,17 +73,46 @@ func Render(t *Table) ([]byte, error) {
 }
 
 // fieldLit renders one declaration in its field's shape.
-func (t *Table) fieldLit(shape Shape, d Decl) (string, error) {
-	switch {
-	case shape == One && len(d.Regexes) == 1 && d.Strings == nil:
+func (t *Table) fieldLit(shape Shape, d *Decl) (string, error) {
+	if !d.fits(shape) {
+		return "", fmt.Errorf("does not fit shape %d", shape)
+	}
+	switch shape {
+	case One:
 		lit, err := patternLit(d.Regexes[0], nil)
 		return "pattern" + lit, err
-	case (shape == Many || shape == ManyMarked) && len(d.Regexes) > 0 && d.Strings == nil:
+	case Many, ManyMarked:
 		return t.patternsLit(shape == ManyMarked, d.Regexes)
-	case shape == Strings && d.Regexes == nil && len(d.Strings) > 0:
+	case Strings:
 		return stringsLit(d.Strings), nil
 	}
-	return "", fmt.Errorf("does not fit shape %d", shape)
+	return intMapLit(d)
+}
+
+func (d *Decl) fits(shape Shape) bool {
+	switch shape {
+	case One:
+		return len(d.Regexes) == 1 && d.Strings == nil
+	case Many, ManyMarked:
+		return len(d.Regexes) > 0 && d.Strings == nil
+	case Strings:
+		return d.Regexes == nil && len(d.Strings) > 0 && (!d.Dict || d.Fold)
+	case IntMap:
+		return d.Dict && !d.Fold && len(d.Strings) > 0
+	}
+	return false
+}
+
+func intMapLit(d *Decl) (string, error) {
+	entries := make([]string, len(d.Strings))
+	for i, k := range d.Strings {
+		n, err := strconv.ParseInt(d.Values[i], 10, 32)
+		if err != nil || strconv.FormatInt(n, 10) != d.Values[i] {
+			return "", fmt.Errorf("key %q: value %q is no decimal int literal", k, d.Values[i])
+		}
+		entries[i] = fmt.Sprintf("%q: %d", k, n)
+	}
+	return "map[string]int{" + strings.Join(entries, ", ") + "}", nil
 }
 
 // patternsLit renders an array of constructors, each with its marker slots
