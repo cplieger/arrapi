@@ -95,6 +95,25 @@ public enum Source { UNKNOWN = 0, CAM, DVD = 5, TV }
 			t.Errorf("got %+v, %v", s, err)
 		}
 	})
+	t.Run("a string that holds a brace is an entry", func(t *testing.T) {
+		s, err := extractSymbol([]byte(`HashSet<string> L = new() { ".mkv", "}", ".avi" };`), "L", "list")
+		if err != nil || !slices.Equal(s.values, []string{".mkv", "}", ".avi"}) {
+			t.Errorf("got %+v, %v", s, err)
+		}
+	})
+	t.Run("a character past U+FFFF as its two UTF-16 halves", func(t *testing.T) {
+		s, err := extractSymbol([]byte(`Regex L = new("a\uD83D\uDE00b");`), "L", "regex")
+		if err != nil || s.pattern != "a\U0001F600b" {
+			t.Errorf("got %+v, %v", s, err)
+		}
+	})
+	t.Run("an interpolated string is one token, holes and all", func(t *testing.T) {
+		src := `string M() => $"tt{id.Replace("tt", "").PadLeft(7, '0')}{{x}}"; HashSet<string> L = new() { ".mkv" };`
+		s, err := extractSymbol([]byte(src), "L", "list")
+		if err != nil || !slices.Equal(s.values, []string{".mkv"}) {
+			t.Errorf("got %+v, %v", s, err)
+		}
+	})
 }
 
 // TestExtractSymbolRefusesWhatItDoesNotRead: a declaration in a shape the
@@ -111,6 +130,15 @@ func TestExtractSymbolRefusesWhatItDoesNotRead(t *testing.T) {
 		{"another constructed type", "list", `HashSet<string> L = new List<string>() { ".mkv" };`, "constructs List<string>, not the declared HashSet<string>"},
 		{"another constructed regex", "regex", `Regex L = new Other(@"x");`, "constructs Other, not the declared Regex"},
 		{"a symbol declared twice", "list", `HashSet<string> L = new() { ".mkv" }; HashSet<string> L = new() { ".avi" };`, "declared more than once"},
+		{"a call after the initializer", "list", `HashSet<string> L = new() { ".mkv" }.Concat(Other).ToHashSet();`, `expected ";", got ".Concat"`},
+		{"a culture comparer", "list", `HashSet<string> L = new(StringComparer.CurrentCulture) { ".mkv" };`, `constructor argument "StringComparer.CurrentCulture" is not read`},
+		{"a call after the constructor", "regex", `Regex L = new(@"x", RegexOptions.IgnoreCase).Something;`, `expected ";", got ".Something"`},
+		{"options as two arguments", "regex", `Regex L = new(@"x", RegexOptions.IgnoreCase, RegexOptions.Compiled);`, `argument "," is not read`},
+		{"an interpolated pattern", "regex", `Regex L = new($"x{y}");`, "the pattern is not one string literal"},
+		{"half of a character", "regex", `Regex L = new("\uD83D");`, `escape \uD83D is half of a character`},
+		{"conditional compilation", "list", "#if DEBUG\nHashSet<string> L = new() { \".mkv\" };\n#endif\n", "conditional compilation is not read"},
+		{"an enum value that is a string", "enum", `enum L { A = "1", B }`, `enum value "1" is not a number`},
+		{"enum members with no comma", "enum", `enum L { A B }`, `"B" after enum member "A" is not read`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s, err := extractSymbol([]byte(c.src), "L", c.kind)

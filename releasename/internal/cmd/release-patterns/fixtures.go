@@ -66,14 +66,14 @@ func extractFixture(src []byte) ([]fixtureMethod, error) {
 	)
 	for i := 0; i < len(toks); i++ {
 		switch {
-		case toks[i].text == "[" && i+2 < len(toks) && toks[i+1].text == "TestCase" && toks[i+2].text == "(":
+		case toks[i].is(tokPunct, "[") && i+2 < len(toks) && toks[i+1].is(tokIdent, "TestCase") && toks[i+2].is(tokPunct, "("):
 			args, end, err := attributeArgs(toks, i+3)
 			if err != nil {
 				return nil, err
 			}
 			pending = append(pending, args)
 			i = end
-		case toks[i].text == "void" && len(pending) > 0 && i+2 < len(toks) && toks[i+1].kind == tokIdent && toks[i+2].text == "(":
+		case toks[i].is(tokIdent, "void") && len(pending) > 0 && i+2 < len(toks) && toks[i+1].kind == tokIdent && toks[i+2].is(tokPunct, "("):
 			body, end, err := methodBody(toks, i+2)
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", toks[i+1].text, err)
@@ -95,7 +95,7 @@ func attributeArgs(toks []csToken, start int) (args []json.RawMessage, end int, 
 	if err != nil {
 		return nil, 0, err
 	}
-	if end+1 >= len(toks) || toks[end+1].text != "]" {
+	if end+1 >= len(toks) || !toks[end+1].is(tokPunct, "]") {
 		return nil, 0, errors.New("[TestCase(...)] not closed")
 	}
 	for _, g := range groups {
@@ -115,15 +115,15 @@ func splitArgs(toks []csToken, start int) (groups [][]csToken, end int, err erro
 	depth := 0
 	for i := start; i < len(toks); i++ {
 		switch t := toks[i]; {
-		case depth == 0 && (t.text == "," || t.text == ")"):
+		case depth == 0 && (t.is(tokPunct, ",") || t.is(tokPunct, ")")):
 			groups, group = append(groups, group), nil
-			if t.text == ")" {
+			if t.is(tokPunct, ")") {
 				return groups, i, nil
 			}
 			continue
-		case t.text == "(":
+		case t.is(tokPunct, "("):
 			depth++
-		case t.text == ")":
+		case t.is(tokPunct, ")"):
 			depth--
 		}
 		group = append(group, toks[i])
@@ -139,12 +139,12 @@ func literalArg(group []csToken) (json.RawMessage, error) {
 		return nil, errors.New("an empty [TestCase] argument")
 	case len(group) == 1 && group[0].kind == tokString:
 		return compactJSON(group[0].text)
-	case len(group) == 1 && group[0].text == "null":
+	case len(group) == 1 && group[0].is(tokIdent, "null"):
 		return json.RawMessage("null"), nil
 	}
 	var code strings.Builder
 	for _, t := range group {
-		if t.kind == tokString {
+		if t.kind == tokString || t.kind == tokInterp {
 			return nil, fmt.Errorf("[TestCase] argument %q is not one literal", t.text)
 		}
 		code.WriteString(t.text)
@@ -157,25 +157,25 @@ func literalArg(group []csToken) (json.RawMessage, error) {
 func methodBody(toks []csToken, open int) (body []string, end int, err error) {
 	i := open
 	for depth := 0; i < len(toks); i++ {
-		switch toks[i].text {
-		case "(":
+		switch {
+		case toks[i].is(tokPunct, "("):
 			depth++
-		case ")":
+		case toks[i].is(tokPunct, ")"):
 			depth--
 		}
 		if depth == 0 {
 			break
 		}
 	}
-	if i+1 >= len(toks) || toks[i+1].text != "{" {
+	if i+1 >= len(toks) || !toks[i+1].is(tokPunct, "{") {
 		return nil, 0, errors.New("no method body")
 	}
 	depth := 0
 	for j := i + 1; j < len(toks); j++ {
 		switch t := toks[j]; {
-		case t.text == "{":
+		case t.is(tokPunct, "{"):
 			depth++
-		case t.text == "}":
+		case t.is(tokPunct, "}"):
 			depth--
 			if depth == 0 {
 				return body, j, nil

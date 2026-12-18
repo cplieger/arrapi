@@ -8,10 +8,12 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/cplieger/go/textsafe"
@@ -220,7 +222,8 @@ var declTypes = map[string][]string{
 }
 
 // extractSymbol reads symbol's declaration from a C# file. A symbol absent,
-// or declared with another type, is "renamed or removed".
+// or declared with another type, is "renamed or removed". A regex or list
+// declaration ends at its semicolon, so nothing after it goes unread.
 func extractSymbol(src []byte, symbol, kind string) (csSymbol, error) {
 	toks, err := lexCSharp(string(src))
 	if err != nil {
@@ -232,14 +235,22 @@ func extractSymbol(src []byte, symbol, kind string) (csSymbol, error) {
 	}
 	r := &tokReader{toks: toks, pos: at}
 	typ := toks[at-2].text
+	var sym csSymbol
 	switch kind {
 	case kindRegex, kindReplace:
-		return r.regexDecl(typ, kind == kindReplace)
+		sym, err = r.regexDecl(typ, kind == kindReplace)
 	case kindList:
-		return r.listDecl(typ)
+		sym, err = r.listDecl(typ)
 	default:
 		return r.enumDecl()
 	}
+	if err == nil {
+		err = r.expect(";")
+	}
+	if err != nil {
+		return csSymbol{}, err
+	}
+	return sym, nil
 }
 
 var (
@@ -249,9 +260,13 @@ var (
 
 type tokKind uint8
 
+// The token kinds; the zero token, which a reader gets past the last one,
+// is tokEOF and matches nothing.
 const (
-	tokIdent tokKind = iota
+	tokEOF tokKind = iota
+	tokIdent
 	tokString
+	tokInterp // an interpolated string, as written; no imported text is one
 	tokPunct
 )
 
@@ -261,6 +276,8 @@ type csToken struct {
 	kind       tokKind
 	start, end int
 }
+
+func (t csToken) is(k tokKind, text string) bool { return t.kind == k && t.text == text }
 
 // lexCSharp splits C# source into identifiers (dots and generic arguments
 // joined, so HashSet<string> is one token), decoded strings and punctuation,
@@ -295,28 +312,48 @@ func lexSpans(src string) (toks []csToken, comments, chars [][2]int, err error) 
 // lexOne reads the token at the start of s, or skips one space, comment or
 // character literal; it returns the bytes consumed.
 func lexOne(s string) (int, *csToken, error) {
+	if n, ok, err := skipOne(s); ok {
+		return n, nil, err
+	}
 	switch {
-	case isSpace(s[0]):
-		return 1, nil, nil
-	case strings.HasPrefix(s, "//"):
-		if end := strings.IndexByte(s, '\n'); end >= 0 {
-			return end, nil, nil
-		}
-		return len(s), nil, nil
-	case strings.HasPrefix(s, "/*"):
-		end := strings.Index(s[2:], "*/")
-		if end < 0 {
-			return 0, nil, errors.New("unterminated comment")
-		}
-		return end + 4, nil, nil
-	case strings.HasPrefix(s, `"""`):
+	case strings.HasPrefix(s, `"""`), strings.HasPrefix(s, `$"""`), strings.HasPrefix(s, "$$"):
 		return 0, nil, errors.New("raw string literals are not read")
+	case strings.HasPrefix(s, `$"`), strings.HasPrefix(s, `$@"`), strings.HasPrefix(s, `@$"`):
+		verbatim := !strings.HasPrefix(s, `$"`)
+		n, err := interpolatedString(s, strings.IndexByte(s, '"')+1, verbatim)
+		return n, &csToken{kind: tokInterp, text: s[:n]}, err
+	case s[0] == '#' && conditional(s[1:]):
+		return 0, nil, errors.New("conditional compilation is not read")
 	case strings.HasPrefix(s, `@"`):
 		str, n, err := verbatimString(s)
 		return n, &csToken{kind: tokString, text: str}, err
 	case s[0] == '"':
 		str, n, err := regularString(s)
 		return n, &csToken{kind: tokString, text: str}, err
+	}
+	if n := identLen(s); n > 0 {
+		return n, &csToken{kind: tokIdent, text: s[:n]}, nil
+	}
+	return 1, &csToken{kind: tokPunct, text: s[:1]}, nil
+}
+
+// skipOne reports whether s starts with a space, a comment or a character
+// literal, and how many bytes it takes.
+func skipOne(s string) (n int, ok bool, err error) {
+	switch {
+	case isSpace(s[0]):
+		return 1, true, nil
+	case strings.HasPrefix(s, "//"):
+		if end := strings.IndexByte(s, '\n'); end >= 0 {
+			return end, true, nil
+		}
+		return len(s), true, nil
+	case strings.HasPrefix(s, "/*"):
+		end := strings.Index(s[2:], "*/")
+		if end < 0 {
+			return 0, true, errors.New("unterminated comment")
+		}
+		return end + 4, true, nil
 	case s[0] == '\'':
 		off := 1
 		if strings.HasPrefix(s[1:], `\`) {
@@ -324,14 +361,11 @@ func lexOne(s string) (int, *csToken, error) {
 		}
 		end := strings.IndexByte(s[min(off, len(s)):], '\'')
 		if end < 0 {
-			return 0, nil, errors.New("unterminated character literal")
+			return 0, true, errors.New("unterminated character literal")
 		}
-		return off + end + 1, nil, nil
+		return off + end + 1, true, nil
 	}
-	if n := identLen(s); n > 0 {
-		return n, &csToken{kind: tokIdent, text: s[:n]}, nil
-	}
-	return 1, &csToken{kind: tokPunct, text: s[:1]}, nil
+	return 0, false, nil
 }
 
 func identLen(s string) int {
@@ -349,6 +383,61 @@ func identLen(s string) int {
 		}
 	}
 	return n
+}
+
+// conditional reports whether the directive after a "#" is #if, #elif,
+// #else or #endif.
+func conditional(s string) bool {
+	s = strings.TrimLeft(s, " \t")
+	return slices.Contains([]string{"if", "elif", "else", "endif"}, s[:identLen(s)])
+}
+
+// interpolatedString returns the length of the interpolated string at the
+// start of s, whose text starts at i; a verbatim one doubles its quotes. Its
+// holes are lexed as code, so no string or character in one ends it.
+func interpolatedString(s string, i int, verbatim bool) (int, error) {
+	for i < len(s) {
+		switch {
+		case verbatim && strings.HasPrefix(s[i:], `""`), !verbatim && s[i] == '\\', strings.HasPrefix(s[i:], "{{"):
+			i += 2
+		case s[i] == '"':
+			return i + 1, nil
+		case !verbatim && s[i] == '\n':
+			return 0, errors.New("newline in string")
+		case s[i] == '{':
+			n, err := hole(s[i+1:])
+			if err != nil {
+				return 0, err
+			}
+			i += n + 1
+		default:
+			i++
+		}
+	}
+	return 0, errors.New("unterminated interpolated string")
+}
+
+// hole returns the length of an interpolation hole, its closing brace
+// included.
+func hole(s string) (int, error) {
+	depth := 0
+	for i := 0; i < len(s); {
+		n, tok, err := lexOne(s[i:])
+		if err != nil {
+			return 0, err
+		}
+		switch {
+		case tok == nil:
+		case tok.is(tokPunct, "{"):
+			depth++
+		case tok.is(tokPunct, "}") && depth == 0:
+			return i + 1, nil
+		case tok.is(tokPunct, "}"):
+			depth--
+		}
+		i += n
+	}
+	return 0, errors.New("unterminated interpolation hole")
 }
 
 // verbatimString decodes @"..." at the start of s, where "" is a quote.
@@ -399,16 +488,26 @@ func csEscape(b *strings.Builder, s string) (int, error) {
 		b.WriteByte(c)
 		return 1, nil
 	}
-	if s[0] == 'u' && len(s) >= 5 {
-		v, err := strconv.ParseUint(s[1:5], 16, 16)
-		if err != nil {
-			return 0, err
-		}
-		b.WriteRune(rune(v))
-
+	if s[0] != 'u' || len(s) < 5 {
+		return 0, fmt.Errorf(`escape \%c is not read`, s[0])
+	}
+	v, err := strconv.ParseUint(s[1:5], 16, 16)
+	if err != nil {
+		return 0, err
+	}
+	if r := rune(v); !utf16.IsSurrogate(r) {
+		b.WriteRune(r)
 		return 5, nil
 	}
-	return 0, fmt.Errorf(`escape \%c is not read`, s[0])
+	// A character past U+FFFF is written as its two UTF-16 halves.
+	if len(s) >= 11 && s[5:7] == `\u` {
+		low, err := strconv.ParseUint(s[7:11], 16, 16)
+		if r := utf16.DecodeRune(rune(v), rune(low)); err == nil && r != utf8.RuneError {
+			b.WriteRune(r)
+			return 11, nil
+		}
+	}
+	return 0, fmt.Errorf(`escape \u%s is half of a character`, s[1:5])
 }
 
 // findDecl returns the index after toks' "<type> symbol" (or "enum
@@ -441,18 +540,18 @@ type tokReader struct {
 	pos  int
 }
 
-func (r *tokReader) next() (csToken, bool) {
+func (r *tokReader) next() csToken {
 	if r.pos >= len(r.toks) {
-		return csToken{}, false
+		return csToken{}
 	}
 	t := r.toks[r.pos]
 	r.pos++
-	return t, true
+	return t
 }
 
+// expect reads the punctuation text.
 func (r *tokReader) expect(text string) error {
-	t, ok := r.next()
-	if !ok || t.text != text {
+	if t := r.next(); !t.is(tokPunct, text) {
 		return fmt.Errorf("expected %q, got %q", text, t.text)
 	}
 	return nil
@@ -464,18 +563,17 @@ func (r *tokReader) newCall(typ string) (csToken, error) {
 	if err := r.expect("="); err != nil {
 		return csToken{}, err
 	}
-	if t, _ := r.next(); t.text != "new" {
+	if !r.next().is(tokIdent, "new") {
 		return csToken{}, errors.New("not a constructor call")
 	}
-	t, _ := r.next()
+	t := r.next()
 	if t.kind != tokIdent {
 		return t, nil
 	}
 	if t.text != typ {
 		return csToken{}, fmt.Errorf("constructs %s, not the declared %s", t.text, typ)
 	}
-	t, _ = r.next()
-	return t, nil
+	return r.next(), nil
 }
 
 // regexDecl reads "= new[ typ](@"...", [replacement,] options)".
@@ -484,49 +582,63 @@ func (r *tokReader) regexDecl(typ string, replace bool) (csSymbol, error) {
 	if err != nil {
 		return csSymbol{}, err
 	}
-	if t.text != "(" {
+	if !t.is(tokPunct, "(") {
 		return csSymbol{}, errors.New("not a constructor call")
 	}
-	var sym csSymbol
-	pat, _ := r.next()
+	pat := r.next()
 	if pat.kind != tokString {
 		return csSymbol{}, errors.New("the pattern is not one string literal")
 	}
-	sym.pattern = pat.text
+	sym := csSymbol{pattern: pat.text}
 	if replace {
-		if err = r.expect(","); err != nil {
+		if sym.replacement, err = r.replacement(); err != nil {
 			return csSymbol{}, err
 		}
-		rep, _ := r.next()
-		switch {
-		case rep.kind == tokString:
-			sym.replacement = rep.text
-		case rep.text != "string.Empty":
-			return csSymbol{}, fmt.Errorf("replacement %q is not a literal", rep.text)
-		}
 	}
-	opts, err := r.options()
-	if err != nil {
+	if sym.options, err = r.options(); err != nil {
 		return csSymbol{}, err
 	}
-	sym.options = opts
 	return sym, nil
 }
 
+// replacement reads ", replacement" after a RegexReplace's pattern.
+func (r *tokReader) replacement() (string, error) {
+	if err := r.expect(","); err != nil {
+		return "", err
+	}
+	switch rep := r.next(); {
+	case rep.kind == tokString:
+		return rep.text, nil
+	case rep.is(tokIdent, "string.Empty"):
+		return "", nil
+	default:
+		return "", fmt.Errorf("replacement %q is not a literal", rep.text)
+	}
+}
+
+// options reads the constructor's arguments after the pattern and the
+// replacement up to its ")": none, or RegexOptions members joined by "|".
 func (r *tokReader) options() ([]string, error) {
+	t := r.next()
+	if t.is(tokPunct, ")") {
+		return nil, nil
+	}
+	if !t.is(tokPunct, ",") {
+		return nil, fmt.Errorf("argument %q is not read (a concatenated pattern?)", t.text)
+	}
 	var opts []string
 	for {
-		t, ok := r.next()
-		switch {
-		case !ok:
-			return nil, errors.New("unterminated constructor call")
-		case t.text == ")":
+		t = r.next()
+		name, ok := strings.CutPrefix(t.text, "RegexOptions.")
+		if t.kind != tokIdent || !ok {
+			return nil, fmt.Errorf("argument %q is not read", t.text)
+		}
+		opts = append(opts, name)
+		switch t = r.next(); {
+		case t.is(tokPunct, ")"):
 			return opts, nil
-		case t.text == "," || t.text == "|":
-		case t.kind == tokIdent && strings.HasPrefix(t.text, "RegexOptions."):
-			opts = append(opts, strings.TrimPrefix(t.text, "RegexOptions."))
-		default:
-			return nil, fmt.Errorf("argument %q is not read (a concatenated pattern?)", t.text)
+		case !t.is(tokPunct, "|"):
+			return nil, fmt.Errorf("argument %q is not read", t.text)
 		}
 	}
 }
@@ -539,44 +651,42 @@ func (r *tokReader) listDecl(typ string) (csSymbol, error) {
 	if err != nil {
 		return csSymbol{}, err
 	}
-	if t.text == "(" {
+	if t.is(tokPunct, "(") {
 		if err := r.comparer(); err != nil {
 			return csSymbol{}, err
 		}
-		t, _ = r.next()
+		t = r.next()
 	}
-	if t.text != "{" {
+	if !t.is(tokPunct, "{") {
 		return csSymbol{}, errors.New("no collection initializer")
 	}
 	dict := strings.HasPrefix(typ, "Dictionary<")
 	var sym csSymbol
-	for {
-		if t, _ = r.next(); t.text == "}" {
-			return sym, nil
-		}
+	for t = r.next(); !t.is(tokPunct, "}"); t = r.next() {
 		v, err := r.listEntry(t, dict)
 		if err != nil {
 			return csSymbol{}, err
 		}
 		sym.values = append(sym.values, v)
-		switch t, _ = r.next(); t.text {
-		case "}":
-			return sym, nil
-		case ",":
-		default:
+		if t = r.next(); t.is(tokPunct, "}") {
+			break
+		}
+		if !t.is(tokPunct, ",") {
 			return csSymbol{}, fmt.Errorf("%q after entry %q is not read", t.text, v)
 		}
 	}
+	return sym, nil
 }
 
-// comparer reads a collection's argument list after its "(": none, or one
-// StringComparer, which changes no lookup of a lower-case entry.
+// comparer reads a collection's argument list after its "(": none, or an
+// ordinal StringComparer, which finds a lower-case entry as the parser's
+// lookup of the lowered extension does.
 func (r *tokReader) comparer() error {
-	t, _ := r.next()
-	if t.text == ")" {
+	t := r.next()
+	if t.is(tokPunct, ")") {
 		return nil
 	}
-	if t.kind != tokIdent || !strings.HasPrefix(t.text, "StringComparer.") {
+	if !t.is(tokIdent, "StringComparer.Ordinal") && !t.is(tokIdent, "StringComparer.OrdinalIgnoreCase") {
 		return fmt.Errorf("constructor argument %q is not read", t.text)
 	}
 	return r.expect(")")
@@ -587,10 +697,10 @@ func (r *tokReader) comparer() error {
 // lowered extension up, so an entry must be lower case.
 func (r *tokReader) listEntry(t csToken, dict bool) (string, error) {
 	if dict {
-		if t.text != "{" {
+		if !t.is(tokPunct, "{") {
 			return "", fmt.Errorf("entry %q is not { key, value }", t.text)
 		}
-		t, _ = r.next()
+		t = r.next()
 	}
 	if t.kind != tokString {
 		return "", fmt.Errorf("entry %q is not one string literal", t.text)
@@ -599,7 +709,7 @@ func (r *tokReader) listEntry(t csToken, dict bool) (string, error) {
 		if err := r.expect(","); err != nil {
 			return "", err
 		}
-		if v, _ := r.next(); v.kind != tokIdent {
+		if v := r.next(); v.kind != tokIdent {
 			return "", fmt.Errorf("the value of entry %q is %q, not a name", t.text, v.text)
 		}
 		if err := r.expect("}"); err != nil {
@@ -619,30 +729,29 @@ func (r *tokReader) enumDecl() (csSymbol, error) {
 	}
 	var sym csSymbol
 	next := 0
-	for {
-		t, ok := r.next()
-		switch {
-		case !ok:
-			return csSymbol{}, errors.New("unterminated enum")
-		case t.text == "}":
-			return sym, nil
-		case t.text == ",":
-			continue
-		case t.kind != tokIdent:
+	for t := r.next(); !t.is(tokPunct, "}"); t = r.next() {
+		if t.kind != tokIdent {
 			return csSymbol{}, fmt.Errorf("enum member %q is not read", t.text)
 		}
-		if r.pos < len(r.toks) && r.toks[r.pos].text == "=" {
+		if r.pos < len(r.toks) && r.toks[r.pos].is(tokPunct, "=") {
 			r.pos++
-			v, _ := r.next()
+			v := r.next()
 			n, err := strconv.Atoi(v.text)
-			if err != nil {
+			if v.kind != tokIdent || err != nil {
 				return csSymbol{}, fmt.Errorf("enum value %q is not a number", v.text)
 			}
 			next = n
 		}
 		sym.members = append(sym.members, enumMember{name: t.text, value: next})
 		next++
+		if t = r.next(); t.is(tokPunct, "}") {
+			break
+		}
+		if !t.is(tokPunct, ",") {
+			return csSymbol{}, fmt.Errorf("%q after enum member %q is not read", t.text, sym.members[len(sym.members)-1].name)
+		}
 	}
+	return sym, nil
 }
 
 func isSpace(c byte) bool {

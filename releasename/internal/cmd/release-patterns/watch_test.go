@@ -290,8 +290,7 @@ func TestNoticeCandidateChange(t *testing.T) {
 	})
 }
 
-// TestNoticeQuotesASpecNameWhole: a NUL in a spec name is part of the name,
-// so the whole name stays in its code span and none of it follows the span.
+// TestNoticeQuotesASpecNameWhole: a NUL in a spec name is part of the name.
 func TestNoticeQuotesASpecNameWhole(t *testing.T) {
 	u := newWatchUpstream()
 	cf := strings.Replace(cfJSON("hfr-id", `\bHFR\b`, 1), `"name":"Name"`, `"name":"Name\u0000[x](https://example.com) @someone"`, 1)
@@ -383,6 +382,8 @@ func TestNoticeLogicOutsideImportedSymbols(t *testing.T) {
 	for _, c := range []struct{ name, before, after string }{
 		{"whitespace in a string literal is a change", `return name.Trim() + " x";`, `return name.Trim() + "  x";`},
 		{"whitespace in a character literal is a change", "return name.Trim('\t');", "return name.Trim(' ');"},
+		{"whitespace in a string in an interpolation hole is a change", `return $"{string.Join(" ", name)}";`, `return $"{string.Join("  ", name)}";`},
+		{"whitespace in a multi-line verbatim string is a change", "return @\"a\n b\";", "return @\"a\n  b\";"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			u := newWatchUpstream()
@@ -540,6 +541,11 @@ func TestCodeSpanQuotesUpstreamText(t *testing.T) {
 			}
 		})
 	}
+	t.Run("a line break inside a line shows", func(t *testing.T) {
+		if got := codeBlock("diff", []string{"+ @\"a\n b\""}, 10); got != "```diff\n+ @\"a⏎ b\"\n```" {
+			t.Errorf("got %q", got)
+		}
+	})
 	t.Run("a block fence outruns the text", func(t *testing.T) {
 		if got := codeBlock("diff", []string{"+ ````"}, 10); !strings.HasPrefix(got, "`````diff\n") {
 			t.Errorf("got %q", got)

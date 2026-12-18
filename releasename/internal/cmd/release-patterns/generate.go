@@ -224,6 +224,12 @@ func (g *generator) regex(s *symbolDecl, cs *csSymbol, gs *genSymbol) bool {
 	if g.refuse(r) {
 		return false
 	}
+	// Parse clamps a name before its cleanups, which stay within the clamp
+	// only while each replacement removes what it matches.
+	if cs.replacement != "" {
+		g.refuse(&refusal{id: s.ID, reason: fmt.Sprintf("replacement %q is not empty: Parse runs each cleanup only as a removal", cs.replacement)})
+		return false
+	}
 	gs.options, gs.replacement = opts, cs.replacement
 	g.originals[s.ID] = original{Pattern: cs.pattern, Options: slices.Sorted(slices.Values(s.Options)), Replacement: cs.replacement}
 	if s.Override != "" {
@@ -235,10 +241,8 @@ func (g *generator) regex(s *symbolDecl, cs *csSymbol, gs *genSymbol) bool {
 		g.share[cs.pattern] = gs.rule
 		return true
 	}
-	// Parse clamps a name before its cleanups, which stay within the clamp
-	// only while each replacement removes what it matches.
-	if cs.replacement != "" {
-		g.refuse(&refusal{id: s.ID, reason: fmt.Sprintf("replacement %q is not empty: a cleanup that inserts or substitutes text needs an override", cs.replacement)})
+	if cs.pattern == "" {
+		g.refuse(&refusal{id: s.ID, reason: "the pattern is empty"})
 		return false
 	}
 	re, err := netregex.Compile(cs.pattern, opts)

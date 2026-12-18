@@ -455,18 +455,39 @@ func TestImportRefusesDrift(t *testing.T) {
 		}, "Source value 7 is outside the arr's enum"},
 		{"a title value that is null", func(f *fixture) {
 			f.files[trashRepo+"/"+cfPath] = strings.Replace(fixtureCF, `"value": "\\b(strm|streamer(hd)?)\\b"`, `"value": null`, 1)
-		}, "spec Streamer: implementation, negate, required and fields.value must each be set, and not null"},
+		}, cfPath + ": specification 0: spec Streamer: fields: value is missing or null"},
 		{"a source value that is null", func(f *fixture) {
 			f.files[trashRepo+"/"+cfPath] = strings.Replace(fixtureCF, `"value": 1}`, `"value": null}`, 1)
-		}, "spec Online: implementation, negate, required and fields.value must each be set, and not null"},
+		}, cfPath + ": specification 1: spec Online: fields: value is missing or null"},
 		{"a spec with no negate", func(f *fixture) {
 			f.files[trashRepo+"/"+cfPath] = strings.Replace(fixtureCF, `"negate": false, "required": true,`, `"required": true,`, 1)
-		}, "spec Streamer: implementation, negate, required and fields.value must each be set, and not null"},
+		}, cfPath + ": specification 0: spec Streamer: negate is missing or null"},
 		{"a specification that is null", func(f *fixture) {
 			f.files[trashRepo+"/"+cfPath] = strings.Replace(fixtureCF, `"specifications": [`, `"specifications": [null,`, 1)
-		}, cfPath + ": a specification has no name"},
-		{"a replacement that inserts text", func(f *fixture) { replaceSource(f, "x") }, `replacement "x" is not empty: a cleanup that inserts or substitutes text needs an override`},
+		}, cfPath + ": specification 0: not a JSON object"},
+		{"a value under a key in another case", func(f *fixture) {
+			f.files[trashRepo+"/"+cfPath] = strings.Replace(fixtureCF, `"fields": {"value": 1}`, `"fields": {"Value": 1}`, 1)
+		}, cfPath + ": specification 1: spec Online: fields: value is missing or null"},
+		{"a repeated key", func(f *fixture) {
+			f.files[trashRepo+"/"+cfPath] = strings.Replace(fixtureCF, `"fields": {"value": 1}`, `"fields": {"value": 1}, "fields": {}`, 1)
+		}, cfPath + `: specification 1: key "fields" repeats`},
+		{"a trash_id that is null", func(f *fixture) {
+			f.files[trashRepo+"/"+cfPath] = strings.Replace(fixtureCF, `"`+cfTrashID+`"`, "null", 1)
+		}, cfPath + ": trash_id is missing or null"},
+		{"two enum members of one value", func(f *fixture) {
+			f.files[fixtureRepo+"/"+enumPath] = strings.Replace(fixtureEnum, "Online\n", "Online = 0\n", 1)
+		}, "members Unknown and Online share the value 0: a source specification could not tell them apart"},
+		{"a replacement that inserts text", func(f *fixture) { replaceSource(f, "x") }, `replacement "x" is not empty: Parse runs each cleanup only as a removal`},
 		{"a replacement that substitutes a group", func(f *fixture) { replaceSource(f, "$1") }, `replacement "$1" is not empty`},
+		{"a replacement under an override", func(f *fixture) {
+			f.files[fixtureRepo+"/"+parserPath] = strings.Replace(fixtureParser, `\k<crew>$",`, `\k<crew>$", "x",`, 1)
+			f.files[fixtureRepo+"/"+parserPath] = strings.Replace(f.files[fixtureRepo+"/"+parserPath], "Regex CrewRegex", "RegexReplace CrewRegex", 1)
+			setSymbol(f, 1, "kind", "replace")
+		}, "a cleanup has no override: Parse runs it as published"},
+		{"an empty pattern", func(f *fixture) {
+			start, end := strings.Index(fixtureParser, `new(@"\b(?:`), strings.Index(fixtureParser, `)\b",`)+len(`)\b",`)
+			f.files[fixtureRepo+"/"+parserPath] = fixtureParser[:start] + `new(@"",` + fixtureParser[end:]
+		}, "source/episode: the pattern is empty"},
 		{"symbol renamed", func(f *fixture) {
 			f.files[fixtureRepo+"/"+parserPath] = strings.Replace(fixtureParser, "SourceRegex", "SourceRegexV2", 1)
 		}, "SourceRegex: renamed or removed"},

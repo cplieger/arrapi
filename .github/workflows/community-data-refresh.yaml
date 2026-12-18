@@ -37,10 +37,10 @@ jobs:
           # cache is a write path into it (zizmor: cache-poisoning).
           cache: false
 
-      # The refresh can print upstream text, which must reach the runner as
-      # plain log text: stderr joins stdout, setup-go's Go problem matcher goes
-      # so no line becomes an annotation, and commands stay paused for the rest
-      # of the step so no line runs as a workflow command.
+      # The refresh can print upstream text. Before it prints, on the one
+      # stream both of its outputs share, the Go problem matcher setup-go added
+      # goes and workflow commands pause for the rest of the step, so no line
+      # of that text can become an annotation or run as a command.
       - name: Run the refresh
         env:
           GITHUB_TOKEN: ${{ github.token }}

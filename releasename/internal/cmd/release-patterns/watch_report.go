@@ -417,7 +417,6 @@ func (r specRef) compare(o specRef) int {
 	return cmp.Or(strings.Compare(r.name, o.name), cmp.Compare(r.occurrence, o.occurrence))
 }
 
-// byName keys specifications by name and occurrence.
 func (d *cfDoc) byName() map[specRef]*cfView {
 	out := map[specRef]*cfView{}
 	if d.err != nil {
@@ -498,7 +497,7 @@ func (w *watcher) logicReport(ctx context.Context, k watchKey, from, to string) 
 		intro:  display(arr) + " changed parsing logic outside the patterns arrapi imports from this file.",
 		file:   codeSpan(k.name),
 		why:    "a parsing change outside the imported patterns can change how releases are read.",
-		footer: "Comment and whitespace changes are ignored. " + listedUntil,
+		footer: "Comment changes and whitespace changes outside literals are ignored. " + listedUntil,
 	}
 	prev, prevErr := w.up.file(ctx, w.repos[arr], from, k.name)
 	cur, curErr := w.up.file(ctx, w.repos[arr], to, k.name)
@@ -555,21 +554,21 @@ func (w *watcher) codeLines(src []byte, k watchKey) ([]string, error) {
 // literalMask marks the bytes of the string and character literals that lie
 // outside the blanked spans.
 func literalMask(n int, toks []csToken, chars, blank [][2]int) []bool {
-	spans := chars
-	for _, t := range toks {
-		if t.kind == tokString {
-			spans = append(spans, [2]int{t.start, t.end})
-		}
-	}
 	keep := make([]bool, n)
-	for _, sp := range spans {
-		if slices.ContainsFunc(blank, func(b [2]int) bool { return b[0] <= sp[0] && sp[0] < b[1] }) {
-			continue
-		}
-		for i := sp[0]; i < sp[1]; i++ {
-			keep[i] = true
+	mark := func(spans [][2]int, v bool) {
+		for _, sp := range spans {
+			for i := sp[0]; i < sp[1]; i++ {
+				keep[i] = v
+			}
 		}
 	}
+	mark(chars, true)
+	for _, t := range toks {
+		if t.kind == tokString || t.kind == tokInterp {
+			mark([][2]int{{t.start, t.end}}, true)
+		}
+	}
+	mark(blank, false)
 	return keep
 }
 
