@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -309,6 +310,38 @@ func TestCheckNotArrAPI(t *testing.T) {
 	})
 }
 
+// A probe answer that breaks off while its body is read is a connection fault: Check
+// reads it as CheckURL with the safe transport text, after one attempt.
+func TestCheckBodyReadFailure(t *testing.T) {
+	for _, route := range []string{"GET /api", "GET /api/v3/system/status"} {
+		path := strings.TrimPrefix(route, "GET ")
+		for _, tc := range []struct {
+			read error
+			name string
+			want string
+		}{
+			{io.ErrUnexpectedEOF, "cut", "arrapi: request " + path + ": unexpected EOF"},
+			{errors.New("read failed near " + testKeyText), "a read error that renders the key", "arrapi: request " + path + ": read failed near [redacted]"},
+		} {
+			t.Run(path+"/"+tc.name, func(t *testing.T) {
+				f := newFake().sonarr4(v4)
+				rt := failingBody{f: f, route: route, err: tc.read}
+				_, err := Check(t.Context(), fakeBase, testKey, WithLogger(slog.New(slog.DiscardHandler)), WithHTTPClient(&http.Client{Transport: rt}))
+				wantCheck(t, err, arrapi.CheckURL)
+				if !errors.Is(err, tc.read) {
+					t.Errorf("errors.Is(err, the read error) = false: %v", err)
+				}
+				if err.Error() != tc.want {
+					t.Errorf("Error() = %q, want %q", err.Error(), tc.want)
+				}
+				if n := count(f, route); n != 1 {
+					t.Errorf("%s sent %d times, want 1", route, n)
+				}
+			})
+		}
+	}
+}
+
 // A media type is matched in ASCII only: mime.ParseMediaType would lowercase the
 // U+0130 to "i" and read the answer as JSON.
 func TestCheckNotArrAPIForANonASCIIJSONMediaType(t *testing.T) {
@@ -320,18 +353,34 @@ func TestCheckNotArrAPIForANonASCIIJSONMediaType(t *testing.T) {
 }
 
 func TestCheckServer(t *testing.T) {
-	for _, tc := range []struct{ name, ct, body string }{
-		{"cut JSON", "application/json; charset=utf-8", `{"appName":"Son`},
-		{"cut problem JSON", "application/problem+json", `{"a`},
+	shown := func(*arrapi.DecodeError) bool { return true }
+	for _, tc := range []struct {
+		premise             func(*arrapi.DecodeError) bool
+		name, key, ct, body string
+	}{
+		{shown, "cut JSON", testKeyText, "application/json; charset=utf-8", `{"appName":"Son`},
+		{shown, "cut problem JSON", testKeyText, "application/problem+json", `{"a`},
+		{
+			func(de *arrapi.DecodeError) bool { return !strings.Contains(de.ContentType, "json") },
+			"a key the media type holds", "json", "application/json", `{"appName":"Son`,
+		},
+		{
+			func(de *arrapi.DecodeError) bool { return de.Err == nil },
+			"a key the syntax error holds", "end", "application/json", `{"appName":"Son`,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFake().sonarr4(v4)
 			f.on("GET /api/v3/system/status", typed(v4, tc.ct, tc.body))
-			_, err := checkVia(t, f, fakeBase, testKey)
+			_, err := checkVia(t, f, fakeBase, masked.NewSecret(tc.key))
 			wantCheck(t, err, arrapi.CheckServer)
 			wantUnsupported(t, err, arrapi.ReasonDamagedAnswer)
-			if _, ok := errors.AsType[*arrapi.DecodeError](err); !ok {
+			de, ok := errors.AsType[*arrapi.DecodeError](err)
+			if !ok {
 				t.Fatalf("errors.As(*DecodeError) = false: %v", err)
+			}
+			if !tc.premise(de) {
+				t.Fatalf("the presented error does not show the row's premise: ContentType %q, Err %#v", de.ContentType, de.Err)
 			}
 			const want = "arrapi: /api/v3/system/status answered with JSON that is cut or malformed, not a whole Sonarr status: the server or a proxy in front of it failed"
 			if err.Error() != want {

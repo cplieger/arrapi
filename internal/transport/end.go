@@ -378,12 +378,12 @@ type failure struct {
 }
 
 // fail reads the facts of raw, a Do or body-read error, then makes it safe. The facts
-// read raw with only each *url.Error replaced by its cause (httpclient.LogSafeError),
-// as the safe error starts: a *url.Error's own Timeout reads only its direct cause, so
-// it would hide a timeout a caller's wrapper holds. One decision marks an expiry of the
-// per-attempt bound under a live caller context, which httpclient cannot tell from the
-// caller's own deadline, on both; once the caller's context has ended no error is
-// transient, whatever it surfaced as.
+// read httpclient.LogSafeError(raw), not raw: on raw the first net.Error is the
+// *url.Error, whose Timeout reads only its direct cause, so a timeout a caller's
+// wrapper holds would read as none. A fact only a wrapper LogSafeError drops carries
+// is lost. One decision marks an expiry of the per-attempt bound under a live caller
+// context, which httpclient cannot tell from the caller's own deadline, on both; once
+// the caller's context has ended no error is transient, whatever it surfaced as.
 func (c *Client) fail(ctx, actx context.Context, path string, raw error) failure {
 	mark := func(err error) error { return err }
 	if actx.Err() != nil && ctx.Err() == nil {

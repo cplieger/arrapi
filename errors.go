@@ -345,7 +345,7 @@ type CheckReason int
 const (
 	CheckKey         CheckReason = iota + 1 // the key is refused: a 401 or 403, or a key New refuses
 	CheckBasePath                           // nothing answers at the URL's path: the last status path detection tries answered 404
-	CheckURL                                // the URL is wrong or unreachable: New refuses it; a dial, DNS, TLS or redirect failure, a sign-in portal on another origin included, or the 5 s bound, in the client's own words; or a 400, which a TLS port sends to a plain http:// request
+	CheckURL                                // the URL is wrong or unreachable: New refuses it; a dial, DNS, TLS or redirect failure, a sign-in portal on another origin included, a connection lost while an answer was read, or the 5 s bound, in the client's own words; or a 400, which a TLS port sends to a plain http:// request
 	CheckWrongApp                           // the URL answers as another application
 	CheckUnsupported                        // the application answers, but arrapi cannot read it: its version, its API generation, or a reverse proxy hiding /api/v5 or X-Application-Version
 	CheckNotArrAPI                          // a status path answers 200 with no usable status that is not a ReasonDamagedAnswer (ReasonNotAPI): a web page (fix the base path, or what answers at the URL), a sign-in portal on the same origin, another JSON API, a body over the cap; no *StatusError, so no status to show
