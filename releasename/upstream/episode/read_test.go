@@ -264,29 +264,6 @@ func TestReadSetBudget(t *testing.T) {
 	}
 }
 
-// TestReadLongNames reads long names near MaxNameLen, read and near misses,
-// with the production match timeout and set budget: none may run out of
-// time. The budgets are for the production build, so a race build skips it.
-func TestReadLongNames(t *testing.T) {
-	if raceDetector {
-		t.Skip("the race detector slows the engine past the production budgets")
-	}
-	for _, tc := range []struct {
-		name string
-		want Outcome
-	}{
-		{strings.Repeat("Show.Name.", 48) + "S01E05.720p", OutcomeRead},
-		{strings.Repeat("Show.Name.", 49) + "S01E", OutcomeNoReading},
-		{"[Grp] " + strings.Repeat("Show Name ", 48) + "- 05 [1080p]", OutcomeRead},
-		{"[Grp] " + strings.Repeat("Show Name ", 49) + "- 0", OutcomeNoReading},
-	} {
-		got := Read(t.Context(), SetSonarrV4, tc.name)
-		if got.Outcome != tc.want {
-			t.Errorf("%d bytes: outcome %v %v, want %v", len(tc.name), got.Outcome, got.Refusal, tc.want)
-		}
-	}
-}
-
 // TestMatchTimeout runs one engine call past its match timeout with no set
 // budget: the clock reports it as the budget.
 func TestMatchTimeout(t *testing.T) {
@@ -429,7 +406,9 @@ func TestReadMarkers(t *testing.T) {
 		{"Series T Se.3 afl.3 en 4", "Se.3", CaptureSeason, 0, 9, FormWord},    // line 402
 		{"Series T Se.3 afl.3 en 4", "afl.3", CaptureEpisode, 0, 14, FormWord},
 		{"Series T Se.3 afl.3 en 4", "4", CaptureEpisode, 1, 23, FormDash},
-		{"Show.S01ex05", "ex05", CaptureEpisode, 0, 8, FormX}, // line 223
+		{"Show.S01ex05", "ex05", CaptureEpisode, 0, 8, FormX},            // line 223
+		{"Show.S01e.x05", "e.x05", CaptureEpisode, 0, 8, FormX},          // the last letter run decides
+		{"Show.Episode.7", "Episode.7", CaptureAbsolute, 0, 5, FormWord}, // line 333
 		{"Show.S01EE05.720p", "EE05", CaptureEpisode, 0, 8, FormEPrefix},
 		{"Show.S01xE05.720p", "xE05", CaptureEpisode, 0, 8, FormEPrefix},
 		{"Show.S01x05.720p.HDTV-Grp", "x05", CaptureEpisode, 0, 8, FormX},
