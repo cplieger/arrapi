@@ -274,7 +274,7 @@ func TestReportedGroups(t *testing.T) {
 	}
 }
 
-// TestProductionTimeouts: every pattern the v4 port runs is compiled with
+// TestProductionTimeouts: every pattern a port runs is compiled with
 // matchTimeout.
 func TestProductionTimeouts(t *testing.T) {
 	var check func(what string, v reflect.Value)
@@ -295,7 +295,9 @@ func TestProductionTimeouts(t *testing.T) {
 			}
 		}
 	}
-	check("v4", reflect.ValueOf(v4()).Elem())
+	for set, p := range ports {
+		check(set.String(), reflect.ValueOf(p.(sonarr).compiled()).Elem())
+	}
 }
 
 // TestParseTemplate: a $N reference is the whole digit run, as in .NET; a

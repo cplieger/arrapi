@@ -19,11 +19,16 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-// sonarr is a Sonarr line's port: its generated table and the rules
-// compiled from it.
+// sonarr is a Sonarr line's port, built by newSonarr.
 type sonarr struct {
 	tbl      *table
 	compiled func() *rules
+}
+
+// newSonarr is the port of t's line: its commit and the rules compiled from
+// t on first use, so the two never come from different tables.
+func newSonarr(t *table, timeout time.Duration) sonarr {
+	return sonarr{tbl: t, compiled: sync.OnceValue(func() *rules { return newRules(t, timeout) })}
 }
 
 func (p sonarr) commit() string { return p.tbl.commit }
@@ -43,8 +48,6 @@ type rules struct {
 	quality qualityRules
 	numbers []string
 }
-
-var v4 = sync.OnceValue(func() *rules { return newRules(&sonarrV4Table, matchTimeout) })
 
 func newRules(t *table, timeout time.Duration) *rules {
 	r := &rules{

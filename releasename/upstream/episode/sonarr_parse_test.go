@@ -37,7 +37,7 @@ func TestCleanSeriesTitle(t *testing.T) {
 		add([]string{"word.%sword", "word %sword", "word-%sword", "word%s.word", "word%s-word"}, w, "word"+w+"word")
 		add([]string{"%s.word.word", "%s-word-word", "%s word word"}, w, w+"wordword")
 	}
-	v := v4()
+	v := unboundedV4.compiled()
 	for in, want := range cases {
 		got, err := v.cleanSeriesTitle(newClock(t.Context(), 0), in)
 		if err != nil || got != want {
@@ -50,7 +50,7 @@ func TestCleanSeriesTitle(t *testing.T) {
 // or 576p (QualityFinder has no BlurayRaw quality at 480), and that
 // CleanQualityBrackets keeps such a bracket.
 func TestQualityKnown(t *testing.T) {
-	v := v4()
+	v := unboundedV4.compiled()
 	c := newClock(t.Context(), 0)
 	for name, want := range map[string]bool{
 		"360p Remux": false, "540p Remux": false, "576p Remux": false, "576p BD Remux": true,

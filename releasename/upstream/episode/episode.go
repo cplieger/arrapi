@@ -311,7 +311,7 @@ type porter interface {
 }
 
 var ports = map[Set]porter{
-	SetSonarrV4: sonarr{tbl: &sonarrV4Table, compiled: v4},
+	SetSonarrV4: newSonarr(&sonarrV4Table, matchTimeout),
 }
 
 func guard(name string) (ReadReason, bool) {
