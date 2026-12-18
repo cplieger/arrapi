@@ -744,18 +744,23 @@ func TestGetErrorChecksTheHeaderItExpects(t *testing.T) {
 
 // TestGetErrorReadsTheRawBody pins that an error answer is recorded from its raw body,
 // never the presented copy a key can change: a key "0" redacts the status number of
-// the body, which still records as JSON projected onto ErrorDoc, and a body that is not
-// JSON, or not read whole, fails the recording.
+// the body, which still records as JSON projected onto ErrorDoc and passes the
+// recorder's key check, and a body that is not JSON, or not read whole, fails the
+// recording.
 func TestGetErrorReadsTheRawBody(t *testing.T) {
 	ctx := t.Context()
-	h := sonarr4(server{
-		"/api/v3/series/9": {"4.0.20.3014", `{"message":"Series 9 was not found","status":400}`, 404},
-		"/api/v3/series/7": {"4.0.20.3014", `{"message":`, 404},
-		"/api/v3/series/6": {"4.0.20.3014", `{"message":"` + strings.Repeat("y", 64<<10) + `"}`, 404},
-	})
+	const v = "4.1.21.3114"
+	h := server{
+		"/api":                  {v, `{"current":"v3"}`, 200},
+		"/api/v3/system/status": {v, `{"appName":"Sonarr","version":"` + v + `"}`, 200},
+		"/api/v3/series/9":      {v, `{"message":"Series 9 was not found","status":400}`, 404},
+		"/api/v3/series/7":      {v, `{"message":`, 404},
+		"/api/v3/series/6":      {v, `{"message":"` + strings.Repeat("y", 64<<10) + `"}`, 404},
+		"/api/v3/series/4":      {v, " \r\n", 404},
+	}
 	tc, d := detectionKey(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v3/series/5" {
-			w.Header().Set("X-Application-Version", "4.0.20.3014")
+			w.Header().Set("X-Application-Version", v)
 			w.Header().Set("Content-Length", "1000")
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = io.WriteString(w, `{"message"`)
@@ -764,14 +769,24 @@ func TestGetErrorReadsTheRawBody(t *testing.T) {
 		h.ServeHTTP(w, r)
 	}), "0")
 	rec := fixturegen.NewRecording(rules)
+	rec.Secret(tc.ContainsKey)
 	r := fixturegen.NewReader(rec, tc, d, "a")
 	r.Error(ctx, "series-9", "/api/v3/series/9", true)
+	r.Error(ctx, "series-4", "/api/v3/series/4", true)
 	if r.Err != nil {
-		t.Fatalf("Error = %v, want the answer recorded", r.Err)
+		t.Fatalf("Error = %v, want both answers recorded", r.Err)
 	}
-	got, ok := written(t, rec)["a/series-9.json"]
-	if !ok || strings.Contains(got, "Series 9 was not found") || strings.Contains(got, "status") || strings.Contains(got, "400") {
-		t.Errorf("series-9.json = %q (written %v), want the message replaced and the status member dropped", got, ok)
+	files := written(t, rec)
+	if _, ok := files["a/series-4.json"]; ok || files["a/series-4.headers"] == "" {
+		t.Errorf("files = %v, want headers alone for a body of blanks", slices.Sorted(maps.Keys(files)))
+	}
+	got := files["a/series-9.json"]
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(got), &doc); err != nil {
+		t.Fatalf("series-9.json = %q: %v", got, err)
+	}
+	if msg, ok := doc["message"].(string); !ok || msg == "" || msg == "Series 9 was not found" || doc["status"] != nil {
+		t.Errorf("series-9.json = %q, want the message replaced by a pseudonym and the status member dropped", got)
 	}
 	for path, want := range map[string]string{
 		"/api/v3/series/7": "fixturegen: /api/v3/series/7: the error body is not JSON",

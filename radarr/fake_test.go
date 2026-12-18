@@ -283,7 +283,6 @@ func newClient(t *testing.T, f *fake, opts ...Option) *Client {
 	return newClientKey(t, f, testKey, opts...)
 }
 
-// newClientKey is newClient with key.
 func newClientKey(t *testing.T, f *fake, key masked.Secret, opts ...Option) *Client {
 	t.Helper()
 	base := []Option{

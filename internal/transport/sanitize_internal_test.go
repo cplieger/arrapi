@@ -26,7 +26,7 @@ func internalClient(t *testing.T, key string) *Client {
 func captureBody(t *testing.T, body, key string) *arrapi.StatusError {
 	t.Helper()
 	resp := &http.Response{StatusCode: http.StatusInternalServerError, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}
-	return internalClient(t, key).capture(capturePlain, 500, resp, "/api/v3/series", false).err
+	return internalClient(t, key).capture(capturePlain, End{Kind: EndAnswer, Code: 500, Header: resp.Header}, resp, "/api/v3/series", false).err
 }
 
 func TestStatusErrorBodySanitizedAtCapture(t *testing.T) {

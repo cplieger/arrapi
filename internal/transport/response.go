@@ -45,7 +45,7 @@ const (
 // and raw text read before presentation.
 type captured struct {
 	err        *arrapi.StatusError
-	raw        string // the body as read, trimmed, at most the read window
+	raw        string // the body as read, at most the read window
 	whole      bool   // raw is the whole body: read without error and within the window
 	retryAfter time.Duration
 	grab       arrapi.GrabReason
@@ -56,31 +56,32 @@ type captured struct {
 // when its raw body is at most maxErrorBodyBytes, a fixed budget whatever the key or
 // the display cut, and a grab's masking, which runs on the raw text before Message
 // and Body are presented. resp nil is a redirect net/http discarded, which leaves no
-// body.
-func (c *Client) capture(mode captureMode, code int, resp *http.Response, path string, attributed bool) captured {
-	got := captured{err: &arrapi.StatusError{Code: code, Path: path, Attributed: attributed}}
+// body; end's header still carries its Retry-After.
+func (c *Client) capture(mode captureMode, end End, resp *http.Response, path string, attributed bool) captured {
+	got := captured{err: &arrapi.StatusError{Code: end.Code, Path: path, Attributed: attributed}}
+	got.retryAfter = clampWait(httpclient.ParseRetryAfter(end.Header.Get("Retry-After")))
+	statushook.SetRetryAfter(got.err, got.retryAfter)
 	if resp == nil {
 		return got
 	}
 	raw, lost, err := c.readErrorWindow(resp.Body)
-	if err == nil {
-		got.raw, got.whole = raw, !lost
-		message := rawMessage(raw)
-		if mode == captureGrab && !lost && len(raw) <= maxErrorBodyBytes {
-			got.grab = grabfail.Reason(code, strings.TrimSpace(message))
-		}
-		if mode != capturePlain {
-			key := c.key.Reveal()
-			raw, message = grabfail.MaskBody(raw, key), grabfail.MaskText(message, key)
-		}
-		body, cut := c.redactErrorBody(raw, lost)
-		got.err.Body = body
-		if !cut && message != "" {
-			got.err.Message = c.Present(message, maxMessageBytes)
-		}
+	if err != nil {
+		return got
 	}
-	got.retryAfter = clampWait(httpclient.ParseRetryAfter(resp.Header.Get("Retry-After")))
-	statushook.SetRetryAfter(got.err, got.retryAfter)
+	got.raw, got.whole = raw, !lost
+	message := rawMessage(raw)
+	if mode == captureGrab && !lost && len(raw) <= maxErrorBodyBytes {
+		got.grab = grabfail.Reason(end.Code, strings.TrimSpace(message))
+	}
+	if mode != capturePlain {
+		key := c.key.Reveal()
+		raw, message = grabfail.MaskBody(raw, key), grabfail.MaskText(message, key)
+	}
+	body, cut := c.redactErrorBody(strings.TrimSpace(raw), lost)
+	got.err.Body = body
+	if !cut && message != "" {
+		got.err.Message = c.Present(message, maxMessageBytes)
+	}
 	return got
 }
 
@@ -98,7 +99,7 @@ func (c *Client) readErrorWindow(body io.ReadCloser) (raw string, lost bool, err
 	if lost {
 		data = data[:window]
 	}
-	return strings.TrimSpace(string(data)), lost, nil
+	return string(data), lost, nil
 }
 
 // redactErrorBody sanitizes, redacts, then caps raw error text, keeping its line

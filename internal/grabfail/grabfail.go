@@ -1,11 +1,11 @@
-// Package grabfail reads why an arr refused a grab from its status and its own
-// sentence, so a proxy's 404 or 409 is never taken for the arr's refusal, and masks
-// the magnet links a refusal quotes. The transport calls it on the raw answer,
-// before it presents Message and Body.
+// Package grabfail reads why an arr refused a grab from a status and the arr's own
+// sentence for it, and masks the magnet links a refusal quotes. The transport calls
+// it on the raw answer, before it presents Message and Body.
 package grabfail
 
 import (
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -51,7 +51,7 @@ const (
 func MaskText(s, key string) string {
 	for i := range len(s) {
 		if schemeAt(s[i:]) {
-			return cut(s, i, key)
+			return s[:backOver(s, i, key)] + magnetMask
 		}
 	}
 	return s
@@ -73,16 +73,41 @@ func schemeAt(s string) bool {
 // MaskBody is MaskText for the raw JSON text s, a cut, malformed or non-JSON one
 // included: the scheme starts at the first unit sequence that spells it, a unit being
 // one byte or one escape, so a \\u006d is an escaped backslash and a "u006d", never an
-// escaped "m".
+// escaped "m". The cut moves back over a key occurrence in the raw bytes or in the
+// units, so an escape never hides a key fragment from it.
 func MaskBody(s, key string) string {
+	window := max(len(key)-1, 0) // the units before the cut a key occurrence across it starts in
+	var starts []int
+	var units []byte
 	for i := 0; i < len(s); {
 		if spellsScheme(s[i:]) {
-			return cut(s, i, key)
+			return s[:min(backOver(s, i, key), unitsBack(s, i, starts, units, key))] + magnetMask
 		}
-		_, n := unit(s[i:])
+		b, n := unit(s[i:])
+		starts, units = append(starts, i), append(units, b)
+		if len(starts) > 2*window {
+			starts = append(starts[:0], starts[len(starts)-window:]...)
+			units = append(units[:0], units[len(units)-window:]...)
+		}
 		i += n
 	}
 	return s
+}
+
+// unitsBack is the raw offset the cut at i moves back to over each key occurrence the
+// units spell across it; starts and units are the raw offsets and values of the units
+// before i, at least the last len(key)-1 of them.
+func unitsBack(s string, i int, starts []int, units []byte, key string) int {
+	if key == "" {
+		return i
+	}
+	cut := len(units)
+	for at, k := i, 0; at < len(s) && k < len(key); k++ {
+		b, n := unit(s[at:])
+		starts, units = append(starts, at), append(units, b)
+		at += n
+	}
+	return starts[backOver(string(units), cut, key)]
 }
 
 // spellsScheme reports whether the units s starts with spell the magnet scheme in any
@@ -104,7 +129,7 @@ func spellsScheme(s string) bool {
 // unit is the first unit of the non-empty s and its length in bytes: a \uXXXX escape
 // of an ASCII byte reads as that byte and of any other value as 0, any other escape as
 // its second byte, and any other byte as itself.
-func unit(s string) (byte, int) {
+func unit(s string) (b byte, n int) {
 	if s[0] != '\\' || len(s) < 2 {
 		return s[0], 1
 	}
@@ -121,10 +146,10 @@ func unit(s string) (byte, int) {
 	return byte(v), 6
 }
 
-// cut masks s from i to its end. The cut moves back to the start of any key
-// occurrence it splits, so the kept text never ends in a key fragment the transport's
+// backOver is i moved back to the start of each key occurrence in s that runs across
+// it, so the text kept before i never ends in a key fragment the transport's
 // redaction, which matches whole occurrences, would miss.
-func cut(s string, i int, key string) string {
+func backOver(s string, i int, key string) int {
 	var at []int
 	for from := 0; key != ""; {
 		k := strings.Index(s[from:], key)
@@ -134,12 +159,12 @@ func cut(s string, i int, key string) string {
 		at = append(at, from+k)
 		from += k + 1
 	}
-	for n := len(at) - 1; n >= 0; n-- {
-		if i < at[n]+len(key) {
-			i = at[n]
+	for _, start := range slices.Backward(at) {
+		if i < start+len(key) {
+			i = start
 		}
 	}
-	return s[:i] + magnetMask
+	return i
 }
 
 func lowerByte(c byte) byte {

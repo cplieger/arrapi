@@ -394,6 +394,7 @@ func grabCases() map[string]grabCase {
 	link := "magnet:?xt=urn:btih:zz&tr=https%3A%2F%2Ftracker.example%2Fannounce%2F" + grabPasskey
 	quoted := indexer + ": Failed to parse magnetlink for episode 'Show S01E01': '"
 	long := "Unable to " + strings.Repeat("map ", 150) + "the release, will need to be manually provided"
+	bare := `{"message":"` + cacheMiss + `"}`
 	return map[string]grabCase{
 		"a key that is a word of the cache miss": {
 			key: "cache", code: 404, body: `{"message":"` + cacheMiss + `"}`, want: arrapi.GrabNotCached,
@@ -407,9 +408,10 @@ func grabCases() map[string]grabCase {
 			key: "x", code: 404, body: `{"message":"` + cacheMiss + `","description":"` + strings.Repeat("x ", 7000) + `"}`,
 			want: arrapi.GrabNotCached, message: "",
 		},
-		"a raw body at the raw budget":         {key: generated, code: 404, body: padded(cacheMiss, 64<<10), want: arrapi.GrabNotCached, message: "-"},
-		"a raw body one byte over the budget":  {key: generated, code: 404, body: padded(cacheMiss, 64<<10+1), message: ""},
-		"an unmapped refusal past the msg cap": {key: generated, code: 404, body: `{"message":"` + long + `"}`, want: arrapi.GrabUnmapped, message: "-"},
+		"a raw body at the raw budget":          {key: generated, code: 404, body: padded(cacheMiss, 64<<10), want: arrapi.GrabNotCached, message: "-"},
+		"a raw body one byte over the budget":   {key: generated, code: 404, body: padded(cacheMiss, 64<<10+1), message: ""},
+		"a raw body over the budget by padding": {key: generated, code: 404, body: bare + strings.Repeat(" ", 64<<10+4-len(bare)), message: cacheMiss},
+		"an unmapped refusal past the msg cap":  {key: generated, code: 404, body: `{"message":"` + long + `"}`, want: arrapi.GrabUnmapped, message: "-"},
 		"a key that is the scheme": {
 			key: "magnet", code: 409, body: `{"message":"` + quoted + link + `'"}`, want: arrapi.GrabUnavailable,
 			message: "-", banned: []string{grabPasskey, "xt=urn"},

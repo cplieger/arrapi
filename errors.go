@@ -246,11 +246,11 @@ func (e *UnsupportedAPIError) Error() string {
 	case ReasonV5Unreachable:
 		switch e.Path {
 		case pathV3Status:
-			return fmt.Sprintf("arrapi: this %s answers only over /api/v3, and arrapi reads Sonarr 5 and later only over /api/v5: let /api/v5 through the reverse proxy", want)
+			return fmt.Sprintf("arrapi: /api/v5/system/status answers 404 while /api/v3 answers as %s 5 or later, and arrapi reads Sonarr 5 and later only over /api/v5: let /api/v5 through the reverse proxy", want)
 		case pathV5Status:
-			return fmt.Sprintf("arrapi: %s announces API v5 but /api/v5 answers 404: let /api/v5 through the reverse proxy", want)
+			return "arrapi: the server announces API v5 but /api/v5/system/status answers 404: let /api/v5 through the reverse proxy"
 		}
-		return fmt.Sprintf("arrapi: %s announces an API generation arrapi does not declare, and its status path answers 404", want)
+		return "arrapi: the server announces an API generation arrapi does not declare, and its status path answers 404"
 	case ReasonUnsupportedVersion:
 		return fmt.Sprintf("arrapi: this %s version is not supported: arrapi reads Sonarr 4 over /api/v3 and Sonarr 5 and later over /api/v5", want)
 	case ReasonUnknownGeneration:

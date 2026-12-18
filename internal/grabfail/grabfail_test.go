@@ -103,19 +103,22 @@ func TestMaskBody(t *testing.T) {
 	for name, tc := range map[string]struct {
 		in, key, want string
 	}{
-		"Sonarr 5's magnet parse failure": {jsonHead + `magnet:?xt=urn:btih:zz&tr=` + passkey + `'"}`, "k", jsonHead + "[***]"},
-		"the colon escaped":               {jsonHead + `magnet\u003a?tr=` + passkey + `"}`, "k", jsonHead + "[***]"},
-		"the first letter escaped":        {jsonHead + `\u006dagnet:?tr=` + passkey + `"}`, "k", jsonHead + "[***]"},
-		"every letter escaped, any case":  {jsonHead + `\u004D\u0061G\u006eE\u0074\u003A?tr=` + passkey + `"}`, "k", jsonHead + "[***]"},
-		"an escaped backslash before u":   {`{"message":"a \\u006dagnet:?tr=x"}`, "k", `{"message":"a \\u006dagnet:?tr=x"}`},
-		"an escaped backslash, then one":  {`{"message":"a \\magnet:?tr=` + passkey + `"}`, "k", `{"message":"a \\[***]`},
-		"a non-ASCII escape":              {`{"message":"\u00edagnet:?tr=x"}`, "k", `{"message":"\u00edagnet:?tr=x"}`},
-		"an escape of three hex digits":   {`{"message":"\u6dagnet:?tr=x"}`, "k", `{"message":"\u6dagnet:?tr=x"}`},
-		"a link the body quotes":          {`"magnet:?tr=` + passkey + `" then magnet:` + passkey, "k", `"[***]`},
-		"a body the read cut":             {`{"message":"` + indexerFailed + `: 'magnet:?tr=` + passkey[:4], "k", `{"message":"` + indexerFailed + `: '[***]`},
-		"a body that is not JSON":         {"<p>MaGnEt:?tr=" + passkey + "</p>", "k", "<p>[***]"},
-		"a key the scheme ends inside":    {`{"message":"premagnet:?tr=` + passkey + `"}`, "premagnet", `{"message":"[***]`},
-		"no link":                         {`{"message":"` + indexerFailedX + `"}`, "k", `{"message":"` + indexerFailedX + `"}`},
+		"Sonarr 5's magnet parse failure":      {jsonHead + `magnet:?xt=urn:btih:zz&tr=` + passkey + `'"}`, "k", jsonHead + "[***]"},
+		"the colon escaped":                    {jsonHead + `magnet\u003a?tr=` + passkey + `"}`, "k", jsonHead + "[***]"},
+		"the first letter escaped":             {jsonHead + `\u006dagnet:?tr=` + passkey + `"}`, "k", jsonHead + "[***]"},
+		"every letter escaped, any case":       {jsonHead + `\u004D\u0061G\u006eE\u0074\u003A?tr=` + passkey + `"}`, "k", jsonHead + "[***]"},
+		"an escaped backslash before u":        {`{"message":"a \\u006dagnet:?tr=x"}`, "k", `{"message":"a \\u006dagnet:?tr=x"}`},
+		"an escaped backslash, then one":       {`{"message":"a \\magnet:?tr=` + passkey + `"}`, "k", `{"message":"a \\[***]`},
+		"a non-ASCII escape":                   {`{"message":"\u00edagnet:?tr=x"}`, "k", `{"message":"\u00edagnet:?tr=x"}`},
+		"an escape of three hex digits":        {`{"message":"\u6dagnet:?tr=x"}`, "k", `{"message":"\u6dagnet:?tr=x"}`},
+		"a link the body quotes":               {`"magnet:?tr=` + passkey + `" then magnet:` + passkey, "k", `"[***]`},
+		"a body the read cut":                  {`{"message":"` + indexerFailed + `: 'magnet:?tr=` + passkey[:4], "k", `{"message":"` + indexerFailed + `: '[***]`},
+		"a body that is not JSON":              {"<p>MaGnEt:?tr=" + passkey + "</p>", "k", "<p>[***]"},
+		"a key the scheme ends inside":         {`{"message":"premagnet:?tr=` + passkey + `"}`, "premagnet", `{"message":"[***]`},
+		"a key the escaped scheme ends inside": {`{"message":"pre\u006dagnet:?tr=` + passkey + `"}`, "premagnet", `{"message":"[***]`},
+		"a key spelled across an escape":       {`{"message":"pr\u0065magnet:?tr=` + passkey + `"}`, "premagnet", `{"message":"[***]`},
+		"a key far before the scheme":          {`{"message":"premagnet!! magnet:?tr=` + passkey + `"}`, "premagnet", `{"message":"premagnet!! [***]`},
+		"no link":                              {`{"message":"` + indexerFailedX + `"}`, "k", `{"message":"` + indexerFailedX + `"}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := grabfail.MaskBody(tc.in, tc.key); got != tc.want {

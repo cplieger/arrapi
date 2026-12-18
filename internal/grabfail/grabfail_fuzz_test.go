@@ -8,7 +8,8 @@ import (
 	"github.com/cplieger/arrapi/v4/internal/grabfail"
 )
 
-// FuzzReason: a reason only for 404 or 409, whose sentence opens the message.
+// FuzzReason: a reason only for 404 or 409, whose sentence opens the message; and
+// each refusal around fuzzed text keeps its reason at its own code alone.
 func FuzzReason(f *testing.F) {
 	for _, msg := range []string{cacheMiss, unparsed, noSeries, noMovie, indexerFailed, indexerFailedX, "", "Not Found", " " + cacheMiss, "Unable to , will need to be manually provided"} {
 		for _, code := range []int{404, 409, 500} {
@@ -21,12 +22,27 @@ func FuzzReason(f *testing.F) {
 		arrapi.GrabUnavailable: indexerFailed,
 	}
 	f.Fuzz(func(t *testing.T, code int, msg string) {
-		r := grabfail.Reason(code, msg)
-		if r == 0 {
-			return
+		if r := grabfail.Reason(code, msg); r != 0 {
+			if head, known := heads[r]; !known || (code != 404 && code != 409) || !strings.HasPrefix(msg, head) {
+				t.Fatalf("Reason(%d, %q) = %d, want a reason only for 404 or 409 whose sentence opens the message", code, msg, r)
+			}
 		}
-		if head, known := heads[r]; !known || (code != 404 && code != 409) || !strings.HasPrefix(msg, head) {
-			t.Fatalf("Reason(%d, %q) = %d, want a reason only for 404 or 409 whose sentence opens the message", code, msg, r)
+		for _, c := range []struct {
+			msg  string
+			code int
+			want arrapi.GrabReason
+		}{
+			{indexerFailed + ": " + msg, 409, arrapi.GrabUnavailable},
+			{indexerFailed + ": " + msg, 404, 0},
+			{"Unable to " + msg + ", will need to be manually provided", 404, arrapi.GrabUnmapped},
+			{"Unable to " + msg + ", will need to be manually provided", 409, 0},
+		} {
+			if got := grabfail.Reason(c.code, c.msg); got != c.want {
+				t.Fatalf("Reason(%d, %q) = %d, want %d", c.code, c.msg, got, c.want)
+			}
+		}
+		if got := grabfail.Reason(404, cacheMiss+msg); (got == arrapi.GrabNotCached) != (msg == "") {
+			t.Fatalf("Reason(404, %q) = %d, want GrabNotCached for the sentence alone", cacheMiss+msg, got)
 		}
 	})
 }
@@ -43,6 +59,13 @@ func FuzzMask(f *testing.F) {
 	f.Add("add aaaamagnet:x", "aaa")
 	f.Add("MaGnEt:magnet:x", "gn")
 	f.Fuzz(func(t *testing.T, s, key string) {
+		if !strings.ContainsAny(s, "mM\\") {
+			for name, mask := range map[string]func(string, string) string{"MaskText": grabfail.MaskText, "MaskBody": grabfail.MaskBody} {
+				if got := mask(s+"magnet:x magnet:PASSKEY0451", ""); got != s+"[***]" {
+					t.Fatalf("%s(%q + two schemes) = %q, want the text before the first one and the mask", name, s, got)
+				}
+			}
+		}
 		for name, mask := range map[string]func(string, string) string{"MaskText": grabfail.MaskText, "MaskBody": grabfail.MaskBody} {
 			if planted := mask(s+"magnet:PASSKEY0451", key); !strings.Contains(s, "PASSKEY0451") && strings.Contains(planted, "PASSKEY0451") {
 				t.Fatalf("%s kept the text after a planted scheme: %q", name, planted)

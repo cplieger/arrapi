@@ -1,6 +1,7 @@
 package fixturegen
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -56,7 +57,7 @@ func GetError(ctx context.Context, t *transport.Client, d *transport.Detection, 
 		return ErrorAnswer{}, fmt.Errorf("fixturegen: %s: the error body was not read whole", r.Path)
 	}
 	a := ErrorAnswer{AppVersion: meta.AppVersion, Code: r.Status}
-	if len(body.Raw) > 0 {
+	if len(bytes.Trim(body.Raw, " \t\r\n")) > 0 {
 		v, err := Decode(body.Raw)
 		if err != nil {
 			return ErrorAnswer{}, fmt.Errorf("fixturegen: %s: the error body is not JSON", r.Path)

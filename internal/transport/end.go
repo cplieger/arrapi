@@ -27,15 +27,15 @@ type attempt struct {
 	out    any
 	det    *Detection
 	run    *ProbeRun
-	path   string // with its query
-	shown  string // the path every error and the State carry, without the query
+	kept   *ErrorBody // ProbeError's: the raw bytes of the failure answer; nil for every other call
+	path   string     // with its query
+	shown  string     // the path every error and the State carry, without the query
 	method string
 	media  string // a file read's media type; "" for a JSON body
 	body   []byte
 	limit  int64
 	call   Call
-	grab   bool       // a grab: its own failure answer is classified, and every failure answer of it masked
-	kept   *ErrorBody // ProbeError's: the raw bytes of the failure answer; nil for every other call
+	grab   bool // a grab: its own failure answer is classified, and every failure answer of it masked
 }
 
 // Probe sends one detection GET of path for run r and decodes a 1 MiB answer into out
@@ -48,14 +48,14 @@ func (c *Client) Probe(ctx context.Context, r *ProbeRun, path, shown string, out
 
 // ErrorBody is the raw body of the failure answer ProbeError met.
 type ErrorBody struct {
-	Raw   []byte // as read, trimmed, at most the error window; nil when the read failed
+	Raw   []byte // as read, at most the error window; nil when the read failed
 	Whole bool   // Raw is the whole body: false for a body past the window or a failed read
 }
 
-// ProbeError is Probe for a path the caller expects a failure answer to, decoding
-// nothing, that also returns that answer's raw body. The raw bytes are server text,
-// never presented: they can hold the client's key and anything else the server
-// wrote, so a caller that keeps them redacts them itself.
+// ProbeError is Probe of a path the caller expects a failure answer to, reading a
+// success into a value it drops, that also returns the failure answer's raw body. The
+// raw bytes are server text, never presented: they can hold the client's key and
+// anything else the server wrote, so a caller that keeps them redacts them itself.
 func (c *Client) ProbeError(ctx context.Context, r *ProbeRun, path string) (Meta, Result, ErrorBody) {
 	var body ErrorBody
 	var discard json.RawMessage
@@ -245,7 +245,7 @@ func (c *Client) answerErr(a *attempt, verdict Verdict, end End, resp *http.Resp
 	if a.grab {
 		mode = captureGrab
 	}
-	got := c.capture(mode, end.Code, resp, r.Path, attributed(verdict, a.call))
+	got := c.capture(mode, end, resp, r.Path, attributed(verdict, a.call))
 	if a.kept != nil {
 		*a.kept = ErrorBody{Raw: []byte(got.raw), Whole: got.whole}
 	}
@@ -275,7 +275,7 @@ func (c *Client) changedErr(a *attempt, sent Identity, end End, resp *http.Respo
 		if a.grab {
 			mode = captureNested
 		}
-		got := c.capture(mode, end.Code, resp, r.Path, false)
+		got := c.capture(mode, end, resp, r.Path, false)
 		e.Status, r.Status, r.RetryAfter = got.err, end.Code, got.retryAfter
 	case resp != nil:
 		discardBody(resp)
@@ -337,7 +337,10 @@ func (c *Client) endAttempt(ctx, actx context.Context, t *tag, resp *http.Respon
 		// net/http returns the closed 3xx with the policy's refusal, which is never
 		// worth sending again.
 		c.markRecorded(t)
-		return End{Kind: EndTransport, Unsent: t.unsent()}, nil, failure{err: c.safeDoError(t.path, err), cause: httpclient.CauseOf(err)}
+		reduced := httpclient.LogSafeError(err)
+		return End{Kind: EndTransport, Unsent: t.unsent()}, nil, failure{
+			cause: httpclient.CauseOf(reduced), retryAfter: retryAfterOf(reduced), err: c.safeDoError(t.path, err),
+		}
 	case t.rec != nil && !t.rec.forwarded:
 		// net/http could not parse Location and discarded the redirect before the
 		// policy saw it: the recorded 3xx is the answer.
@@ -369,28 +372,31 @@ func (c *Client) markRecorded(t *tag) bool {
 // its facts, read from the error as the attempt met it.
 type failure struct {
 	err        error
-	cause      httpclient.Cause
 	retryAfter time.Duration
+	cause      httpclient.Cause
 	transient  bool
 }
 
-// fail makes raw, a Do or body-read error, safe and reads its facts first. One
-// decision marks an expiry of the per-attempt bound under a live caller context,
-// which httpclient cannot tell from the caller's own deadline, on both raw and the
-// safe error; once the caller's context has ended no error is transient, whatever it
-// surfaced as.
+// fail reads the facts of raw, a Do or body-read error, then makes it safe. The facts
+// read raw with only each *url.Error replaced by its cause (httpclient.LogSafeError),
+// as the safe error starts: a *url.Error's own Timeout reads only its direct cause, so
+// it would hide a timeout a caller's wrapper holds. One decision marks an expiry of the
+// per-attempt bound under a live caller context, which httpclient cannot tell from the
+// caller's own deadline, on both; once the caller's context has ended no error is
+// transient, whatever it surfaced as.
 func (c *Client) fail(ctx, actx context.Context, path string, raw error) failure {
 	mark := func(err error) error { return err }
 	if actx.Err() != nil && ctx.Err() == nil {
 		mark = httpclient.AttemptTimeout
 	}
-	marked := mark(raw)
-	return failure{
-		err:        mark(c.safeDoError(path, raw)),
-		cause:      httpclient.CauseOf(marked),
-		retryAfter: retryAfterOf(marked),
-		transient:  ctx.Err() == nil && httpclient.IsTransient(marked),
+	reduced := mark(httpclient.LogSafeError(raw))
+	f := failure{
+		cause:      httpclient.CauseOf(reduced),
+		retryAfter: retryAfterOf(reduced),
+		transient:  ctx.Err() == nil && httpclient.IsTransient(reduced),
 	}
+	f.err = mark(c.safeDoError(path, raw))
+	return f
 }
 
 // retryAfterOf is the RetryAfterHint err carries, clamped to [0,

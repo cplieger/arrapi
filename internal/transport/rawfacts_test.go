@@ -3,6 +3,7 @@ package transport_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -47,9 +48,9 @@ func rawFactsClient(t *testing.T, fail error, body bool, cfg transport.Config) (
 		h := http.Header{"X-Application-Version": {v4}}
 		switch {
 		case req.URL.Path == "/api/v3/system/status":
-			return &http.Response{StatusCode: 200, Header: h, Body: io.NopCloser(strings.NewReader(`{"appName":"Sonarr","version":"` + v4 + `"}`)), Request: req}, nil
+			return &http.Response{StatusCode: http.StatusOK, Header: h, Body: io.NopCloser(strings.NewReader(`{"appName":"Sonarr","version":"` + v4 + `"}`)), Request: req}, nil
 		case body:
-			return &http.Response{StatusCode: 200, Header: h, Body: failingBody{fail}, Request: req}, nil
+			return &http.Response{StatusCode: http.StatusOK, Header: h, Body: failingBody{fail}, Request: req}, nil
 		}
 		return nil, fail
 	})}
@@ -82,6 +83,7 @@ func TestFailureFactsReadTheRawError(t *testing.T) {
 		"a hint above the cap":   {&keyedTransient{keyedErr{key: testKeyText, hint: 2 * httpclient.RetryAfterCap}}, transport.NextRetry, httpclient.RetryAfterCap, httpclient.CauseUnknown},
 		"a negative hint":        {&keyedTransient{keyedErr{key: testKeyText, hint: -time.Second}}, transport.NextRetry, 0, httpclient.CauseUnknown},
 		"a cause the copy loses": {&keyedErr{key: testKeyText, timeout: true}, transport.NextRetry, 0, httpclient.CauseTimeout},
+		"a wrapped timeout":      {fmt.Errorf("proxy hop: %w", &keyedErr{key: "other", timeout: true}), transport.NextRetry, 0, httpclient.CauseTimeout},
 	} {
 		for _, body := range []bool{false, true} {
 			t.Run(name+map[bool]string{false: " on Do", true: " on the body read"}[body], func(t *testing.T) {
@@ -150,4 +152,41 @@ func TestChangedNamesAnotherRawVersion(t *testing.T) {
 	if r.Status != http.StatusServiceUnavailable || r.RetryAfter != 7*time.Second {
 		t.Errorf("Status %d RetryAfter %v, want 503 and 7s", r.Status, r.RetryAfter)
 	}
+}
+
+// TestRedirectRefusalKeepsItsFacts pins the two terminal redirect ends: a caller's
+// CheckRedirect refusal keeps the wait its error asks for, and a 3xx net/http
+// discarded for a malformed Location keeps its Retry-After though it left no body.
+func TestRedirectRefusalKeepsItsFacts(t *testing.T) {
+	t.Run("a caller's refusal", func(t *testing.T) {
+		f := newFake(t, nil)
+		hc := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
+			return &keyedErr{key: testKeyText, hint: 3 * time.Second}
+		}}
+		c := newClient(t, f.srv.URL, transport.Config{HTTPClient: hc})
+		d := detect(t, c, f, v4)
+		f.set(routes(map[string]http.HandlerFunc{"/api/v3/series": redirectTo(http.StatusFound, "/hop", v4)}))
+		var out any
+		r := c.GetJSON(t.Context(), d, "/api/v3/series", transport.MaxListBytes, &out)
+		if r.Verdict != transport.VerdictTransport || r.Next != transport.NextDone || r.RetryAfter != 3*time.Second {
+			t.Errorf("verdict %v next %v RetryAfter %v, want a terminal refusal asking 3s", r.Verdict, r.Next, r.RetryAfter)
+		}
+	})
+	t.Run("a malformed Location", func(t *testing.T) {
+		f := newFake(t, nil)
+		c := newClient(t, f.srv.URL, transport.Config{})
+		d := detect(t, c, f, v4)
+		f.set(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("X-Application-Version", v4)
+			w.Header().Set("Retry-After", "4")
+			w.Header().Set("Location", "http://[::1")
+			w.WriteHeader(http.StatusFound)
+		})
+		var out any
+		r := c.GetJSON(t.Context(), d, "/api/v3/series", transport.MaxListBytes, &out)
+		se, ok := errors.AsType[*arrapi.StatusError](r.Err)
+		if !ok || r.Status != http.StatusFound || r.RetryAfter != 4*time.Second || se.RetryAfterHint() != 4*time.Second {
+			t.Errorf("Err %v Status %d RetryAfter %v, want the 302 and its 4s on the Result and the StatusError", r.Err, r.Status, r.RetryAfter)
+		}
+	})
 }

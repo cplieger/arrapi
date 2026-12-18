@@ -160,8 +160,8 @@ func TestDetectV5UnreachableClaimsFromThePath(t *testing.T) {
 	for name, tc := range map[string]struct {
 		key, current, wantCurrent, want string
 	}{
-		"a key that is the announced generation":          {"v5", "v5", "[redacted]", "Sonarr announces API v5 but /api/v5 answers 404: let /api/v5 through the reverse proxy"},
-		"an announced generation arrapi does not declare": {testKeyText, "v6", "v6", "Sonarr announces an API generation arrapi does not declare, and its status path answers 404"},
+		"a key that is the announced generation":          {"v5", "v5", "[redacted]", "the server announces API v5 but /api/v5/system/status answers 404: let /api/v5 through the reverse proxy"},
+		"an announced generation arrapi does not declare": {testKeyText, "v6", "v6", "the server announces an API generation arrapi does not declare, and its status path answers 404"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFake()

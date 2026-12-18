@@ -165,25 +165,25 @@ func TestUnsupportedAPIErrorNamesTheFix(t *testing.T) {
 		{
 			"Sonarr v5 (API v5) reachable only over the /api/v3 refusal path",
 			&arrapi.UnsupportedAPIError{Reason: arrapi.ReasonV5Unreachable, App: "Sonarr", Version: "5.0.0.2635", Want: "Sonarr", Path: "/api/v3/system/status"},
-			[]string{"this Sonarr answers only over /api/v3", "arrapi reads Sonarr 5 and later only over /api/v5", "let /api/v5 through the reverse proxy"},
+			[]string{"/api/v5/system/status answers 404 while /api/v3 answers as Sonarr 5 or later", "arrapi reads Sonarr 5 and later only over /api/v5", "let /api/v5 through the reverse proxy"},
 			[]string{"5.0.0.2635"},
 		},
 		{
 			"Sonarr v5 (API v5) announced, /api/v5 answers 404",
 			&arrapi.UnsupportedAPIError{Reason: arrapi.ReasonV5Unreachable, Current: "v5", Deprecated: []string{"v3"}, Want: "Sonarr", Path: "/api/v5/system/status"},
-			[]string{"Sonarr announces API v5 but /api/v5 answers 404", "let /api/v5 through the reverse proxy"},
+			[]string{"the server announces API v5 but /api/v5/system/status answers 404", "let /api/v5 through the reverse proxy"},
 			[]string{"v3"},
 		},
 		{
 			"Sonarr v5 (API v5) announced under a key that redacts Current",
 			&arrapi.UnsupportedAPIError{Reason: arrapi.ReasonV5Unreachable, Current: "[redacted]", Want: "Sonarr", Path: "/api/v5/system/status"},
-			[]string{"Sonarr announces API v5 but /api/v5 answers 404", "let /api/v5 through the reverse proxy"},
+			[]string{"the server announces API v5 but /api/v5/system/status answers 404", "let /api/v5 through the reverse proxy"},
 			[]string{"[redacted]", "/api/v3"},
 		},
 		{
 			"an announced generation arrapi does not declare, its status path 404",
 			&arrapi.UnsupportedAPIError{Reason: arrapi.ReasonV5Unreachable, Current: "v6", Version: "6.0.0.1", Want: "Sonarr", Path: "/api/{current}/system/status"},
-			[]string{"Sonarr announces an API generation arrapi does not declare, and its status path answers 404"},
+			[]string{"the server announces an API generation arrapi does not declare, and its status path answers 404"},
 			[]string{"v6", "6.0.0.1", "/api/v3", "/api/v5", "reverse proxy"},
 		},
 		{

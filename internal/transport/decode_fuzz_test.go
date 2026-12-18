@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/go/masked"
@@ -84,6 +85,7 @@ func FuzzGetFileContentType(f *testing.F) {
 		"image/jpeg\r\nX-Injected: 1",
 		"image/" + strings.Repeat("j", 200),
 		"\x1b[31mimage/jpeg",
+		"\u0130mage/jpeg",
 	} {
 		f.Add(seed)
 	}
@@ -105,11 +107,11 @@ func FuzzGetFileContentType(f *testing.F) {
 		if readErr != nil {
 			t.Fatalf("readInto: read error %v", readErr)
 		}
-		// strings.ToLower turns no non-ASCII rune of "image/jpeg"'s letters into ASCII, so
-		// the raw type matches only in ASCII.
+		// The raw type must be ASCII: mime.ParseMediaType folds U+0130 to "i".
 		mt, _, perr := mime.ParseMediaType(header)
 		raw, _, _ := strings.Cut(header, ";")
-		if want := perr == nil && mt == "image/jpeg" && strings.ToLower(strings.Trim(raw, " \t")) == "image/jpeg"; (err == nil) != want {
+		ascii := !strings.ContainsFunc(raw, func(r rune) bool { return r > unicode.MaxASCII })
+		if want := perr == nil && mt == "image/jpeg" && ascii; (err == nil) != want {
 			t.Fatalf("Content-Type %q: accepted %v, want %v (err %v)", header, err == nil, want, err)
 		}
 		if err == nil {
