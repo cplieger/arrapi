@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // Shape is how a table field holds a declaration.
@@ -23,6 +24,7 @@ const (
 	ManyMarked                  // Many, each pattern with its marker slots from Table.Markers
 	Strings                     // a string array, or an OrdinalIgnoreCase dictionary's keys (read lower-cased): []string{...}
 	IntMap                      // an ordinal dictionary of int literals: map[string]int{...}
+	RuneMap                     // a provider's dictionary, one entry a line: map[rune]string{...}
 )
 
 // Field maps one donor declaration to one field of the Go table.
@@ -86,6 +88,8 @@ func (t *Table) fieldLit(shape Shape, d *Decl) (string, error) {
 		return t.patternsLit(shape == ManyMarked, d.Regexes)
 	case Strings:
 		return stringsLit(d.Strings), nil
+	case RuneMap:
+		return runeMapLit(d), nil
 	}
 	return intMapLit(d)
 }
@@ -99,7 +103,9 @@ func (d *Decl) fits(shape Shape) bool {
 	case Strings:
 		return d.Regexes == nil && len(d.Strings) > 0 && (!d.Dict || d.Fold)
 	case IntMap:
-		return d.Dict && !d.Fold && len(d.Strings) > 0
+		return d.Dict && !d.Fold && !d.Chars && len(d.Strings) > 0
+	case RuneMap:
+		return d.Chars && len(d.Strings) > 0
 	}
 	return false
 }
@@ -114,6 +120,16 @@ func intMapLit(d *Decl) (string, error) {
 		entries[i] = fmt.Sprintf("%q: %d", k, n)
 	}
 	return "map[string]int{" + strings.Join(entries, ", ") + "}", nil
+}
+
+func runeMapLit(d *Decl) string {
+	var b strings.Builder
+	b.WriteString("map[rune]string{\n")
+	for i, k := range d.Strings {
+		r, _ := utf8.DecodeRuneInString(k)
+		fmt.Fprintf(&b, "%s: %q,\n", strconv.QuoteRune(r), d.Values[i])
+	}
+	return b.String() + "}"
 }
 
 // patternsLit renders an array of constructors, each with its marker slots

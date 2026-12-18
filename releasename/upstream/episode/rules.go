@@ -56,8 +56,10 @@ type table struct {
 	websitePrefix, websitePostfix, sixDigitAirDate, cleanTorrentSuffix pattern
 	cleanQualityBrackets, yearInTitle, requestInfo                     pattern
 
-	// v5 only: the daily decode's month names, and ParseSeasonTitle's regexes
+	// v5 only: the daily decode's month names, ParseSeasonTitle's regexes, and
+	// RemoveDiacritics' providers in registration order
 	shortMonths                                                     map[string]int
+	diacritics, additionalDiacritics                                map[rune]string
 	animeSpecialMarker, animeSeasonReleaseMetadata, duplicateSpaces pattern
 
 	qualityVersion, qualityRawHD, qualitySource, qualityResolution pattern

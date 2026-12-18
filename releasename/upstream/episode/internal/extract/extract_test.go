@@ -34,6 +34,14 @@ const donor = "using System;\n" + // line 1
 	"            { \"jan\", 1 },\n" + // line 20
 	"            { \"feb\", Two },\n" +
 	"        };\n" +
+	"    public IDictionary<char, string> Provide()\n" +
+	"    {\n" + // line 25
+	"        return new Dictionary<char, string>\n" +
+	"        {\n" +
+	"            {'\\u00C1', \"A\"}, {'\\'', \"q\"},\n" +
+	"            {'ð', \"d\"}, {'x', \"\"}\n" +
+	"        };\n" + // line 30
+	"    }\n" +
 	"}\n"
 
 func TestParse(t *testing.T) {
@@ -51,6 +59,7 @@ func TestParse(t *testing.T) {
 		"Numbers":  {Line: 16, Strings: []string{"zero", "one"}},
 		"Map":      {Line: 17, Strings: []string{"a", "b"}, Values: []string{"1", "2"}, Dict: true, Fold: true},
 		"Months":   {Line: 18, Strings: []string{"jan", "feb"}, Values: []string{"1", "Two"}, Dict: true},
+		"Provide":  {Line: 23, Strings: []string{"\u00c1", "'", "ð", "x"}, Values: []string{"A", "q", "d", ""}, Dict: true, Chars: true},
 	}
 	if len(got) != len(want) {
 		t.Errorf("declarations %v, want %d", slices.Sorted(maps.Keys(got)), len(want))
@@ -61,7 +70,7 @@ func TestParse(t *testing.T) {
 			t.Errorf("%s: missing", name)
 			continue
 		}
-		if g.Line != w.Line || !slices.Equal(g.Strings, w.Strings) || !slices.Equal(g.Values, w.Values) || g.Dict != w.Dict || g.Fold != w.Fold || !slices.EqualFunc(g.Regexes, w.Regexes, sameRegex) {
+		if g.Line != w.Line || !slices.Equal(g.Strings, w.Strings) || !slices.Equal(g.Values, w.Values) || g.Dict != w.Dict || g.Fold != w.Fold || g.Chars != w.Chars || !slices.EqualFunc(g.Regexes, w.Regexes, sameRegex) {
 			t.Errorf("%s: got %+v, want %+v", name, g, w)
 		}
 	}
@@ -91,6 +100,16 @@ func TestParseRefuses(t *testing.T) {
 		"seeded dictionary": `static readonly Dictionary<string, int> R = new (Existing) { { "a", 1 } };`,
 		"other comparer":    `static readonly Dictionary<string, int> R = new (StringComparer.Ordinal) { { "a", 1 } };`,
 		"entry without ,":   `static readonly Dictionary<string, int> R = new () { { "a" } };`,
+		"key added twice":   `static readonly Dictionary<string, int> R = new () { { "a", 1 }, { "a", 2 } };`,
+		"folded key twice":  `static readonly Dictionary<string, int> R = new (StringComparer.OrdinalIgnoreCase) { { "a", 1 }, { "A", 2 } };`,
+		"char key twice":    `Provide() { return new Dictionary<char, string> { {'a', "b"}, {'a', "c"} }; }`,
+		"string char key":   `Provide() { return new Dictionary<char, string> { {"a", "b"} }; }`,
+		"value not literal": `Provide() { return new Dictionary<char, string> { {'a', B} }; }`,
+		"value and more":    `Provide() { return new Dictionary<char, string> { {'a', "b" + "c"} }; }`,
+		"other key type":    `Provide() { return new Dictionary<string, string> { {"a", "b"} }; }`,
+		"rune past the BMP": `Provide() { return new Dictionary<char, string> { {'😀', "b"} }; }`,
+		"surrogate escape":  `Provide() { return new Dictionary<char, string> { {'\uD800', "b"} }; }`,
+		"two chars":         `Provide() { return new Dictionary<char, string> { {'ab', "b"} }; }`,
 	} {
 		if _, err := Parse([]byte(src)); err == nil {
 			t.Errorf("%s: Parse accepted %s", name, src)
@@ -156,7 +175,8 @@ func TestRender(t *testing.T) {
 
 // TestRenderDictionaries: an ordinal dictionary of decimal int literals
 // renders as a map, an OrdinalIgnoreCase one only as its keys, which the
-// reader lower-cases; each refuses the other's shape.
+// reader lower-cases, and a provider's char dictionary as a rune map, one
+// entry a line; each refuses the others' shapes.
 func TestRenderDictionaries(t *testing.T) {
 	render := func(d Decl, shape Shape) (string, error) {
 		out, err := Render(&Table{
@@ -170,13 +190,18 @@ func TestRenderDictionaries(t *testing.T) {
 	}
 	months := Decl{Strings: []string{"jan", "feb"}, Values: []string{"1", "2"}, Dict: true}
 	folded := Decl{Strings: []string{".mkv"}, Values: []string{"Quality.Unknown"}, Dict: true, Fold: true}
-	for d, want := range map[*Decl]string{&months: `f: map[string]int{"jan": 1, "feb": 2},`, &folded: `f: []string{".mkv"},`} {
-		shape := IntMap
-		if d.Fold {
-			shape = Strings
-		}
-		if out, err := render(*d, shape); err != nil || !strings.Contains(out, want) {
-			t.Errorf("%+v: %v, output lacks %s:\n%s", *d, err, want, out)
+	chars := Decl{Strings: []string{"\u00c1", "'", "x"}, Values: []string{"A", "q", ""}, Dict: true, Chars: true}
+	for _, tc := range []struct {
+		d     Decl
+		shape Shape
+		want  string
+	}{
+		{months, IntMap, `f: map[string]int{"jan": 1, "feb": 2},`},
+		{folded, Strings, `f: []string{".mkv"},`},
+		{chars, RuneMap, "f: map[rune]string{\n\t\t'Á':  \"A\",\n\t\t'\\'': \"q\",\n\t\t'x':  \"\",\n\t},"},
+	} {
+		if out, err := render(tc.d, tc.shape); err != nil || !strings.Contains(out, tc.want) {
+			t.Errorf("%+v: %v, output lacks %s:\n%s", tc.d, err, tc.want, out)
 		}
 	}
 	for name, tc := range map[string]struct {
@@ -185,6 +210,9 @@ func TestRenderDictionaries(t *testing.T) {
 	}{
 		"folded as a map":     {folded, IntMap},
 		"ordinal as keys":     {months, Strings},
+		"chars as an int map": {chars, IntMap},
+		"chars as keys":       {chars, Strings},
+		"strings as runes":    {months, RuneMap},
 		"a name as the value": {Decl{Strings: []string{"jan"}, Values: []string{"One"}, Dict: true}, IntMap},
 		"a padded int":        {Decl{Strings: []string{"jan"}, Values: []string{"01"}, Dict: true}, IntMap},
 	} {

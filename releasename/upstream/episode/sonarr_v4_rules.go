@@ -6,9 +6,9 @@
 //
 // The patterns, replacement templates and fixed arrays below are copied as
 // written from Sonarr's Parser.cs, QualityParser.cs and MediaFileExtensions.cs
-// (testdata/sonarr-v4, manifest.json) by the extraction in internal/extract.
-// Each report pattern's marked copy wraps the marker slots of
-// testdata/markers.txt as groups _m<N>.
+// (testdata/sonarr-v4, manifest.json)
+// by the extraction in internal/extract. Each report pattern's marked copy
+// wraps the marker slots of testdata/markers.txt as groups _m<N>.
 
 package episode
 

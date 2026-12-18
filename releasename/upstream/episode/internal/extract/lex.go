@@ -19,6 +19,7 @@ const (
 	kindString
 	kindNumber
 	kindPunct
+	kindChar   // a char literal: its value, one UTF-16 unit
 	kindInterp // an interpolated string, which no read declaration may hold
 )
 
@@ -30,8 +31,8 @@ type token struct {
 
 func (t token) is(k kind, text string) bool { return t.kind == k && t.text == text }
 
-// lexer splits C# source into identifiers, numbers, string literals (their
-// value) and one-rune punctuation, dropping comments and whitespace.
+// lexer splits C# source into identifiers, numbers, string and char literals
+// (their value) and one-rune punctuation, dropping comments and whitespace.
 type lexer struct {
 	s    string
 	out  []token
@@ -76,16 +77,11 @@ func (l *lexer) next() error {
 		l.emit(kindInterp, "")
 		l.advance(n)
 	case strings.HasPrefix(rest, `@"`):
-		return l.literal(2, verbatim)
+		return l.literal(kindString, 2, verbatim)
 	case c == '"':
-		return l.literal(1, regular)
+		return l.literal(kindString, 1, regular)
 	case c == '\'':
-		end := strings.IndexByte(rest[1:], '\'')
-		if end < 0 {
-			return errors.New("unterminated char literal")
-		}
-		l.emit(kindPunct, rest[:end+2])
-		l.advance(end + 2)
+		return l.literal(kindChar, 1, char)
 	case isIdentStart(c), c >= '0' && c <= '9':
 		l.word()
 	default:
@@ -119,13 +115,13 @@ func (l *lexer) skip(rest string) (bool, error) {
 	return true, nil
 }
 
-// literal reads a string literal whose body starts after the prefix.
-func (l *lexer) literal(prefix int, body func(string) (string, int, error)) error {
+// literal reads a string or char literal whose body starts after the prefix.
+func (l *lexer) literal(k kind, prefix int, body func(string) (string, int, error)) error {
 	v, n, err := body(l.s[l.i+prefix:])
 	if err != nil {
 		return err
 	}
-	l.emit(kindString, v)
+	l.emit(k, v)
 	l.advance(prefix + n)
 	return nil
 }
@@ -236,6 +232,30 @@ func regular(s string) (value string, consumed int, err error) {
 		}
 	}
 	return "", 0, errors.New("unterminated string")
+}
+
+// char reads the body of '...': one UTF-16 unit, written or escaped; it
+// returns the value and the bytes consumed, the closing quote included.
+func char(s string) (value string, consumed int, err error) {
+	var b strings.Builder
+	n := 0
+	if strings.HasPrefix(s, `\`) {
+		if n, err = escape(&b, s[1:]); err != nil {
+			return "", 0, err
+		}
+		n++
+	} else {
+		r, size := utf8.DecodeRuneInString(s)
+		if r == '\'' || r == '\n' || r > 0xFFFF {
+			return "", 0, errors.New("char literal is not one UTF-16 unit")
+		}
+		b.WriteRune(r)
+		n = size
+	}
+	if !strings.HasPrefix(s[n:], "'") {
+		return "", 0, errors.New("unterminated char literal")
+	}
+	return b.String(), n + 1, nil
 }
 
 var simpleEscapes = map[byte]byte{'"': '"', '\\': '\\', '\'': '\'', '0': 0, 'n': '\n', 'r': '\r', 't': '\t'}

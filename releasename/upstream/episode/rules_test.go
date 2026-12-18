@@ -10,6 +10,8 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -68,10 +70,10 @@ var sonarrFields = []extract.Field{
 	{Go: "mediaExtensions", File: "MediaFileExtensions.cs", Decl: "FileExtensions", Shape: extract.Strings},
 }
 
-// sonarrSpec is a line's spec: the header lines naming its donor files, its
-// fields where it declares them (moved: declaration to file), then the fields
-// only it fills.
-func sonarrSpec(tbl *table, line string, files []string, moved map[string]string, own ...extract.Field) tableSpec {
+// sonarrSpec is a line's spec: its header (the licence lines, then the lines
+// naming its donor files), its fields where it declares them (moved:
+// declaration to file), then the fields only it fills.
+func sonarrSpec(tbl *table, line string, licence, files []string, moved map[string]string, own ...extract.Field) tableSpec {
 	fields := slices.Clone(sonarrFields)
 	for i := range fields {
 		if f, ok := moved[fields[i].Decl]; ok {
@@ -84,16 +86,12 @@ func sonarrSpec(tbl *table, line string, files []string, moved map[string]string
 		goFile: "sonarr_" + line + "_rules.go",
 		goVar:  "sonarr" + strings.ToUpper(line) + "Table",
 		goSet:  "SetSonarr" + strings.ToUpper(line),
-		header: slices.Concat([]string{
-			"SPDX-License-Identifier: GPL-3.0-or-later AND GPL-3.0-only",
-			"SPDX-FileCopyrightText: 2026 cplieger",
-			"SPDX-FileCopyrightText: Sonarr contributors",
+		header: slices.Concat(licence, []string{
 			"",
 			"The patterns, replacement templates and fixed arrays below are copied as",
 		}, files, []string{
-			"(testdata/sonarr-" + line + ", manifest.json) by the extraction in internal/extract.",
-			"Each report pattern's marked copy wraps the marker slots of",
-			"testdata/markers.txt as groups _m<N>.",
+			"by the extraction in internal/extract. Each report pattern's marked copy",
+			"wraps the marker slots of testdata/markers.txt as groups _m<N>.",
 		}),
 		oracle: []string{"sonarr-" + line + ".tsv", "sonarr2-" + line + ".tsv"},
 		fields: append(fields, own...),
@@ -101,10 +99,24 @@ func sonarrSpec(tbl *table, line string, files []string, moved map[string]string
 }
 
 var specs = []tableSpec{
-	sonarrSpec(&sonarrV4Table, "v4", []string{"written from Sonarr's Parser.cs, QualityParser.cs and MediaFileExtensions.cs"}, nil),
+	sonarrSpec(&sonarrV4Table, "v4", []string{
+		"SPDX-License-Identifier: GPL-3.0-or-later AND GPL-3.0-only",
+		"SPDX-FileCopyrightText: 2026 cplieger",
+		"SPDX-FileCopyrightText: Sonarr contributors",
+	}, []string{
+		"written from Sonarr's Parser.cs, QualityParser.cs and MediaFileExtensions.cs",
+		"(testdata/sonarr-v4, manifest.json)",
+	}, nil),
 	sonarrSpec(&sonarrV5Table, "v5", []string{
+		"SPDX-License-Identifier: GPL-3.0-or-later AND GPL-3.0-only AND MIT",
+		"SPDX-FileCopyrightText: 2026 cplieger",
+		"SPDX-FileCopyrightText: Sonarr contributors",
+		"SPDX-FileCopyrightText: 2019 Anthony Halliday",
+	}, []string{
 		"written from Sonarr's Parser.cs, ParserCommon.cs, FileExtensions.cs,",
-		"QualityParser.cs and MediaFileExtensions.cs",
+		"QualityParser.cs, MediaFileExtensions.cs and AdditionalDiacriticsProvider.cs",
+		"(testdata/sonarr-v5, manifest.json) and Diacritical.Net's",
+		"DefaultDiacriticProvider.cs (testdata/sonarr-v5/diacritical, manifest.json, MIT)",
 	}, map[string]string{
 		"PreSubstitutionRegex":    "ParserCommon.cs",
 		"WebsitePrefixRegex":      "ParserCommon.cs",
@@ -116,23 +128,27 @@ var specs = []tableSpec{
 		extract.Field{Go: "animeSpecialMarker", File: "Parser.cs", Decl: "AnimeSpecialMarkerRegex", Shape: extract.One},
 		extract.Field{Go: "animeSeasonReleaseMetadata", File: "Parser.cs", Decl: "AnimeSeasonReleaseMetadataRegex", Shape: extract.One},
 		extract.Field{Go: "duplicateSpaces", File: "Parser.cs", Decl: "DuplicateSpacesRegex", Shape: extract.One},
+		extract.Field{Go: "diacritics", File: "diacritical/DefaultDiacriticProvider.cs", Decl: "Provide", Shape: extract.RuneMap},
+		extract.Field{Go: "additionalDiacritics", File: "AdditionalDiacriticsProvider.cs", Decl: "Provide", Shape: extract.RuneMap},
 	),
 }
 
-// manifest records each donor file of a set at its commit.
+// manifest records each donor file of a folder at its repository's commit.
 type manifest struct {
-	Files  map[string]manifestFile `json:"files"`
-	Commit string                  `json:"commit"`
+	Files      map[string]manifestFile `json:"files"`
+	Commit     string                  `json:"commit"`
+	Repository string                  `json:"repository"`
 }
 
 type manifestFile struct {
-	Path   string `json:"path"`   // the file's path in Sonarr's repository
+	Path   string `json:"path"`   // the file's path in the repository
 	SHA256 string `json:"sha256"` // of the copy here, line endings normalized to LF
 }
 
-func readManifest(t *testing.T, set string) manifest {
+// readManifest reads the manifest of a donor folder under testdata.
+func readManifest(t *testing.T, folder string) manifest {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join("testdata", set, "manifest.json"))
+	b, err := os.ReadFile(filepath.Join("testdata", folder, "manifest.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,46 +241,56 @@ func TestRuleTables(t *testing.T) {
 
 // TestDonorManifest fails when a donor file changes or appears without its
 // manifest line, so a donor change is never taken without regenerating the
-// table and re-reading the port.
+// table and re-reading the port. Each folder of a set's donors (Sonarr's, and
+// a dependency's beneath them) has its own manifest.
 func TestDonorManifest(t *testing.T) {
 	for _, spec := range specs {
-		set := spec.set
-		t.Run(set, func(t *testing.T) {
-			m := readManifest(t, set)
-			if len(m.Commit) != 40 {
-				t.Fatalf("commit %q is not a full SHA", m.Commit)
+		err := filepath.WalkDir(filepath.Join("testdata", spec.set), func(path string, e fs.DirEntry, err error) error {
+			if err == nil && e.IsDir() {
+				folder, _ := filepath.Rel("testdata", path)
+				checkManifest(t, filepath.ToSlash(folder))
 			}
-			entries, err := os.ReadDir(filepath.Join("testdata", set))
-			if err != nil {
-				t.Fatal(err)
-			}
-			var donors []string
-			for _, e := range entries {
-				n := e.Name()
-				if strings.HasSuffix(n, ".cs") || n == "LICENSE.md" {
-					donors = append(donors, n)
-				}
-			}
-			var listed []string
-			for n := range m.Files {
-				listed = append(listed, n)
-			}
-			slices.Sort(donors)
-			slices.Sort(listed)
-			if !slices.Equal(donors, listed) {
-				t.Fatalf("donor files %v, manifest lists %v", donors, listed)
-			}
-			for n, f := range m.Files {
-				b, err := os.ReadFile(filepath.Join("testdata", set, n))
-				if err != nil {
-					t.Fatal(err)
-				}
-				sum := sha256.Sum256(b)
-				if got := hex.EncodeToString(sum[:]); got != f.SHA256 {
-					t.Errorf("%s: sha256 %s, manifest %s", n, got, f.SHA256)
-				}
-			}
+			return err
 		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// checkManifest checks one donor folder: its commit, its repository, and
+// that it lists exactly the folder's donor files with their sha256.
+func checkManifest(t *testing.T, folder string) {
+	t.Helper()
+	m := readManifest(t, folder)
+	if len(m.Commit) != 40 || !strings.HasPrefix(m.Repository, "https://github.com/") {
+		t.Errorf("%s: commit %q repository %q, want a full SHA of a GitHub repository", folder, m.Commit, m.Repository)
+	}
+	entries, err := os.ReadDir(filepath.Join("testdata", folder))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var donors []string
+	for _, e := range entries {
+		if n := e.Name(); strings.HasSuffix(n, ".cs") || n == "LICENSE.md" || n == "LICENSE" {
+			donors = append(donors, n)
+		}
+	}
+	listed := slices.Sorted(maps.Keys(m.Files))
+	slices.Sort(donors)
+	if !slices.Equal(donors, listed) {
+		t.Errorf("%s: donor files %v, manifest lists %v", folder, donors, listed)
+	}
+	for n, f := range m.Files {
+		b, err := os.ReadFile(filepath.Join("testdata", folder, n))
+		if err != nil {
+			t.Errorf("%s: %v", folder, err)
+			continue
+		}
+		sum := sha256.Sum256(b)
+		if got := hex.EncodeToString(sum[:]); got != f.SHA256 {
+			t.Errorf("%s/%s: sha256 %s, manifest %s", folder, n, got, f.SHA256)
+		}
 	}
 }
 

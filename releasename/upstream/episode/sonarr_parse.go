@@ -10,6 +10,7 @@ package episode
 
 import (
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -34,12 +35,17 @@ func newSonarr(t *table, timeout time.Duration) sonarr {
 
 func (p sonarr) commit() string { return p.tbl.commit }
 
+func (p sonarr) titleKey(c *clock, title string) (string, error) {
+	return p.compiled().cleanSeriesTitle(c, title)
+}
+
 // now is DateTime.Now, Sonarr's clock for the daily cutoff.
 var now = time.Now
 
 type rules struct {
 	extensions  map[string]bool
 	shortMonths map[string]int
+	diacritics  map[rune]string // v5: RemoveDiacritics' effective map
 
 	preSubstitution, reportTitle, rejectHashed, seasonFolder []*regex
 
@@ -79,6 +85,11 @@ func newRules(t *table, timeout time.Duration) *rules {
 	}
 	if t.set == SetSonarrV5 {
 		r.seasonTitle = compileSeasonTitle(t, timeout)
+		// DiacriticMap.BuildIndex: providers in registration order, a later
+		// entry winning; Sonarr registers its own after the package's default
+		// (StringExtensions.cs:18-21).
+		r.diacritics = maps.Clone(t.diacritics)
+		maps.Copy(r.diacritics, t.additionalDiacritics)
 	}
 	for _, e := range t.mediaExtensions {
 		r.extensions[strings.ToLower(e)] = true
@@ -708,8 +719,8 @@ func parseDecimal(value string) (decimalValue, error) {
 	return d, nil
 }
 
-// cleanSeriesTitle is CleanSeriesTitle with v4's RemoveAccent, on both sets
-// until v5's fold is ported. PercentRegex
+// cleanSeriesTitle is CleanSeriesTitle; its last step is RemoveAccent on v4
+// (Parser.cs:856) and RemoveDiacritics on v5 (Parser.cs:926). PercentRegex
 // is a plain Regex, so its replacement is the call site's "percent".
 func (v *rules) cleanSeriesTitle(c *clock, title string) (string, error) {
 	if isNullOrWhiteSpace(title) || tryParseInt64(title) {
@@ -723,7 +734,26 @@ func (v *rules) cleanSeriesTitle(c *clock, title string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return removeAccent(strings.ToLower(t.String())), nil
+	lower := strings.ToLower(t.String())
+	if v.set == SetSonarrV4 {
+		return removeAccent(lower), nil
+	}
+	return v.removeDiacritics(lower), nil
+}
+
+// removeDiacritics is Diacritical.Net's RemoveDiacritics: each rune the map
+// holds becomes its text. The package walks UTF-16 units, and no key is a
+// surrogate, so a rune outside the BMP is kept there as here.
+func (v *rules) removeDiacritics(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if repl, ok := v.diacritics[r]; ok {
+			b.WriteString(repl)
+		} else {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 // removeAccent is StringExtensions.RemoveAccent: FormD, drop the

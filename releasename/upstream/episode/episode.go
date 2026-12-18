@@ -6,6 +6,7 @@ package episode
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 	"unicode/utf8"
 )
@@ -104,7 +105,7 @@ type SetReading struct {
 type Reading struct {
 	Captures []Token // every reported capture of every match, match by match, in group order
 	Title    Text    // the series title as the decode makes it
-	TitleKey string  // the set's CleanSeriesTitle of Title.Value
+	TitleKey string  // the set's CleanSeriesTitle of Title.Value, as TitleKey gives it
 	Info     Info    // Accepted only: the set's own reading, never this package's verdict
 	Rule     int     // index in the set's ReportTitleRegex; -1 for v5's season title
 	Line     int     // the rule's donor line at Commit; ParseSeasonTitle's for the season title
@@ -308,10 +309,41 @@ func readSet(ctx context.Context, set Set, port porter, name string, budget time
 	return r
 }
 
+// TitleKey is set's CleanSeriesTitle of series text the caller holds, such
+// as its own show title, to compare with a Reading's TitleKey on the same set.
+// It refuses what Read refuses, with a *RefusalError; a set this package does
+// not carry is an error too.
+func TitleKey(set Set, title string) (string, error) {
+	port, ok := ports[set]
+	if !ok {
+		return "", fmt.Errorf("episode: no set %d", set)
+	}
+	if reason, refused := guard(title); refused {
+		return "", &RefusalError{Reason: reason}
+	}
+	c := newClock(context.Background(), setBudget)
+	key, err := port.titleKey(c, title)
+	if err == nil {
+		err = c.check()
+	}
+	if err != nil {
+		return "", &RefusalError{Reason: refusalOf(err)}
+	}
+	return key, nil
+}
+
+// RefusalError is TitleKey's refusal of a title, for Reason.
+type RefusalError struct {
+	Reason ReadReason
+}
+
+func (e *RefusalError) Error() string { return "episode: title refused: " + e.Reason.String() }
+
 // porter is one set's port.
 type porter interface {
 	commit() string
 	read(c *clock, name string) (SetReading, error)
+	titleKey(c *clock, title string) (string, error)
 }
 
 var ports = portsOf(matchTimeout)

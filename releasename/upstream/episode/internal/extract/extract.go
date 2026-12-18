@@ -8,9 +8,11 @@
 // RegexReplace, string[] or a dictionary, whose initializer is a
 // `new Regex(...)`, `new RegexReplace(...)`, target-typed `new (...)`, an array
 // of those or of string literals, or a dictionary initializer (ordinal or
-// OrdinalIgnoreCase) whose keys are string literals. Anything else in such a
-// declaration is an error, so a donor change the table cannot express fails
-// the regeneration test.
+// OrdinalIgnoreCase) whose keys are string literals; and a diacritic
+// provider's `Provide() { return new Dictionary<char, string> { ... }; }`,
+// whose entries are a char and a string literal, as the declaration Provide.
+// Anything else in such a declaration is an error, so a donor change the
+// table cannot express fails the regeneration test.
 package extract
 
 import (
@@ -34,18 +36,21 @@ type Decl struct {
 	Name    string
 	Regexes []Regex  // a single constructor or an array of them
 	Strings []string // a string array, or a dictionary initializer's keys
-	Values  []string // a dictionary initializer's values as written, one per key
+	Values  []string // a dictionary initializer's values as written, one per key; a provider's string values
 	Line    int
 	Dict    bool // a dictionary initializer
 	Fold    bool // a dictionary whose keys compare OrdinalIgnoreCase
+	Chars   bool // a provider's dictionary, keyed by char
 }
 
 const (
 	typeRegex        = "Regex"
 	typeRegexReplace = "RegexReplace"
+	typeString       = "string"
+	typeDictionary   = "Dictionary"
 )
 
-var readTypes = []string{typeRegex, typeRegexReplace, "string", "Dictionary"}
+var readTypes = []string{typeRegex, typeRegexReplace, typeString, typeDictionary}
 
 // Parse returns every declaration of a read type in src, by name.
 func Parse(src []byte) (map[string]Decl, error) {
@@ -56,6 +61,9 @@ func Parse(src []byte) (map[string]Decl, error) {
 	out := map[string]Decl{}
 	for i := 0; i+1 < len(toks); i++ {
 		name, init, ok := declaration(toks, i)
+		if !ok {
+			name, init, ok = provider(toks, i)
+		}
 		if !ok {
 			continue
 		}
@@ -97,6 +105,21 @@ func declaration(toks []token, i int) (token, int, bool) {
 	return name, j + 1, true
 }
 
+// provider reports whether toks[i:] opens `Provide() { return`, with the
+// method name token and the initializer's first index.
+func provider(toks []token, i int) (token, int, bool) {
+	open := []token{{kind: kindIdent, text: "Provide"}, {kind: kindPunct, text: "("}, {kind: kindPunct, text: ")"}, {kind: kindPunct, text: "{"}, {kind: kindIdent, text: "return"}}
+	if i+len(open) >= len(toks) {
+		return token{}, 0, false
+	}
+	for k, t := range open {
+		if !toks[i+k].is(t.kind, t.text) {
+			return token{}, 0, false
+		}
+	}
+	return toks[i], i + len(open), true
+}
+
 type parser struct {
 	toks []token
 	pos  int
@@ -131,6 +154,9 @@ func (p *parser) initializer() (Decl, error) {
 	}
 	if p.at(kindPunct, "[") { // new[] { ... } or new T[] { ... }
 		return p.array(typ)
+	}
+	if typ == typeDictionary {
+		return p.charDictionary()
 	}
 	if typ != "" && typ != typeRegex && typ != typeRegexReplace {
 		return Decl{}, fmt.Errorf("unsupported constructor %s", typ)
@@ -169,8 +195,42 @@ func (p *parser) dictionary(args []arg) (Decl, error) {
 	if len(args) > 0 && !fold {
 		return Decl{}, errors.New("a dictionary takes no argument or only " + ordinalIgnoreCase)
 	}
-	keys, values, err := p.dictionaryBody()
+	keys, values, err := p.dictionaryBody(kindString, false)
+	if err == nil {
+		err = distinctKeys(keys, fold)
+	}
 	return Decl{Strings: keys, Values: values, Dict: true, Fold: fold}, err
+}
+
+// charDictionary reads `<char, string> { { 'c', "s" }, ... }` after
+// `new Dictionary`.
+func (p *parser) charDictionary() (Decl, error) {
+	for _, t := range []token{{kind: kindPunct, text: "<"}, {kind: kindIdent, text: "char"}, {kind: kindPunct, text: ","}, {kind: kindIdent, text: typeString}, {kind: kindPunct, text: ">"}} {
+		if err := p.expect(t.kind, t.text); err != nil {
+			return Decl{}, err
+		}
+	}
+	keys, values, err := p.dictionaryBody(kindChar, true)
+	if err == nil {
+		err = distinctKeys(keys, false)
+	}
+	return Decl{Strings: keys, Values: values, Dict: true, Chars: true}, err
+}
+
+// distinctKeys refuses a key the dictionary already holds, on which the
+// collection initializer's Add throws; fold compares as OrdinalIgnoreCase.
+func distinctKeys(keys []string, fold bool) error {
+	seen := map[string]bool{}
+	for _, k := range keys {
+		if fold {
+			k = strings.ToUpper(k)
+		}
+		if seen[k] {
+			return fmt.Errorf("dictionary key %q added twice", k)
+		}
+		seen[k] = true
+	}
+	return nil
 }
 
 // arrayBody reads { item, item, ... } where every item is a constructor or
@@ -214,8 +274,10 @@ func (p *parser) arrayItem(d *Decl) error {
 	return fmt.Errorf("line %d: unsupported array item %q", p.peek().line, p.peek().text)
 }
 
-// dictionaryBody reads { { "key", Value }, ... }.
-func (p *parser) dictionaryBody() (keys, values []string, err error) {
+// dictionaryBody reads { { key, value }, ... }: each key one literal of the
+// key kind, each value one string literal when literal is set, else its
+// tokens as written.
+func (p *parser) dictionaryBody(key kind, literal bool) (keys, values []string, err error) {
 	if err := p.expect(kindPunct, "{"); err != nil {
 		return nil, nil, err
 	}
@@ -223,23 +285,19 @@ func (p *parser) dictionaryBody() (keys, values []string, err error) {
 		if err := p.expect(kindPunct, "{"); err != nil {
 			return nil, nil, err
 		}
-		if p.peek().kind != kindString {
-			return nil, nil, fmt.Errorf("line %d: dictionary key is not a string literal", p.peek().line)
+		if p.peek().kind != key {
+			return nil, nil, fmt.Errorf("line %d: dictionary key %q is not the literal its type takes", p.peek().line, p.peek().text)
 		}
 		keys = append(keys, p.peek().text)
 		p.pos++
 		if err := p.expect(kindPunct, ","); err != nil {
 			return nil, nil, err
 		}
-		var value strings.Builder
-		for !p.at(kindPunct, "}") {
-			if p.peek().kind == kindEOF {
-				return nil, nil, errors.New("unterminated dictionary entry")
-			}
-			value.WriteString(p.peek().text)
-			p.pos++
+		value, err := p.entryValue(literal)
+		if err != nil {
+			return nil, nil, err
 		}
-		values = append(values, value.String())
+		values = append(values, value)
 		p.pos++
 		if p.at(kindPunct, ",") {
 			p.pos++
@@ -247,6 +305,31 @@ func (p *parser) dictionaryBody() (keys, values []string, err error) {
 	}
 	p.pos++
 	return keys, values, nil
+}
+
+// entryValue reads a dictionary entry's value up to its closing }: one string
+// literal when literal is set, else its tokens as written.
+func (p *parser) entryValue(literal bool) (string, error) {
+	if literal {
+		v := p.peek()
+		if v.kind != kindString {
+			return "", fmt.Errorf("line %d: dictionary value %q is not a string literal", v.line, v.text)
+		}
+		p.pos++
+		if !p.at(kindPunct, "}") {
+			return "", fmt.Errorf("line %d: want } after the value, got %q", p.peek().line, p.peek().text)
+		}
+		return v.text, nil
+	}
+	var value strings.Builder
+	for !p.at(kindPunct, "}") {
+		if p.peek().kind == kindEOF {
+			return "", errors.New("unterminated dictionary entry")
+		}
+		value.WriteString(p.peek().text)
+		p.pos++
+	}
+	return value.String(), nil
 }
 
 type arg []token
@@ -267,7 +350,7 @@ func argText(a arg) string {
 func arrayType(typ string, d *Decl) error {
 	switch {
 	case typ == "":
-	case typ == "string" && d.Regexes == nil:
+	case typ == typeString && d.Regexes == nil:
 	case typ == typeRegex && d.Strings == nil && !slices.ContainsFunc(d.Regexes, func(r Regex) bool { return r.Replacement != nil }):
 	case typ == typeRegexReplace && d.Strings == nil && !slices.ContainsFunc(d.Regexes, func(r Regex) bool { return r.Replacement == nil }):
 	default:
@@ -339,7 +422,7 @@ func replacement(a arg) (string, error) {
 	switch {
 	case len(a) == 1 && a[0].kind == kindString:
 		return a[0].text, nil
-	case len(a) == 3 && a[0].is(kindIdent, "string") && a[1].is(kindPunct, ".") && a[2].is(kindIdent, "Empty"):
+	case len(a) == 3 && a[0].is(kindIdent, typeString) && a[1].is(kindPunct, ".") && a[2].is(kindIdent, "Empty"):
 		return "", nil
 	}
 	return "", errors.New("replacement is neither a string literal nor string.Empty")

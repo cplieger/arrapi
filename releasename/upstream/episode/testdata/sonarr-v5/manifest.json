@@ -1,6 +1,11 @@
 {
   "commit": "5c6c271fdabaf3f6dda17511672f1f2ad7596ec5",
+  "repository": "https://github.com/Sonarr/Sonarr",
   "files": {
+    "AdditionalDiacriticsProvider.cs": {
+      "path": "src/NzbDrone.Common/Globalization/AdditionalDiacriticsProvider.cs",
+      "sha256": "87892aa404ad87a2cadced1cf43b960bcbc42e56db770cbb98a4e5aca034a035"
+    },
     "FileExtensions.cs": {
       "path": "src/NzbDrone.Core/MediaFiles/FileExtensions.cs",
       "sha256": "fa2c53f90733e09fa0ef570e538ee0d7d975712260daf5b5dc37eb108646dcb8"
