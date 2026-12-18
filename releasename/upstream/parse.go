@@ -1,0 +1,358 @@
+// SPDX-License-Identifier: GPL-3.0-or-later AND GPL-3.0-only
+// SPDX-FileCopyrightText: 2026 cplieger
+// SPDX-FileCopyrightText: Sonarr contributors
+// SPDX-FileCopyrightText: Radarr contributors
+//
+// Modified by cplieger in 2026: ported to Go from Sonarr (commit 03f822c7) and
+// Radarr (commit 33b361f3): QualityParser.cs, ReleaseGroupParser.cs,
+// FileExtensions.cs and Radarr's Parser.cs, listed in THIRD_PARTY_NOTICES.md.
+
+package upstream
+
+import (
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"unicode/utf8"
+
+	"github.com/cplieger/arrapi/v4/releasename"
+	"github.com/cplieger/arrapi/v4/releasename/internal/netregex"
+	"github.com/cplieger/arrapi/v4/releasename/internal/table"
+)
+
+// Parse reads a video string or a subtitle name with the episode grammar for
+// releasename.Episode and the movie grammar for releasename.Movie; any other
+// Kind reads as nothing. It reads the name as given, at most
+// releasename.MaxNameLen bytes of it: a caller holding a path passes its
+// base name.
+func Parse(name string, k releasename.Kind) releasename.Parsed {
+	var t *kindTables
+	switch k {
+	case releasename.Episode:
+		t = &tables().episode
+	case releasename.Movie:
+		t = &tables().movie
+	default:
+		return releasename.Parsed{}
+	}
+	name = clamp(name)
+	// Source, cut and service read '_' as a space, as upstream's quality
+	// parser does; the group reads the name as written, since upstream's
+	// group lists spell underscores (Koten_Gars).
+	spaced := strings.TrimSpace(strings.ReplaceAll(name, "_", " "))
+	p := releasename.Parsed{Source: t.source(spaced), Group: t.group(name), Cut: table.CutOf(tables().edition(spaced))}
+	p.Service = t.service(spaced, p.Group, p.Source)
+	return p
+}
+
+func clamp(name string) string {
+	if len(name) <= releasename.MaxNameLen {
+		return name
+	}
+	end := releasename.MaxNameLen
+	for end > 0 && !utf8.RuneStart(name[end]) {
+		end--
+	}
+	return name[:end]
+}
+
+// parseTables is every generated entry compiled once, per kind.
+type parseTables struct {
+	editions       *netregex.Regexp
+	episode, movie kindTables
+}
+
+// kindTables is one kind's grammar, under the ids the manifest gives them
+// with this kind's suffix.
+type kindTables struct {
+	sourceAll, sourceOther, animeBluray, animeWebDL, remux, rawHD *netregex.Regexp
+	invalid, anime, exceptionExact, exception, extension          *netregex.Regexp
+	release                                                       *groupPort
+	clean, website, torrent                                       table.Replacer
+	sourceAt, otherAt                                             []releasename.Source // by group index, SourceUnknown for a group that names none
+	extensions                                                    map[string]bool
+	formats                                                       []format
+	// exactFirst is the movie grammar's order: ExceptionReleaseGroupRegexExact
+	// before ExceptionReleaseGroupRegex; the episode grammar asks them the
+	// other way round.
+	exactFirst bool
+}
+
+// format is one streaming custom format: this kind's file of it, else the
+// other kind's.
+type format struct {
+	label string
+	specs []spec
+}
+
+type spec struct {
+	p                *netregex.Regexp
+	kind             string
+	sources          []releasename.Source
+	negate, required bool
+}
+
+var tables = sync.OnceValue(func() *parseTables {
+	byID := map[string]*table.Symbol{}
+	for i := range symbolTable {
+		byID[symbolTable[i].ID] = &symbolTable[i]
+	}
+	t := &parseTables{editions: mustCompile(byID, "edition/movie")}
+	t.episode = newKindTables(byID, releasename.Episode, false)
+	t.movie = newKindTables(byID, releasename.Movie, true)
+	return t
+})
+
+func newKindTables(byID map[string]*table.Symbol, k releasename.Kind, exactFirst bool) kindTables {
+	suffix := table.KindSuffix[k]
+	p := func(id string) *netregex.Regexp { return mustCompile(byID, id+"/"+suffix) }
+	r := func(id string) table.Replacer {
+		return table.Replacer{Re: p(id), With: byID[id+"/"+suffix].Replacement}
+	}
+	t := kindTables{
+		sourceAll: p("source"), sourceOther: p("source-other"), animeBluray: p("anime-bluray"),
+		animeWebDL: p("anime-webdl"), remux: p("remux"), rawHD: p("rawhd"),
+		release: mustPort(byID, "group/release/"+suffix), invalid: p("group/invalid"), anime: p("group/anime"),
+		exceptionExact: p("group/exception-exact"), exception: p("group/exception"),
+		clean: r("group/clean"), website: r("prefix/website"), torrent: r("suffix/torrent"),
+		extension: p("extension/pattern"), extensions: map[string]bool{}, exactFirst: exactFirst,
+	}
+	t.sourceAt = sourcesAt(t.sourceAll, byID["source/"+suffix].Groups)
+	t.otherAt = sourcesAt(t.sourceOther, byID["source-other/"+suffix].Groups)
+	for _, id := range []string{"extension/media/", "extension/usenet/"} {
+		for _, ext := range byID[id+suffix].Values {
+			t.extensions[ext] = true
+		}
+	}
+	t.formats = newFormats(k)
+	return t
+}
+
+// mustCompile panics on a generated entry missing, holding no pattern or
+// not compiling; the tests that load the tables rule each out.
+func mustCompile(byID map[string]*table.Symbol, id string) *netregex.Regexp {
+	e, ok := byID[id]
+	if !ok || e.Pattern == "" {
+		panic("upstream: no generated pattern " + id)
+	}
+	re, err := e.Compile()
+	if err != nil {
+		panic("upstream: " + id + ": " + err.Error())
+	}
+	return re
+}
+
+// mustPort panics on a generated entry missing or naming no hand port by
+// the hash of the upstream text it was written from.
+func mustPort(byID map[string]*table.Symbol, id string) *groupPort {
+	e, ok := byID[id]
+	if !ok || ports[e.Ported] == nil {
+		panic("upstream: no hand port for " + id)
+	}
+	return ports[e.Ported]
+}
+
+// sourcesAt lays groups out by re's group index.
+func sourcesAt(re *netregex.Regexp, groups map[string]releasename.Source) []releasename.Source {
+	names := re.SubexpNames()
+	at := make([]releasename.Source, len(names))
+	for i, n := range names {
+		at[i] = groups[n]
+	}
+	return at
+}
+
+func newFormats(k releasename.Kind) []format {
+	var ids []string
+	files := map[string]*table.Format{}
+	for i := range formatTable {
+		f := &formatTable[i]
+		if _, seen := files[f.ID]; !seen {
+			ids = append(ids, f.ID)
+		}
+		if files[f.ID] == nil || f.Kind == k {
+			files[f.ID] = f
+		}
+	}
+	out := make([]format, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, compileFormat(files[id]))
+	}
+	return out
+}
+
+func compileFormat(f *table.Format) format {
+	cf := format{label: f.Label}
+	for i := range f.Specs {
+		s := &f.Specs[i]
+		c := spec{kind: s.Kind, sources: s.Sources, negate: s.Negate, required: s.Required}
+		if s.Kind != table.SpecSource {
+			var err error
+			if c.p, err = s.Compile(); err != nil {
+				panic("upstream: " + f.ID + " " + table.KindSuffix[f.Kind] + ": " + err.Error())
+			}
+		}
+		cf.specs = append(cf.specs, c)
+	}
+	return cf
+}
+
+// edition is the movie grammar's ParseEdition: ReportEditionRegex puts ^.+?
+// before EditionRegex, so the match starts after the first rune.
+func (t *parseTables) edition(s string) string {
+	if s == "" {
+		return ""
+	}
+	_, w := utf8.DecodeRuneInString(s)
+	m := t.editions.Find(s, w)
+	if m == nil {
+		return ""
+	}
+	e, _ := table.Group(t.editions, s, m, "edition")
+	return strings.ReplaceAll(e, ".", " ")
+}
+
+// source is upstream's ParseQualityName reduced to the source a name states:
+// the steps reading resolution, codec or extension only guess one, so they
+// leave SourceUnknown, and the MPEG2 and German remux patterns are not
+// imported. A remux token with a BluRay source is Remux at every size and
+// codec (upstream answers BluRay at 720p and below or with XviD), and raw HD
+// is read before the movie grammar's unimported BR-DISK, which would make it
+// a disc.
+func (t *kindTables) source(s string) releasename.Source {
+	if t.rawHD.MatchString(s) {
+		return releasename.RawHD
+	}
+	remux := t.remux.MatchString(s)
+	if all := t.sourceAll.FindAll(s); len(all) > 0 {
+		switch src := groupSource(all[len(all)-1], t.sourceAt); {
+		case src == releasename.BluRay && remux:
+			return releasename.Remux
+		case src != releasename.SourceUnknown:
+			return src
+		}
+	}
+	switch {
+	case remux:
+		return releasename.Remux
+	case t.animeBluray.MatchString(s):
+		return releasename.BluRay
+	case t.animeWebDL.MatchString(s):
+		return releasename.WebDL
+	}
+	lower := strings.ToLower(s)
+	for _, r := range []string{"bluray720p", "bluray1080p", "bluray2160p"} {
+		if strings.Contains(lower, r) {
+			return releasename.BluRay
+		}
+	}
+	if m := t.sourceOther.Find(s, 0); m != nil {
+		return groupSource(m, t.otherAt)
+	}
+	return releasename.SourceUnknown
+}
+
+// groupSource is the Source of the first group of m that took part and
+// names one.
+func groupSource(m []int, at []releasename.Source) releasename.Source {
+	for i, src := range at {
+		if src != releasename.SourceUnknown && m[2*i] >= 0 {
+			return src
+		}
+	}
+	return releasename.SourceUnknown
+}
+
+// group is upstream's ParseReleaseGroup without PreSubstitutionRegex, which
+// is not imported.
+func (t *kindTables) group(s string) string {
+	s = strings.TrimSpace(s)
+	s = t.removeExtension(s)
+	s = t.website.Replace(s)
+	s = t.torrent.Replace(s)
+	if m := t.anime.Find(s, 0); m != nil {
+		g, _ := table.Group(t.anime, s, m, "subgroup")
+		return g
+	}
+	s = t.clean.Replace(s)
+	exceptions := []*netregex.Regexp{t.exception, t.exceptionExact}
+	if t.exactFirst {
+		exceptions[0], exceptions[1] = exceptions[1], exceptions[0]
+	}
+	for _, p := range exceptions {
+		if all := p.FindAll(s); len(all) > 0 {
+			g, _ := table.Group(p, s, all[len(all)-1], "releasegroup")
+			return g
+		}
+	}
+	all := t.release.findAll(s)
+	if len(all) == 0 {
+		return ""
+	}
+	g, _ := portGroup(s, all[len(all)-1], "releasegroup")
+	// int.TryParse: a group that is an Int32 is a number, not a group.
+	if _, err := strconv.ParseInt(g, 10, 32); err == nil || t.invalid.MatchString(g) {
+		return ""
+	}
+	return g
+}
+
+// removeExtension is FileExtensions.RemoveFileExtension: the last
+// extension goes only when it is a media or usenet one.
+func (t *kindTables) removeExtension(s string) string {
+	m := t.extension.Find(s, 0)
+	if len(m) < 2 || !t.extensions[strings.ToLower(s[m[0]:m[1]])] {
+		return s
+	}
+	return s[:m[0]] + s[m[1]:]
+}
+
+// service is the label of the streaming formats that hold, with upstream's
+// rule per specification kind: none required fails, and not all fail.
+func (t *kindTables) service(s, group string, src releasename.Source) string {
+	label := ""
+	for i := range t.formats {
+		f := &t.formats[i]
+		if !f.holds(s, group, src) {
+			continue
+		}
+		if label != "" && label != f.label {
+			return ""
+		}
+		label = f.label
+	}
+	return label
+}
+
+func (f *format) holds(s, group string, src releasename.Source) bool {
+	type tally struct{ any, requiredFailed bool }
+	kinds := map[string]*tally{}
+	for i := range f.specs {
+		sp := &f.specs[i]
+		k := kinds[sp.kind]
+		if k == nil {
+			k = &tally{}
+			kinds[sp.kind] = k
+		}
+		ok := sp.satisfied(s, group, src) != sp.negate
+		k.any = k.any || ok
+		k.requiredFailed = k.requiredFailed || sp.required && !ok
+	}
+	for _, k := range kinds {
+		if !k.any || k.requiredFailed {
+			return false
+		}
+	}
+	return true
+}
+
+func (sp *spec) satisfied(s, group string, src releasename.Source) bool {
+	switch sp.kind {
+	case table.SpecSource:
+		return slices.Contains(sp.sources, src)
+	case table.SpecGroup:
+		return group != "" && sp.p.MatchString(group)
+	}
+	return sp.p.MatchString(s)
+}
