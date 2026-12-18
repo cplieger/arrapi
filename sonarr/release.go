@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 
-	"github.com/cplieger/arrapi/v4/internal/grabfail"
 	"github.com/cplieger/arrapi/v4/internal/transport"
 )
 
@@ -120,10 +119,7 @@ func (c *Client) Grab(ctx context.Context, guid string, indexerID int) error {
 	}
 	g := releaseGrab{GUID: guid, IndexerID: indexerID}
 	return c.s.Mutate(ctx, func(ctx context.Context, d *transport.Detection, e engine) transport.Result {
-		r := e.grab(ctx, d, g)
-		// Classified here, on the grab's own answer, so a detection probe's refusal never is.
-		r.Err = grabfail.Classify(r.Err)
-		return r
+		return e.grab(ctx, d, g)
 	})
 }
 

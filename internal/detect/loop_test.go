@@ -119,11 +119,11 @@ func rOK() transport.Result {
 }
 
 func rHeadered(code int, next transport.Next) transport.Result {
-	return transport.Result{Err: statusErr(code, 0), Verdict: transport.VerdictStatus, Next: next, Sent: true}
+	return transport.Result{Err: statusErr(code, 0), Verdict: transport.VerdictStatus, Next: next, Sent: true, Status: code}
 }
 
 func rHeaderless(selfMark uint64) transport.Result {
-	return transport.Result{Err: statusErr(502, 0), Verdict: transport.VerdictUnidentified, Next: transport.NextFresh, Sent: true, SelfMark: selfMark}
+	return transport.Result{Err: statusErr(502, 0), Verdict: transport.VerdictUnidentified, Next: transport.NextFresh, Sent: true, SelfMark: selfMark, Status: 502}
 }
 
 func rFailedHop(selfMark uint64) transport.Result {
@@ -170,7 +170,7 @@ func TestAttemptLoopTable(t *testing.T) {
 		},
 		{
 			name: "ProbeBudget an anchored probe's header-less 500 at once", probe: true, attempts: 3,
-			results: []transport.Result{{Err: statusErr(500, 0), Verdict: transport.VerdictUnidentified, Next: transport.NextDone, Sent: true}},
+			results: []transport.Result{{Err: statusErr(500, 0), Verdict: transport.VerdictUnidentified, Next: transport.NextDone, Sent: true, Status: 500}},
 			wantOn:  []string{"probe"}, wantErr: 0,
 		},
 		{
@@ -185,7 +185,7 @@ func TestAttemptLoopTable(t *testing.T) {
 		},
 		{
 			name: "MutationNeverRetried a header-less 502", mutation: true, ran: true, attempts: 3,
-			results: []transport.Result{{Err: statusErr(502, 0), Verdict: transport.VerdictUnidentified, Next: transport.NextDone, Sent: true, SelfMark: 2}},
+			results: []transport.Result{{Err: statusErr(502, 0), Verdict: transport.VerdictUnidentified, Next: transport.NextDone, Sent: true, SelfMark: 2, Status: 502}},
 			wantOn:  []string{"e1"}, wantErr: 0,
 		},
 		{
@@ -216,7 +216,7 @@ func TestAttemptLoopTable(t *testing.T) {
 		},
 		{
 			name: "SelfMarkedRetryKeepsTheMarkItsAnswerCarries", ran: true, attempts: 3,
-			results: []transport.Result{rHeaderless(2), {Err: statusErr(503, 0), Verdict: transport.VerdictStatus, Next: transport.NextRetry, Sent: true, SelfMark: 3}, rOK()},
+			results: []transport.Result{rHeaderless(2), {Err: statusErr(503, 0), Verdict: transport.VerdictStatus, Next: transport.NextRetry, Sent: true, SelfMark: 3, Status: 503}, rOK()},
 			wantOn:  []string{"e1", "e1@2", "e1@3"}, wantErr: -1,
 		},
 		// L3: a cached read's own header-less answer moves it.
@@ -491,7 +491,7 @@ func TestAttemptLoopWaits(t *testing.T) {
 	t.Run("a 429's Retry-After", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			r := rHeadered(429, transport.NextRetry)
-			r.Err = statusErr(429, 2*time.Second)
+			r.Err, r.RetryAfter = statusErr(429, 2*time.Second), 2*time.Second
 			s, _, err := read(t, t.Context(), 3, nil, r, rOK())
 			if err != nil || s.at[1] != 2*time.Second {
 				t.Errorf("second attempt at %v (%v), want 2s", s.at, err)
@@ -529,7 +529,7 @@ func TestAttemptLoopWaits(t *testing.T) {
 	t.Run("outside header-less evidence lends no wait", func(t *testing.T) {
 		outside := func() transport.Result {
 			r := rHeaderless(0)
-			r.Err = statusErr(503, 60*time.Second)
+			r.Err, r.Status, r.RetryAfter = statusErr(503, 60*time.Second), 503, 60*time.Second
 			return r
 		}
 		for _, tc := range []struct {
@@ -558,7 +558,7 @@ func TestAttemptLoopWaits(t *testing.T) {
 	t.Run("WaitBeforeMove", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			r := rHeaderless(2)
-			r.Err = statusErr(502, 3*time.Second)
+			r.Err, r.RetryAfter = statusErr(502, 3*time.Second), 3*time.Second
 			_, m, err := read(t, t.Context(), 3, nil, r, rOK())
 			if err != nil {
 				t.Fatal(err)
@@ -572,6 +572,7 @@ func TestAttemptLoopWaits(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			r := rChanged()
 			r.Err = &arrapi.ServerChangedError{Origin: base, From: v4, To: "5.0.0.1", Status: statusErr(503, 30*time.Second)}
+			r.Status, r.RetryAfter = 503, 30*time.Second
 			s, _, err := read(t, t.Context(), 3, nil, r, rHeadered(503, transport.NextRetry), rOK())
 			if err != nil {
 				t.Fatal(err)
@@ -595,7 +596,7 @@ func TestAttemptLoopWaits(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
 			defer cancel()
 			r := rHeadered(429, transport.NextRetry)
-			r.Err = statusErr(429, 2*time.Second)
+			r.Err, r.RetryAfter = statusErr(429, 2*time.Second), 2*time.Second
 			s, _, err := read(t, ctx, 3, nil, r, rOK())
 			if !errors.Is(err, context.DeadlineExceeded) || len(s.at) != 1 {
 				t.Errorf("error = %v after %d attempts, want ctx.Err() after one", err, len(s.at))

@@ -8,76 +8,90 @@ import (
 	"github.com/cplieger/arrapi/v4/internal/grabfail"
 )
 
-// FuzzClassify: a *GrabError only for 404 or 409, over the input itself, with a reason
-// whose sentence opens the trimmed message; anything else is the input unchanged; a
-// refusal another server version sent is never classified; no magnet scheme, in any
-// case, is left in the Message or Body of either, which never grow and keep a trailing
-// cut marker; and no byte after a magnet scheme reaches Message, Body or Error().
-func FuzzClassify(f *testing.F) {
-	for _, msg := range []string{cacheMiss, unparsed, noSeries, noMovie, indexerFailed, indexerFailedX, "", "Not Found", " " + cacheMiss, "Unable to , will need to be manually provided", indexerFailed + ": 'magnet:?tr=x'", "MaGnEt:magnet:x"} {
+// FuzzReason: a reason only for 404 or 409, whose sentence opens the message; and
+// each refusal around fuzzed text keeps its reason at its own code alone.
+func FuzzReason(f *testing.F) {
+	for _, msg := range []string{cacheMiss, unparsed, noSeries, noMovie, indexerFailed, indexerFailedX, "", "Not Found", " " + cacheMiss, "Unable to , will need to be manually provided"} {
 		for _, code := range []int{404, 409, 500} {
-			f.Add(code, msg, `{"message":"`+msg+`"}`)
+			f.Add(code, msg)
 		}
 	}
-	f.Add(409, indexerFailed+": magnet:", `{"message":"\u0027magnet:?a=1\u0026tr=x\u0027"}`)
-	f.Add(409, "magnet:...", `{"message":"magnet:?tr=x...`)
-	f.Add(409, indexerFailed+": 'magnet:?dn=Journey's End\r\n&tr=x'", `{"message":"magnet:?dn=A \"B\"\u0026tr=x"}`)
 	heads := map[arrapi.GrabReason]string{
 		arrapi.GrabNotCached:   cacheMiss,
 		arrapi.GrabUnmapped:    "Unable to ",
 		arrapi.GrabUnavailable: indexerFailed,
 	}
-	noMagnet := func(t *testing.T, se *arrapi.StatusError, msg, body string) {
-		t.Helper()
-		for _, c := range [][2]string{{msg, se.Message}, {body, se.Body}} {
-			in, out := c[0], c[1]
-			switch {
-			case strings.Contains(strings.ToLower(out), "magnet:"):
-				t.Fatalf("Classify left a magnet scheme in %q", out)
-			case len(out) > len(in):
-				t.Fatalf("Classify grew %q to %q", in, out)
-			case strings.HasSuffix(in, "...") && !strings.HasSuffix(out, "..."):
-				t.Fatalf("Classify dropped the cut marker of %q: %q", in, out)
+	f.Fuzz(func(t *testing.T, code int, msg string) {
+		if r := grabfail.Reason(code, msg); r != 0 {
+			if head, known := heads[r]; !known || (code != 404 && code != 409) || !strings.HasPrefix(msg, head) {
+				t.Fatalf("Reason(%d, %q) = %d, want a reason only for 404 or 409 whose sentence opens the message", code, msg, r)
 			}
 		}
-	}
-	f.Fuzz(func(t *testing.T, code int, msg, body string) {
-		se := &arrapi.StatusError{Code: code, Message: msg, Body: body}
-		got := grabfail.Classify(se)
-		if ge, ok := got.(*arrapi.GrabError); ok {
-			head, known := heads[ge.Reason]
-			if (code != 404 && code != 409) || ge.Err != se || !known || !strings.HasPrefix(strings.TrimSpace(msg), head) {
-				t.Fatalf("Classify(%d, %q) = %#v, want a GrabError only for 404 or 409, over the input, with a known reason", code, msg, ge)
-			}
-		} else if got != error(se) {
-			t.Fatalf("Classify(%d, %q) = %#v, want the input unchanged", code, msg, got)
-		}
-		noMagnet(t, se, msg, body)
-		inner := &arrapi.StatusError{Code: code, Message: msg, Body: body}
-		changed := &arrapi.ServerChangedError{Status: inner}
-		if got := grabfail.Classify(changed); got != error(changed) {
-			t.Fatalf("Classify(ServerChangedError over %d, %q) = %#v, want it unchanged", code, msg, got)
-		}
-		noMagnet(t, inner, msg, body)
-		if strings.Contains(msg, passkey) || strings.Contains(body, passkey) {
-			return
-		}
-		planted := func() *arrapi.StatusError {
-			return &arrapi.StatusError{Code: code, Message: msg + "magnet:" + body + passkey, Body: body + "MAGNET:" + msg + passkey}
-		}
-		direct, wrapped := planted(), planted()
 		for _, c := range []struct {
-			se  *arrapi.StatusError
-			err error
+			msg  string
+			code int
+			want arrapi.GrabReason
 		}{
-			{direct, grabfail.Classify(direct)},
-			{wrapped, grabfail.Classify(&arrapi.ServerChangedError{Status: wrapped})},
+			{indexerFailed + ": " + msg, 409, arrapi.GrabUnavailable},
+			{indexerFailed + ": " + msg, 404, 0},
+			{"Unable to " + msg + ", will need to be manually provided", 404, arrapi.GrabUnmapped},
+			{"Unable to " + msg + ", will need to be manually provided", 409, 0},
 		} {
-			for _, out := range []string{c.se.Message, c.se.Body, c.err.Error()} {
-				if strings.Contains(out, passkey) {
-					t.Fatalf("Classify left the text after a magnet scheme in %q", out)
+			if got := grabfail.Reason(c.code, c.msg); got != c.want {
+				t.Fatalf("Reason(%d, %q) = %d, want %d", c.code, c.msg, got, c.want)
+			}
+		}
+		if got := grabfail.Reason(404, cacheMiss+msg); (got == arrapi.GrabNotCached) != (msg == "") {
+			t.Fatalf("Reason(404, %q) = %d, want GrabNotCached for the sentence alone", cacheMiss+msg, got)
+		}
+	})
+}
+
+// FuzzMask: each masker leaves its input whole, or keeps a prefix of it and appends
+// the mask. The prefix ends no later than the first scheme MaskText sees, holds none,
+// and no key occurrence of the input runs across its end; so the output never grows
+// and no byte the input planted after a scheme survives.
+func FuzzMask(f *testing.F) {
+	f.Add("Unable to add magnet:?tr=x", "k")
+	f.Add(`{"message":"\u006dagnet\u003a?tr=x"}`, "k")
+	f.Add(`{"message":"a \\u006dagnet:?tr=x"}`, "k")
+	f.Add("add premagnet:?tr=x", "premagnet")
+	f.Add("add aaaamagnet:x", "aaa")
+	f.Add("MaGnEt:magnet:x", "gn")
+	f.Fuzz(func(t *testing.T, s, key string) {
+		if !strings.ContainsAny(s, "mM\\") {
+			for name, mask := range map[string]func(string, string) string{"MaskText": grabfail.MaskText, "MaskBody": grabfail.MaskBody} {
+				if got := mask(s+"magnet:x magnet:PASSKEY0451", ""); got != s+"[***]" {
+					t.Fatalf("%s(%q + two schemes) = %q, want the text before the first one and the mask", name, s, got)
+				}
+			}
+		}
+		for name, mask := range map[string]func(string, string) string{"MaskText": grabfail.MaskText, "MaskBody": grabfail.MaskBody} {
+			if planted := mask(s+"magnet:PASSKEY0451", key); !strings.Contains(s, "PASSKEY0451") && strings.Contains(planted, "PASSKEY0451") {
+				t.Fatalf("%s kept the text after a planted scheme: %q", name, planted)
+			}
+			out := mask(s, key)
+			if out == s {
+				if name == "MaskText" && strings.Contains(strings.ToLower(s), "magnet:") && !strings.ContainsFunc(s, nonASCII) {
+					t.Fatalf("MaskText left a magnet scheme in %q", s)
+				}
+				continue
+			}
+			kept, ok := strings.CutSuffix(out, "[***]")
+			if !ok || !strings.HasPrefix(s, kept) || len(out) > len(s) {
+				t.Fatalf("%s(%q, %q) = %q, want a prefix of the input and the mask", name, s, key, out)
+			}
+			if name == "MaskText" && strings.Contains(strings.ToLower(kept), "magnet:") {
+				t.Fatalf("MaskText(%q) kept a magnet scheme in %q", s, kept)
+			}
+			for i := 0; key != "" && i < len(kept); i++ {
+				if strings.HasPrefix(s[i:], key) && i+len(key) > len(kept) {
+					t.Fatalf("%s(%q, %q) = %q: the kept text ends in a key fragment", name, s, key, out)
 				}
 			}
 		}
 	})
 }
+
+// nonASCII reports a rune strings.ToLower could fold into an ASCII letter.
+func nonASCII(r rune) bool { return r > 0x7f }

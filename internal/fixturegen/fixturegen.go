@@ -77,10 +77,11 @@ type file struct {
 	headers bool
 }
 
-// errorRules replace both members of an error answer whatever they hold. Sonarr's
-// exception pipeline copies the caught exception's text into message
-// (src/Sonarr.Http/ErrorManagement/SonarrErrorPipeline.cs), and title is whatever the
-// framework or a proxy put in a ProblemDetails, so neither is public metadata.
+// errorRules replace both members of an error answer when they hold a string,
+// whatever its text. Sonarr's exception pipeline copies the caught exception's text
+// into message (src/Sonarr.Http/ErrorManagement/SonarrErrorPipeline.cs), and title is
+// whatever the framework or a proxy put in a ProblemDetails, so neither is public
+// metadata.
 var errorRules = map[string]Rule{"message": {Kind: Pseudo, Role: "error"}, "title": {Kind: Pseudo, Role: "error"}}
 
 // statusRules leave out instanceName, user text defaulting to appName: its pseudonym

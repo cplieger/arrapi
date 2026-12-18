@@ -288,12 +288,17 @@ func (f *fake) radarr(v string) {
 // and a discarding logger unless opts set others.
 func newClient(t *testing.T, f *fake, opts ...Option) *Client {
 	t.Helper()
+	return newClientKey(t, f, testKey, opts...)
+}
+
+func newClientKey(t *testing.T, f *fake, key masked.Secret, opts ...Option) *Client {
+	t.Helper()
 	base := []Option{
 		WithHTTPClient(&http.Client{Transport: f}),
 		WithBaseDelay(time.Millisecond),
 		WithLogger(slog.New(slog.DiscardHandler)),
 	}
-	c, err := New(fakeBase, testKey, append(base, opts...)...)
+	c, err := New(fakeBase, key, append(base, opts...)...)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

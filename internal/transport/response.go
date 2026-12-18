@@ -14,6 +14,7 @@ import (
 
 	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/arrapi/v4/internal/decodehook"
+	"github.com/cplieger/arrapi/v4/internal/grabfail"
 	"github.com/cplieger/arrapi/v4/internal/statushook"
 	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/textsafe"
@@ -31,22 +32,57 @@ const (
 // ServerTextBytes bounds every presented copy of a server string.
 const ServerTextBytes = 64
 
+// captureMode says what capture decides on a failure answer beyond its error.
+type captureMode int
+
+const (
+	capturePlain  captureMode = iota // every answer of every call but a grab
+	captureGrab                      // a grab's own answer: classified and masked
+	captureNested                    // a grab's failure answer inside a *arrapi.ServerChangedError: masked, never classified
+)
+
+// captured is a failure answer as capture read it: the public error, and the facts
+// and raw text read before presentation.
+type captured struct {
+	err        *arrapi.StatusError
+	raw        string // the body as read, at most the read window
+	whole      bool   // raw is the whole body: read without error and within the window
+	retryAfter time.Duration
+	grab       arrapi.GrabReason
+}
+
 // capture reads a failure's body into the *arrapi.StatusError the caller receives.
-// resp nil is a redirect net/http discarded, which leaves no body.
-func (c *Client) capture(code int, resp *http.Response, path string, attributed bool) *arrapi.StatusError {
-	e := &arrapi.StatusError{Code: code, Path: path, Attributed: attributed}
+// Every decision reads the raw answer: a grab's refusal reason from its raw message
+// when its raw body is at most maxErrorBodyBytes, a fixed budget whatever the key or
+// the display cut, and a grab's masking, which runs on the raw text before Message
+// and Body are presented. resp nil is a redirect net/http discarded, which leaves no
+// body; end's header still carries its Retry-After.
+func (c *Client) capture(mode captureMode, end End, resp *http.Response, path string, attributed bool) captured {
+	got := captured{err: &arrapi.StatusError{Code: end.Code, Path: path, Attributed: attributed}}
+	got.retryAfter = clampWait(httpclient.ParseRetryAfter(end.Header.Get("Retry-After")))
+	statushook.SetRetryAfter(got.err, got.retryAfter)
 	if resp == nil {
-		return e
+		return got
 	}
-	if raw, lost, err := c.readErrorWindow(resp.Body); err == nil {
-		body, cut := c.redactErrorBody(raw, lost)
-		e.Body = body
-		if !cut {
-			e.Message = c.message(raw)
-		}
+	raw, lost, err := c.readErrorWindow(resp.Body)
+	if err != nil {
+		return got
 	}
-	statushook.SetRetryAfter(e, httpclient.ParseRetryAfter(resp.Header.Get("Retry-After")))
-	return e
+	got.raw, got.whole = raw, !lost
+	message := rawMessage(raw)
+	if mode == captureGrab && !lost && len(raw) <= maxErrorBodyBytes {
+		got.grab = grabfail.Reason(end.Code, strings.TrimSpace(message))
+	}
+	if mode != capturePlain {
+		key := c.key.Reveal()
+		raw, message = grabfail.MaskBody(raw, key), grabfail.MaskText(message, key)
+	}
+	body, cut := c.redactErrorBody(strings.TrimSpace(raw), lost)
+	got.err.Body = body
+	if !cut && message != "" {
+		got.err.Message = c.Present(message, maxMessageBytes)
+	}
+	return got
 }
 
 // readErrorWindow reads an error body, closing it, through a window longer than the
@@ -63,7 +99,7 @@ func (c *Client) readErrorWindow(body io.ReadCloser) (raw string, lost bool, err
 	if lost {
 		data = data[:window]
 	}
-	return strings.TrimSpace(string(data)), lost, nil
+	return string(data), lost, nil
 }
 
 // redactErrorBody sanitizes, redacts, then caps raw error text, keeping its line
@@ -85,9 +121,9 @@ type ErrorDoc struct {
 	Title   json.RawMessage `json:"title"`
 }
 
-// message is the server's one-line message from the raw, uncut error text: its
-// message, else its title, presented.
-func (c *Client) message(raw string) string {
+// rawMessage is the server's one-line message from the raw, uncut error text: its
+// message, else its title, unpresented; "" when neither holds text.
+func rawMessage(raw string) string {
 	var doc ErrorDoc
 	if json.Unmarshal([]byte(raw), &doc) != nil {
 		return ""
@@ -95,7 +131,7 @@ func (c *Client) message(raw string) string {
 	for _, field := range []json.RawMessage{doc.Message, doc.Title} {
 		var text string
 		if json.Unmarshal(field, &text) == nil && strings.TrimSpace(text) != "" {
-			return c.Present(text, maxMessageBytes)
+			return text
 		}
 	}
 	return ""
@@ -103,32 +139,35 @@ func (c *Client) message(raw string) string {
 
 // readInto reads at most a.limit bytes of the accepted answer resp and decodes it into
 // a.out. An over-cap body is rejected, never decoded cut. A failed read is returned as
-// the raw error for the caller to judge as a transport outcome.
-func (c *Client) readInto(a *attempt, resp *http.Response) (readErr, err error) {
+// the raw error for the caller to judge as a transport outcome. cutJSON is the verdict
+// on the answer as sent: a JSON media type and JSON that does not parse.
+func (c *Client) readInto(a *attempt, resp *http.Response) (cutJSON bool, readErr, err error) {
 	if a.media != "" {
-		return c.readFile(a, resp)
+		readErr, err = c.readFile(a, resp)
+		return false, readErr, err
 	}
 	data, readErr, err := readLimited(a, resp)
 	if readErr != nil || err != nil {
-		return readErr, err
+		return false, readErr, err
 	}
 	// encoding/json sets a slice nil on null and leaves a struct as it was, so null
 	// would pass as an empty answer; no arr route answers 200 with it (ASP.NET Core
 	// answers a null result 204).
 	if string(bytes.Trim(data, " \t\r\n")) == "null" {
-		return nil, c.decodeFailure(a, resp, decodeFault{reason: "the answer is null"})
+		return false, nil, c.decodeFailure(a, resp, decodeFault{reason: "the answer is null"})
 	}
 	out := reflect.TypeOf(a.out)
 	if err := json.Unmarshal(data, a.out); err != nil {
-		return nil, c.decodeFailure(a, resp, newDecodeError(out, err))
+		_, syntax := errors.AsType[*json.SyntaxError](err)
+		return syntax && isJSONMediaType(resp.Header.Get("Content-Type")), nil, c.decodeFailure(a, resp, newDecodeError(out, err))
 	}
 	if field, i, found := nullItem(data, out); found {
-		return nil, c.decodeFailure(a, resp, decodeFault{field: field, reason: "item " + strconv.Itoa(i) + " is null"})
+		return false, nil, c.decodeFailure(a, resp, decodeFault{field: field, reason: "item " + strconv.Itoa(i) + " is null"})
 	}
 	if i, found := nullListItem(a.out); found {
-		return nil, c.decodeFailure(a, resp, decodeFault{reason: "list item " + strconv.Itoa(i) + " is null"})
+		return false, nil, c.decodeFailure(a, resp, decodeFault{reason: "list item " + strconv.Itoa(i) + " is null"})
 	}
-	return nil, nil
+	return false, nil, nil
 }
 
 // readLimited reads at most a.limit bytes of resp's body, mapping httpclient's
@@ -147,7 +186,9 @@ func readLimited(a *attempt, resp *http.Response) (data []byte, readErr, err err
 // readFile reads a file answer into a.out, a *[]byte, only when its media type is
 // a.media and it holds 1 to a.limit bytes; *a.out stays nil otherwise.
 func (c *Client) readFile(a *attempt, resp *http.Response) (readErr, err error) {
-	if mediaType, _, perr := mime.ParseMediaType(resp.Header.Get("Content-Type")); perr != nil || mediaType != a.media {
+	ct := resp.Header.Get("Content-Type")
+	mediaType, _, perr := mime.ParseMediaType(ct)
+	if _, ascii := mediaTypeOf(ct); !ascii || perr != nil || mediaType != a.media {
 		discardBody(resp)
 		return nil, c.decodeFailure(a, resp, decodeFault{reason: "the answer is not " + a.media})
 	}
@@ -183,7 +224,7 @@ func (c *Client) acceptCommand(a *attempt, resp *http.Response, sent Identity, p
 		discardBody(resp)
 		return
 	}
-	readErr, cause := c.readInto(a, resp)
+	_, readErr, cause := c.readInto(a, resp)
 	switch {
 	case readErr != nil:
 		cause = c.safeDoError(path, readErr)
@@ -223,12 +264,9 @@ type decodeFault struct {
 
 // decodeFailure builds the *arrapi.DecodeError of a's accepted answer resp. A cause
 // whose text still renders the key is dropped: a hand-set key can be short enough to
-// sit in a syntax error's fragment, or equal a declared name. So the cut-JSON verdict
-// reads the media type and the cause before presentation and that drop.
+// sit in a syntax error's fragment, or equal a declared name.
 func (c *Client) decodeFailure(a *attempt, resp *http.Response, f decodeFault) error {
-	mediaType, _, _ := strings.Cut(resp.Header.Get("Content-Type"), ";")
-	mediaType = strings.Trim(mediaType, " \t")
-	_, syntax := errors.AsType[*json.SyntaxError](f.cause)
+	mediaType, _ := mediaTypeOf(resp.Header.Get("Content-Type"))
 	cause := f.cause
 	if c.treeRendersKey(cause) {
 		cause = nil
@@ -241,14 +279,38 @@ func (c *Client) decodeFailure(a *attempt, resp *http.Response, f decodeFault) e
 		Field:       f.field,
 		Reason:      f.reason,
 		Status:      resp.StatusCode,
-		CutJSON:     syntax && isJSONMediaType(mediaType),
 	})
 }
 
-// isJSONMediaType matches a well-formed application/json or type/subtype+json (RFC
-// 6839), folding ASCII case only: mime.ParseMediaType also lowercases non-ASCII.
-func isJSONMediaType(mt string) bool {
-	if _, _, err := mime.ParseMediaType(mt); err != nil {
+// mediaTypeOf is the media type of the Content-Type value ct, its parameters and the
+// blanks around it dropped, and whether it is type "/" subtype with each an RFC 9110
+// token, ASCII only: mime.ParseMediaType lowercases non-ASCII, so "applİcation/json"
+// would read as "application/json".
+func mediaTypeOf(ct string) (mt string, ok bool) {
+	mt, _, _ = strings.Cut(ct, ";")
+	mt = strings.Trim(mt, " \t")
+	typ, sub, found := strings.Cut(mt, "/")
+	return mt, found && isToken(typ) && isToken(sub)
+}
+
+// isToken reports whether s is a non-empty run of RFC 9110 tchar.
+func isToken(s string) bool {
+	for i := range len(s) {
+		b := s[i]
+		alnum := 'a' <= b && b <= 'z' || 'A' <= b && b <= 'Z' || '0' <= b && b <= '9'
+		if !alnum && !strings.ContainsRune("!#$%&'*+-.^_`|~", rune(b)) {
+			return false
+		}
+	}
+	return s != ""
+}
+
+// isJSONMediaType matches the Content-Type value ct when its media type is
+// application/json or type/subtype+json (RFC 6839) with a subtype name before the
+// suffix, folding ASCII case only.
+func isJSONMediaType(ct string) bool {
+	mt, ok := mediaTypeOf(ct)
+	if !ok {
 		return false
 	}
 	if ASCIIEqualFold(mt, "application/json") {

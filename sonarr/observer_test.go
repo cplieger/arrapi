@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/go/httpclient/v2"
@@ -123,6 +124,42 @@ func TestObserverNumbersAttemptsPerArrapiCall(t *testing.T) {
 	// A succeeded attempt carries no status, as httpclient.Do's own does.
 	if a := arr.attempts[3]; a.Status != 0 || a.Err != nil || a.Wait != 0 {
 		t.Errorf("the read's second attempt = %+v, want no status, no error and no wait", a)
+	}
+}
+
+// hintedKeyErr is a caller transport's error that renders the client's key, says it
+// is worth another attempt and asks for a wait.
+type hintedKeyErr struct{ wait time.Duration }
+
+func (hintedKeyErr) Error() string                   { return "upstream refused key " + testKeyText }
+func (hintedKeyErr) IsTransient() bool               { return true }
+func (e hintedKeyErr) RetryAfterHint() time.Duration { return e.wait }
+
+// TestObserverReadsTheRawFailure pins, through a public read, that a transport error
+// rendering the key is still retried after the wait it asked for, and that the
+// observer reports that wait, no status and the redacted error.
+func TestObserverReadsTheRawFailure(t *testing.T) {
+	const wait = 50 * time.Millisecond
+	f := newFake().sonarr4(v4)
+	f.on(v4Series, func(http.ResponseWriter, *http.Request) error { return hintedKeyErr{wait} }, ans(200, v4, v4SeriesList))
+	w := &watcher{}
+	c := newClient(t, f, WithObserver(w.observer()))
+	start := time.Now()
+	got, err := c.Series(t.Context())
+	if err != nil {
+		t.Fatalf("Series: %v", err)
+	}
+	wantTitle(t, got, "Sonarr Four Show")
+	wantRequests(t, f, join(detectV4, []string{v4Series, v4Series})...)
+	if took := time.Since(start); took < wait {
+		t.Errorf("the call took %v, want at least the %v the error asked for", took, wait)
+	}
+	a := w.attempts[2]
+	if a.RetryAfter != wait || a.Wait != wait || a.Status != 0 {
+		t.Errorf("the read's first attempt: RetryAfter %v Wait %v Status %d, want %v, %v and 0", a.RetryAfter, a.Wait, a.Status, wait, wait)
+	}
+	if a.Err == nil || strings.Contains(a.Err.Error(), testKeyText) {
+		t.Errorf("the read's first attempt Err = %v, want the redacted failure", a.Err)
 	}
 }
 

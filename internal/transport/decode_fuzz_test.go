@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/go/masked"
@@ -55,7 +56,7 @@ func FuzzDecodeErrorTextIsArrapis(f *testing.F) {
 	f.Fuzz(func(t *testing.T, body []byte, pick uint8) {
 		ct := decodeContentTypes[int(pick)%len(decodeContentTypes)]
 		var out []decodeProbe
-		_, err := decodeBody(c, body, ct.header, &out)
+		_, _, err := decodeBody(c, body, ct.header, &out)
 		if err == nil {
 			return
 		}
@@ -84,6 +85,7 @@ func FuzzGetFileContentType(f *testing.F) {
 		"image/jpeg\r\nX-Injected: 1",
 		"image/" + strings.Repeat("j", 200),
 		"\x1b[31mimage/jpeg",
+		"\u0130mage/jpeg",
 	} {
 		f.Add(seed)
 	}
@@ -101,12 +103,15 @@ func FuzzGetFileContentType(f *testing.F) {
 			Body:          io.NopCloser(strings.NewReader("\xff\xd8\xff")),
 			ContentLength: -1,
 		}
-		readErr, err := c.readInto(a, resp)
+		_, readErr, err := c.readInto(a, resp)
 		if readErr != nil {
 			t.Fatalf("readInto: read error %v", readErr)
 		}
+		// The raw type must be ASCII: mime.ParseMediaType folds U+0130 to "i".
 		mt, _, perr := mime.ParseMediaType(header)
-		if want := perr == nil && mt == "image/jpeg"; (err == nil) != want {
+		raw, _, _ := strings.Cut(header, ";")
+		ascii := !strings.ContainsFunc(raw, func(r rune) bool { return r > unicode.MaxASCII })
+		if want := perr == nil && mt == "image/jpeg" && ascii; (err == nil) != want {
 			t.Fatalf("Content-Type %q: accepted %v, want %v (err %v)", header, err == nil, want, err)
 		}
 		if err == nil {

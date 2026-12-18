@@ -83,7 +83,7 @@ func (e sonarrV5APIv5) releases(ctx context.Context, d *transport.Detection, q r
 }
 
 func (e sonarrV5APIv5) grab(ctx context.Context, d *transport.Detection, g releaseGrab) transport.Result {
-	return e.t.Post(ctx, d, sonarrV5Prefix+"/release", g)
+	return e.t.PostGrab(ctx, d, sonarrV5Prefix+"/release", g)
 }
 
 func (e sonarrV5APIv5) rescan(ctx context.Context, d *transport.Detection, seriesID int) transport.Result {

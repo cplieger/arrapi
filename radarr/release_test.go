@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/go/masked"
 )
 
 // linkSecret is the value every downloadUrl and magnetUrl of the built release fixture
@@ -253,6 +254,45 @@ func TestGrabRefusalIsClassifiedByTheArrsSentence(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A refusal is classified from its raw sentence and masked on the raw text, so a key
+// that is a word of the sentence or of the scheme changes neither.
+func TestGrabDecidesOnTheRawAnswer(t *testing.T) {
+	const passkey = "PASSKEY0451"
+	for name, tc := range map[string]struct {
+		key, body, message string
+		code               int
+		want               arrapi.GrabReason
+	}{
+		"a key that is a word of the cache miss": {
+			"cache", `{"message":"Couldn't find requested release in cache, try searching again"}`,
+			"Couldn't find requested release in [redacted], try searching again", 404, arrapi.GrabNotCached,
+		},
+		"a key that is the scheme": {
+			"magnet", `{"message":"Getting release from indexer failed: '\u006dagnet:?tr=` + passkey + `'"}`,
+			"Getting release from indexer failed: '[***]", 409, arrapi.GrabUnavailable,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake().radarr(vRadarr)
+			c := newClientKey(t, f, masked.NewSecret(tc.key))
+			f.on(releaseGrabs, ans(tc.code, vRadarr, tc.body))
+			err := c.Grab(t.Context(), "g-1", 3)
+			se := wantStatus(t, err, tc.code)
+			if ge, ok := errors.AsType[*arrapi.GrabError](err); !ok || ge.Reason != tc.want || ge.Err != se {
+				t.Errorf("err = %v, want a *arrapi.GrabError with reason %d over the refusal", err, tc.want)
+			}
+			if se.Message != tc.message {
+				t.Errorf("Message = %q, want %q", se.Message, tc.message)
+			}
+			for _, text := range []string{se.Message, se.Body} {
+				if strings.Contains(text, passkey) || strings.Contains(text, tc.key) {
+					t.Errorf("%q holds the passkey or the key", text)
+				}
+			}
+		})
 	}
 }
 

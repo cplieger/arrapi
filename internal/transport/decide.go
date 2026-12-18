@@ -2,6 +2,7 @@ package transport
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/cplieger/go/httpclient/v2"
 )
@@ -23,7 +24,7 @@ type End struct {
 	Header    http.Header // EndAnswer: the answer's header
 	Kind      endKind
 	Code      int  // EndAnswer: the answer's status
-	Transient bool // EndTransport: httpclient.IsTransient of the safe error
+	Transient bool // EndTransport: httpclient.IsTransient of the error as the attempt met it, marked when its own bound expired
 	HopFailed bool // EndTransport: a header-less 301, 302, 303, 307 or 308 whose hop failed marked the detection stale; never set for an unanchored probe
 	Unsent    bool // EndNotSent, EndTransport: no request byte of the attempt was written
 }
@@ -40,7 +41,7 @@ const (
 )
 
 // Verdict is what an attempt's outcome means for its call.
-type Verdict int
+type Verdict uint8
 
 // The verdicts.
 const (
@@ -56,7 +57,7 @@ const (
 )
 
 // Next is the attempt loop's step after one attempt, before the call's budget applies.
-type Next int
+type Next uint8
 
 // The steps.
 const (
@@ -68,14 +69,20 @@ const (
 // Result is one attempt's outcome. Err is the public error: nil on Accept and Absent,
 // except an accepted body over its cap or one that does not decode. Sent is what the
 // call's retry budget charges, and is no proof that a request byte was written:
-// End.Unsent is that proof.
+// End.Unsent is that proof. Status, RetryAfter, Cause and CutJSON are read from the
+// answer or the error as the attempt met them, before any presentation: arrapi
+// decides on them, never on Err.
 type Result struct {
-	Err      error
-	Path     string // the attempt's path as its errors carry it
-	Verdict  Verdict
-	Next     Next
-	Sent     bool   // the call's retry budget charges this attempt; false when arrapi refused it before, or could not build its request
-	SelfMark uint64 // the epoch the attempt's own header-less answer stored at its admitted epoch; 0 otherwise
+	Err        error
+	Path       string        // the attempt's path as its errors carry it
+	SelfMark   uint64        // the epoch the attempt's own header-less answer stored at its admitted epoch; 0 otherwise
+	Status     int           // the status of the failure answer the attempt ended on, the one inside a version change included; 0 otherwise
+	RetryAfter time.Duration // the wait the attempt asked for, clamped to [0, httpclient.RetryAfterCap]: a failure answer's Retry-After, or a transport, body-read or redirect-refusal error's RetryAfterHint; 0 when none
+	Verdict    Verdict
+	Next       Next
+	Cause      httpclient.Cause // httpclient.CauseOf of the attempt's transport or body-read error; CauseUnknown otherwise
+	Sent       bool             // the call's retry budget charges this attempt; false when arrapi refused it before, or could not build its request
+	CutJSON    bool             // an accepted answer whose media type, as sent, is JSON and whose JSON, as sent, does not parse
 }
 
 // Decide judges how one attempt ended, as transport selected it (an answer net/http

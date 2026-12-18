@@ -152,6 +152,46 @@ func TestDetectRefusesAnnouncedAPIv5Blocked(t *testing.T) {
 	wantRequests(t, f, "GET /api", "GET /api/v5/system/status")
 }
 
+// TestDetectV5UnreachableClaimsFromThePath pins that an unreachable Sonarr 5's claim
+// follows the status path that answered 404, never the presented Current a key can
+// redact, and that a wrong application keeps its true generic line under a key that
+// redacts App; each check still names the same fix.
+func TestDetectV5UnreachableClaimsFromThePath(t *testing.T) {
+	for name, tc := range map[string]struct {
+		key, current, wantCurrent, want string
+	}{
+		"a key that is the announced generation":          {"v5", "v5", "[redacted]", "the server announces API v5 but /api/v5/system/status answers 404: let /api/v5 through the reverse proxy"},
+		"an announced generation arrapi does not declare": {testKeyText, "v6", "v6", "the server announces an API generation arrapi does not declare, and its status path answers 404"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake()
+			serveSonarr5(f, v5)
+			f.on("GET /api", ans(200, v5, apiBody(tc.current, "v3")))
+			f.on("GET /api/"+tc.current+"/system/status", ans(404, "", "blocked"))
+			_, err := run(t, newClientKey(t, f, masked.NewSecret(tc.key), transport.Config{}), arrapi.AppSonarr)
+			e := wantUnsupported(t, err, arrapi.ReasonV5Unreachable)
+			if e.Current != tc.wantCurrent || !strings.HasSuffix(e.Error(), tc.want) || strings.Contains(e.Error(), "/api/v3") {
+				t.Errorf("Current %q, Error() %q; want %q and the claim %q", e.Current, e.Error(), tc.wantCurrent, tc.want)
+			}
+			if ce, ok := errors.AsType[*arrapi.CheckError](CheckFailure(t.Context(), err)); !ok || ce.Reason != arrapi.CheckUnsupported {
+				t.Errorf("CheckFailure = %v, want CheckUnsupported", ce)
+			}
+		})
+	}
+	t.Run("a key that is the other application's name", func(t *testing.T) {
+		f := newFake()
+		serveRadarr(f, v5)
+		_, err := run(t, newClientKey(t, f, masked.NewSecret("Radarr"), transport.Config{}), arrapi.AppSonarr)
+		e := wantUnsupported(t, err, arrapi.ReasonWrongApp)
+		if e.App != "[redacted]" || e.Error() != "arrapi: the URL does not answer as Sonarr" {
+			t.Errorf("App %q, Error() %q; want App redacted and the generic wrong-app line", e.App, e.Error())
+		}
+		if ce, ok := errors.AsType[*arrapi.CheckError](CheckFailure(t.Context(), err)); !ok || ce.Reason != arrapi.CheckWrongApp {
+			t.Errorf("CheckFailure = %v, want CheckWrongApp", ce)
+		}
+	})
+}
+
 func TestDetectProxyHidesAPI(t *testing.T) {
 	hidden := map[string]step{
 		"404 without the header":           ans(404, "", "not found"),

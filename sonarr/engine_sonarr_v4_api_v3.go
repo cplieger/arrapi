@@ -74,7 +74,7 @@ func (e sonarrV4APIv3) releases(ctx context.Context, d *transport.Detection, q r
 }
 
 func (e sonarrV4APIv3) grab(ctx context.Context, d *transport.Detection, g releaseGrab) transport.Result {
-	return e.t.Post(ctx, d, sonarrV4Prefix+"/release", g)
+	return e.t.PostGrab(ctx, d, sonarrV4Prefix+"/release", g)
 }
 
 func (e sonarrV4APIv3) rescan(ctx context.Context, d *transport.Detection, seriesID int) transport.Result {

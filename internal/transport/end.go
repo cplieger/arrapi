@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"strings"
+	"time"
 
 	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/go/httpclient/v2"
@@ -26,13 +27,15 @@ type attempt struct {
 	out    any
 	det    *Detection
 	run    *ProbeRun
-	path   string // with its query
-	shown  string // the path every error and the State carry, without the query
+	kept   *ErrorBody // ProbeError's: the raw bytes of the failure answer; nil for every other call
+	path   string     // with its query
+	shown  string     // the path every error and the State carry, without the query
 	method string
 	media  string // a file read's media type; "" for a JSON body
 	body   []byte
 	limit  int64
 	call   Call
+	grab   bool // a grab: its own failure answer is classified, and every failure answer of it masked
 }
 
 // Probe sends one detection GET of path for run r and decodes a 1 MiB answer into out
@@ -41,6 +44,23 @@ type attempt struct {
 // server's token, so the caller passes a shown path that holds none.
 func (c *Client) Probe(ctx context.Context, r *ProbeRun, path, shown string, out any) (Meta, Result) {
 	return c.send(ctx, &attempt{call: CallProbe, run: r, path: path, shown: stripQuery(shown), method: http.MethodGet, limit: MaxObjectBytes, out: out})
+}
+
+// ErrorBody is the raw body of the failure answer ProbeError met.
+type ErrorBody struct {
+	Raw   []byte // as read, at most the error window; nil when the read failed
+	Whole bool   // Raw is the whole body: false for a body past the window or a failed read
+}
+
+// ProbeError is Probe of a path the caller expects a failure answer to, reading a
+// success into a value it drops, that also returns the failure answer's raw body. The
+// raw bytes are server text, never presented: they can hold the client's key and
+// anything else the server wrote, so a caller that keeps them redacts them itself.
+func (c *Client) ProbeError(ctx context.Context, r *ProbeRun, path string) (Meta, Result, ErrorBody) {
+	var body ErrorBody
+	var discard json.RawMessage
+	meta, res := c.send(ctx, &attempt{call: CallProbe, run: r, path: path, shown: stripQuery(path), method: http.MethodGet, limit: MaxObjectBytes, out: &discard, kept: &body})
+	return meta, res, body
 }
 
 // GetJSON sends one attempt and decodes into out only when Decide accepts it; on any other verdict out is left untouched.
@@ -76,7 +96,16 @@ func (c *Client) GetFile(ctx context.Context, d *Detection, path string, limit i
 // Post sends one command attempt with body as JSON, through the client that follows no
 // redirect; any 2xx Decide attributes is its success, and its body is not decoded.
 func (c *Client) Post(ctx context.Context, d *Detection, path string, body any) Result {
-	return c.post(ctx, d, path, body, nil)
+	return c.post(ctx, d, path, body, nil, false)
+}
+
+// PostGrab is Post for a grab. Its own failure answer is a *arrapi.GrabError when its
+// status and raw message are an arr's refusal of a grab (grabfail.Reason), and a
+// *arrapi.StatusError otherwise; the Message and Body of every failure answer it
+// gets, the one inside a *arrapi.ServerChangedError included, are masked from their
+// first magnet link to their end (grabfail.MaskText, grabfail.MaskBody).
+func (c *Client) PostGrab(ctx context.Context, d *Detection, path string, body any) Result {
+	return c.post(ctx, d, path, body, nil, true)
 }
 
 // CommandAnswer is the one member PostCommand decodes from a command resource.
@@ -91,7 +120,7 @@ type CommandAnswer struct {
 // Every other verdict gives id 0 and its Result, as Post does.
 func (c *Client) PostCommand(ctx context.Context, d *Detection, path string, body any) (int, Result) {
 	var answer CommandAnswer
-	r := c.post(ctx, d, path, body, &answer)
+	r := c.post(ctx, d, path, body, &answer, false)
 	if r.Verdict != VerdictAccept {
 		return 0, r
 	}
@@ -99,12 +128,12 @@ func (c *Client) PostCommand(ctx context.Context, d *Detection, path string, bod
 }
 
 // post sends a command; answer nil discards the accepted answer unread.
-func (c *Client) post(ctx context.Context, d *Detection, path string, body any, answer *CommandAnswer) Result {
+func (c *Client) post(ctx context.Context, d *Detection, path string, body any, answer *CommandAnswer, grab bool) Result {
 	data, err := json.Marshal(body)
 	if err != nil {
 		return Result{Err: fmt.Errorf("arrapi: encode %s: %w", stripQuery(path), err), Path: stripQuery(path), Verdict: VerdictTransport, Next: NextDone}
 	}
-	a := &attempt{call: CallMutation, det: d, path: path, shown: stripQuery(path), method: http.MethodPost, body: data}
+	a := &attempt{call: CallMutation, det: d, path: path, shown: stripQuery(path), method: http.MethodPost, body: data, grab: grab}
 	if answer != nil {
 		a.out, a.limit = answer, MaxObjectBytes
 	}
@@ -148,7 +177,7 @@ func (c *Client) send(ctx context.Context, a *attempt) (Meta, Result) {
 	}
 
 	resp, doErr := client.Do(req) //nolint:bodyclose // every verdict arm below reads, captures or discards it
-	end, resp, endErr := c.endAttempt(ctx, actx, t, resp, doErr)
+	end, resp, f := c.endAttempt(ctx, actx, t, resp, doErr)
 	var meta Meta
 	if end.Kind == EndAnswer {
 		meta.AppVersion, meta.Major, _ = ParseAppVersion(end.Header)
@@ -162,19 +191,19 @@ func (c *Client) send(ctx context.Context, a *attempt) (Meta, Result) {
 			c.acceptCommand(a, resp, sent, t.path)
 			break
 		}
-		readErr, err := c.readInto(a, resp)
+		cutJSON, readErr, err := c.readInto(a, resp)
 		if readErr != nil {
-			safe := markAttemptTimeout(ctx, actx, c.safeDoError(t.path, readErr))
-			r.Verdict, r.Next = Decide(sent, a.call, End{Kind: EndTransport, Transient: transient(ctx, safe)})
-			err = safe
+			read := c.fail(ctx, actx, t.path, readErr)
+			r.Verdict, r.Next = Decide(sent, a.call, End{Kind: EndTransport, Transient: read.transient})
+			err, r.Cause, r.RetryAfter = read.err, read.cause, read.retryAfter
 		}
-		r.Err = err
+		r.Err, r.CutJSON = err, cutJSON
 	case VerdictAbsent:
 		discardBody(resp)
 	case VerdictStatus, VerdictUnidentified:
-		r.Err = c.answerErr(a, verdict, end, resp, t.path)
+		c.answerErr(a, verdict, end, resp, &r)
 	case VerdictChanged:
-		r.Err = c.changed(sent, end, resp, t.path, isSuccess(a.call, end.Code))
+		c.changedErr(a, sent, end, resp, &r)
 	case VerdictNoHeader:
 		discardBody(resp)
 		r.Err = noHeader(sent, t.path)
@@ -182,11 +211,11 @@ func (c *Client) send(ctx context.Context, a *attempt) (Meta, Result) {
 		discardBody(resp)
 		cause := error(noHeader(sent, t.path))
 		if _, _, ok := ParseAppVersion(end.Header); ok {
-			cause = c.changed(sent, end, nil, t.path, true)
+			cause = c.changed(sent, end, t.path)
 		}
 		r.Err = fmt.Errorf("%w: %w", arrapi.ErrCommandOutcomeUnknown, cause)
 	case VerdictRefused, VerdictTransport:
-		r.Err = commandScoped(a.call, end.Unsent, endErr)
+		r.Err, r.Cause, r.RetryAfter = commandScoped(a.call, end.Unsent, f.err), f.cause, f.retryAfter
 	}
 	return meta, r
 }
@@ -206,15 +235,27 @@ func commandScoped(call Call, unsent bool, cause error) error {
 	return fmt.Errorf("%w: %w", arrapi.ErrCommandOutcomeUnknown, cause)
 }
 
-// answerErr is a non-success answer's *arrapi.StatusError. A command's header-less 502
-// or 504 carries it under ErrCommandOutcomeUnknown, because an intermediary writes
-// those about an exchange it may have forwarded (RFC 9110 15.6.3 and 15.6.5).
-func (c *Client) answerErr(a *attempt, verdict Verdict, end End, resp *http.Response, path string) error {
-	err := c.capture(end.Code, resp, path, attributed(verdict, a.call))
-	if verdict == VerdictUnidentified && gatewayAnswer(end.Code) {
-		return commandScoped(a.call, false, err)
+// answerErr sets r's error to a non-success answer's *arrapi.StatusError, under a
+// *arrapi.GrabError when a grab's answer is the arr's refusal, and r's facts to the
+// answer's. A command's header-less 502 or 504 carries it under
+// ErrCommandOutcomeUnknown, because an intermediary writes those about an exchange it
+// may have forwarded (RFC 9110 15.6.3 and 15.6.5).
+func (c *Client) answerErr(a *attempt, verdict Verdict, end End, resp *http.Response, r *Result) {
+	mode := capturePlain
+	if a.grab {
+		mode = captureGrab
 	}
-	return err
+	got := c.capture(mode, end, resp, r.Path, attributed(verdict, a.call))
+	if a.kept != nil {
+		*a.kept = ErrorBody{Raw: []byte(got.raw), Whole: got.whole}
+	}
+	r.Err, r.Status, r.RetryAfter = got.err, end.Code, got.retryAfter
+	if got.grab != 0 {
+		r.Err = &arrapi.GrabError{Err: got.err, Reason: got.grab}
+	}
+	if verdict == VerdictUnidentified && gatewayAnswer(end.Code) {
+		r.Err = commandScoped(a.call, false, r.Err)
+	}
 }
 
 // gatewayAnswer reports whether code is an intermediary's own answer.
@@ -222,21 +263,37 @@ func gatewayAnswer(code int) bool {
 	return code == http.StatusBadGateway || code == http.StatusGatewayTimeout
 }
 
-// changed builds the error of an answer from another server version: a failure is
-// captured into Status, a success's body drained. resp nil leaves no body.
-func (c *Client) changed(sent Identity, end End, resp *http.Response, path string, success bool) *arrapi.ServerChangedError {
+// changedErr sets r's error to the error of an answer from another server version: a
+// failure is captured into its Status (masked for a grab, never classified) and r's
+// facts, a success's body drained. resp nil leaves no body.
+func (c *Client) changedErr(a *attempt, sent Identity, end End, resp *http.Response, r *Result) {
+	e := c.changed(sent, end, r.Path)
+	r.Err = e
+	switch {
+	case !isSuccess(a.call, end.Code):
+		mode := capturePlain
+		if a.grab {
+			mode = captureNested
+		}
+		got := c.capture(mode, end, resp, r.Path, false)
+		e.Status, r.Status, r.RetryAfter = got.err, end.Code, got.retryAfter
+	case resp != nil:
+		discardBody(resp)
+	}
+}
+
+// changed is the error of an answer from another server version, with no Status. To
+// is set only when the raw version differs from the one sent: both are presented, so
+// two versions can render alike.
+func (c *Client) changed(sent Identity, end End, path string) *arrapi.ServerChangedError {
 	v, _, _ := ParseAppVersion(end.Header)
 	e := &arrapi.ServerChangedError{
 		Origin: c.origin,
 		Path:   path,
 		From:   c.Present(sent.AppVersion, ServerTextBytes),
-		To:     c.Present(v, ServerTextBytes),
 	}
-	switch {
-	case !success:
-		e.Status = c.capture(end.Code, resp, path, false)
-	case resp != nil:
-		discardBody(resp)
+	if v != sent.AppVersion {
+		e.To = c.Present(v, ServerTextBytes)
 	}
 	return e
 }
@@ -265,35 +322,37 @@ func (t *tag) heldSelfMark() uint64 {
 // attempt ended on was its last answer, so it marks the detection stale as the
 // observer marks a header-less answer, except for an unanchored run, whose arms
 // judge its answers.
-func (c *Client) endAttempt(ctx, actx context.Context, t *tag, resp *http.Response, err error) (End, *http.Response, error) {
+func (c *Client) endAttempt(ctx, actx context.Context, t *tag, resp *http.Response, err error) (End, *http.Response, failure) {
 	if err == nil {
 		if isFollowable(resp.StatusCode) {
 			c.markRecorded(t)
 		}
-		return End{Kind: EndAnswer, Code: resp.StatusCode, Header: resp.Header}, resp, nil
+		return End{Kind: EndAnswer, Code: resp.StatusCode, Header: resp.Header}, resp, failure{}
 	}
 	if ns, ok := errors.AsType[*notSentError](err); ok {
-		return End{Kind: EndNotSent, Unsent: t.unsent()}, nil, ns.err
+		return End{Kind: EndNotSent, Unsent: t.unsent()}, nil, failure{err: ns.err}
 	}
-	safe := c.safeDoError(t.path, err)
 	switch {
 	case resp != nil:
 		// net/http returns the closed 3xx with the policy's refusal, which is never
 		// worth sending again.
 		c.markRecorded(t)
-		return End{Kind: EndTransport, Unsent: t.unsent()}, nil, safe
+		reduced := httpclient.LogSafeError(err)
+		return End{Kind: EndTransport, Unsent: t.unsent()}, nil, failure{
+			cause: httpclient.CauseOf(reduced), retryAfter: retryAfterOf(reduced), err: c.safeDoError(t.path, err),
+		}
 	case t.rec != nil && !t.rec.forwarded:
 		// net/http could not parse Location and discarded the redirect before the
 		// policy saw it: the recorded 3xx is the answer.
 		c.markRecorded(t)
-		return End{Kind: EndAnswer, Code: t.rec.code, Header: t.rec.header}, nil, nil
+		return End{Kind: EndAnswer, Code: t.rec.code, Header: t.rec.header}, nil, failure{}
 	}
-	marked := markAttemptTimeout(ctx, actx, safe)
-	end := End{Kind: EndTransport, Transient: transient(ctx, marked), Unsent: t.unsent()}
+	f := c.fail(ctx, actx, t.path, err)
+	end := End{Kind: EndTransport, Transient: f.transient, Unsent: t.unsent()}
 	if t.rec != nil && c.markRecorded(t) {
 		end.HopFailed = true
 	}
-	return end, nil, marked
+	return end, nil, f
 }
 
 // markRecorded marks the detection stale for a header-less recorded 3xx and reports
@@ -309,17 +368,49 @@ func (c *Client) markRecorded(t *tag) bool {
 	return true
 }
 
-// markAttemptTimeout marks an expiry of the per-attempt bound under a live caller
-// context, which httpclient cannot tell from the caller's own deadline.
-func markAttemptTimeout(ctx, actx context.Context, err error) error {
-	if actx.Err() != nil && ctx.Err() == nil {
-		return httpclient.AttemptTimeout(err)
-	}
-	return err
+// failure is a transport or body-read error as it leaves transport, made safe, and
+// its facts, read from the error as the attempt met it.
+type failure struct {
+	err        error
+	retryAfter time.Duration
+	cause      httpclient.Cause
+	transient  bool
 }
 
-// transient is httpclient's verdict on a marked error, except that once the caller's
-// context has ended no error is transient, whatever it surfaced as.
-func transient(ctx context.Context, marked error) bool {
-	return ctx.Err() == nil && httpclient.IsTransient(marked)
+// fail reads the facts of raw, a Do or body-read error, then makes it safe. The facts
+// read raw with only each *url.Error replaced by its cause (httpclient.LogSafeError),
+// as the safe error starts: a *url.Error's own Timeout reads only its direct cause, so
+// it would hide a timeout a caller's wrapper holds. One decision marks an expiry of the
+// per-attempt bound under a live caller context, which httpclient cannot tell from the
+// caller's own deadline, on both; once the caller's context has ended no error is
+// transient, whatever it surfaced as.
+func (c *Client) fail(ctx, actx context.Context, path string, raw error) failure {
+	mark := func(err error) error { return err }
+	if actx.Err() != nil && ctx.Err() == nil {
+		mark = httpclient.AttemptTimeout
+	}
+	reduced := mark(httpclient.LogSafeError(raw))
+	f := failure{
+		cause:      httpclient.CauseOf(reduced),
+		retryAfter: retryAfterOf(reduced),
+		transient:  ctx.Err() == nil && httpclient.IsTransient(reduced),
+	}
+	f.err = mark(c.safeDoError(path, raw))
+	return f
+}
+
+// retryAfterOf is the RetryAfterHint err carries, clamped to [0,
+// httpclient.RetryAfterCap]; 0 when it carries none.
+func retryAfterOf(err error) time.Duration {
+	h, ok := errors.AsType[httpclient.RetryAfterHint](err)
+	if !ok {
+		return 0
+	}
+	return clampWait(h.RetryAfterHint())
+}
+
+// clampWait bounds a wait an answer or an error asked for to [0,
+// httpclient.RetryAfterCap].
+func clampWait(d time.Duration) time.Duration {
+	return min(max(d, 0), httpclient.RetryAfterCap)
 }

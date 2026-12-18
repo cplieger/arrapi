@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/go/masked"
 )
 
 // linkSecret is the value every downloadUrl and magnetUrl of the built release fixtures
@@ -363,6 +364,130 @@ func TestGrabRefusalMasksAMagnetLink(t *testing.T) {
 	}
 	if ge, ok := errors.AsType[*arrapi.GrabError](err); !ok || ge.Reason != arrapi.GrabUnavailable {
 		t.Errorf("err = %v, want a *arrapi.GrabError with reason GrabUnavailable", err)
+	}
+}
+
+// grabCase is one refused grab: the client's key, the answer, and what the error must
+// show. A refusal is classified from its raw sentence within the raw budget, whatever
+// the key or the display cut, and masked from its first magnet link on the raw text.
+type grabCase struct {
+	key, body, message string // message "-" is any presented Message
+	code               int
+	want               arrapi.GrabReason
+	banned             []string
+}
+
+const grabPasskey = "PASSKEY0451"
+
+// padded is a refusal body of exactly n bytes: msg, then a description of filler.
+func padded(msg string, n int) string {
+	head := `{"message":"` + msg + `","description":"`
+	return head + strings.Repeat("y", n-len(head)-2) + `"}`
+}
+
+func grabCases() map[string]grabCase {
+	const (
+		cacheMiss = "Couldn't find requested release in cache, try searching again"
+		indexer   = "Getting release from indexer failed"
+		generated = "k3y-9f2e"
+	)
+	link := "magnet:?xt=urn:btih:zz&tr=https%3A%2F%2Ftracker.example%2Fannounce%2F" + grabPasskey
+	quoted := indexer + ": Failed to parse magnetlink for episode 'Show S01E01': '"
+	long := "Unable to " + strings.Repeat("map ", 150) + "the release, will need to be manually provided"
+	bare := `{"message":"` + cacheMiss + `"}`
+	return map[string]grabCase{
+		"a key that is a word of the cache miss": {
+			key: "cache", code: 404, body: `{"message":"` + cacheMiss + `"}`, want: arrapi.GrabNotCached,
+			message: "Couldn't find requested release in [redacted], try searching again",
+		},
+		"a key that is a word of the indexer failure": {
+			key: "indexer", code: 409, body: `{"message":"` + indexer + `"}`, want: arrapi.GrabUnavailable,
+			message: "Getting release from [redacted] failed",
+		},
+		"a short key whose redaction grows the body past the display cap": {
+			key: "x", code: 404, body: `{"message":"` + cacheMiss + `","description":"` + strings.Repeat("x ", 7000) + `"}`,
+			want: arrapi.GrabNotCached, message: "",
+		},
+		"a raw body at the raw budget":          {key: generated, code: 404, body: padded(cacheMiss, 64<<10), want: arrapi.GrabNotCached, message: "-"},
+		"a raw body one byte over the budget":   {key: generated, code: 404, body: padded(cacheMiss, 64<<10+1), message: ""},
+		"a raw body over the budget by padding": {key: generated, code: 404, body: bare + strings.Repeat(" ", 64<<10+4-len(bare)), message: cacheMiss},
+		"an unmapped refusal past the msg cap":  {key: generated, code: 404, body: `{"message":"` + long + `"}`, want: arrapi.GrabUnmapped, message: "-"},
+		"a key that is the scheme": {
+			key: "magnet", code: 409, body: `{"message":"` + quoted + link + `'"}`, want: arrapi.GrabUnavailable,
+			message: "-", banned: []string{grabPasskey, "xt=urn"},
+		},
+		"a key the scheme ends inside": {
+			key: "premagnet", code: 409, body: `{"message":"` + indexer + `: premagnet:?tr=` + grabPasskey + `"}`, want: arrapi.GrabUnavailable,
+			message: indexer + ": [***]", banned: []string{grabPasskey, "pre[", "pre"},
+		},
+		"the scheme escaped in the body": {
+			key: generated, code: 409, body: `{"message":"` + quoted + `\u006dagnet\u003a?tr=` + grabPasskey + `'"}`, want: arrapi.GrabUnavailable,
+			message: quoted + "[***]", banned: []string{grabPasskey},
+		},
+		"an escaped backslash before u006d": {
+			key: generated, code: 409, body: `{"message":"` + indexer + `: \\u006dagnet:?tr=x then magnet:?tr=` + grabPasskey + `"}`,
+			want: arrapi.GrabUnavailable, message: indexer + `: \u006dagnet:?tr=x then [***]`, banned: []string{grabPasskey},
+		},
+	}
+}
+
+func TestGrabDecidesOnTheRawAnswer(t *testing.T) {
+	for engineName, eng := range sonarrEngines {
+		for name, tc := range grabCases() {
+			t.Run(engineName+" "+name, func(t *testing.T) {
+				f := eng.serve(newFake())
+				c := newClientKey(t, f, masked.NewSecret(tc.key))
+				f.on("POST "+eng.prefix+"/release", ans(tc.code, eng.version, tc.body))
+				err := c.Grab(t.Context(), "g-1", 3)
+				se := wantStatus(t, err, tc.code)
+				ge, ok := errors.AsType[*arrapi.GrabError](err)
+				switch {
+				case tc.want == 0 && ok:
+					t.Errorf("err = %v, want a plain *arrapi.StatusError", err)
+				case tc.want != 0 && (!ok || ge.Reason != tc.want || ge.Err != se):
+					t.Errorf("err = %v, want a *arrapi.GrabError with reason %d over the refusal", err, tc.want)
+				}
+				if tc.message != "-" && se.Message != tc.message {
+					t.Errorf("Message = %q, want %q", se.Message, tc.message)
+				}
+				// Error renders arrapi's own words, which a key that is a word of them
+				// spells; Message and Body are the server's text.
+				for _, text := range []string{err.Error(), se.Message, se.Body} {
+					for _, banned := range tc.banned {
+						if strings.Contains(text, banned) {
+							t.Errorf("%.120q holds %q", text, banned)
+						}
+					}
+				}
+				for _, text := range []string{se.Message, se.Body} {
+					if strings.Contains(text, tc.key) {
+						t.Errorf("%.120q holds the key", text)
+					}
+				}
+			})
+		}
+	}
+}
+
+// A grab answered by another server version is masked in both representations and
+// never classified, and its Status stays the concrete *arrapi.StatusError.
+func TestGrabRefusalFromAnotherVersionIsMasked(t *testing.T) {
+	f := newFake().sonarr5(v5)
+	c := newClient(t, f)
+	msg := "Getting release from indexer failed: 'magnet:?tr=" + grabPasskey + "'"
+	f.on("POST "+sonarrV5Prefix+"/release", ans(409, "5.0.0.9999", `{"message":"Getting release from indexer failed: \u0027\u006dagnet:?tr=`+grabPasskey+`\u0027","title":"`+msg+`"}`))
+	err := c.Grab(t.Context(), "g-1", 3)
+	e := wantChanged(t, err)
+	if e.Status == nil || e.Status.Code != 409 {
+		t.Fatalf("Status = %#v, want the concrete 409", e.Status)
+	}
+	if _, ok := errors.AsType[*arrapi.GrabError](err); ok {
+		t.Errorf("err = %v, want no *arrapi.GrabError", err)
+	}
+	for _, text := range []string{err.Error(), e.Status.Message, e.Status.Body} {
+		if strings.Contains(text, grabPasskey) {
+			t.Errorf("%q holds the passkey", text)
+		}
 	}
 }
 

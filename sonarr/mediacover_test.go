@@ -140,6 +140,11 @@ func TestMediaCoverAnswers(t *testing.T) {
 				t.Errorf("err = %v, want *arrapi.DecodeError", err)
 			}
 		}, file(200, v4, "text/html", "<html></html>")},
+		"a media type that is the file's only after a non-ASCII fold": {func(t *testing.T, err error) {
+			if _, ok := errors.AsType[*arrapi.DecodeError](err); !ok {
+				t.Errorf("err = %v, want *arrapi.DecodeError", err)
+			}
+		}, file(200, v4, "\u0130mage/jpeg", "\xff\xd8\xff")},
 		"over the limit": {func(t *testing.T, err error) {
 			if e, ok := errors.AsType[*arrapi.ResponseTooLargeError](err); !ok || e.Limit != 2<<20 {
 				t.Errorf("err = %v, want *arrapi.ResponseTooLargeError with Limit 2 MiB", err)

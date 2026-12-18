@@ -1,9 +1,6 @@
 package grabfail_test
 
 import (
-	"errors"
-	"fmt"
-	"strings"
 	"testing"
 
 	"github.com/cplieger/arrapi/v4"
@@ -21,64 +18,52 @@ const (
 	indexerFailedX = "Getting release from indexer failed: Connection refused"
 )
 
-func TestClassifyReadsTheArrsSentences(t *testing.T) {
+func TestReasonReadsTheArrsSentences(t *testing.T) {
 	for name, tc := range map[string]struct {
-		se   *arrapi.StatusError
+		msg  string
+		code int
 		want arrapi.GrabReason
 	}{
-		"Sonarr 4's header-less cache miss":    {&arrapi.StatusError{Code: 404, Message: cacheMiss}, arrapi.GrabNotCached},
-		"Sonarr 5's attributed cache miss":     {&arrapi.StatusError{Code: 404, Message: cacheMiss, Attributed: true}, arrapi.GrabNotCached},
-		"episodes not parsed":                  {&arrapi.StatusError{Code: 404, Message: unparsed}, arrapi.GrabUnmapped},
-		"no matching series":                   {&arrapi.StatusError{Code: 404, Message: noSeries, Attributed: true}, arrapi.GrabUnmapped},
-		"no matching movie":                    {&arrapi.StatusError{Code: 404, Message: noMovie}, arrapi.GrabUnmapped},
-		"the indexer failed":                   {&arrapi.StatusError{Code: 409, Message: indexerFailed}, arrapi.GrabUnavailable},
-		"Sonarr 5's indexer failure and cause": {&arrapi.StatusError{Code: 409, Message: indexerFailedX, Attributed: true}, arrapi.GrabUnavailable},
-		"a sentence padded by spaces":          {&arrapi.StatusError{Code: 404, Message: "  " + cacheMiss + "\n"}, arrapi.GrabNotCached},
+		"the cache miss":                       {cacheMiss, 404, arrapi.GrabNotCached},
+		"episodes not parsed":                  {unparsed, 404, arrapi.GrabUnmapped},
+		"no matching series":                   {noSeries, 404, arrapi.GrabUnmapped},
+		"no matching movie":                    {noMovie, 404, arrapi.GrabUnmapped},
+		"the indexer failed":                   {indexerFailed, 409, arrapi.GrabUnavailable},
+		"Sonarr 5's indexer failure and cause": {indexerFailedX, 409, arrapi.GrabUnavailable},
 	} {
 		t.Run(name, func(t *testing.T) {
-			err := grabfail.Classify(tc.se)
-			ge, ok := errors.AsType[*arrapi.GrabError](err)
-			if !ok || ge.Reason != tc.want || ge.Err != tc.se {
-				t.Fatalf("Classify = %#v, want a *GrabError{Reason %d} over the input", err, tc.want)
-			}
-			if se, ok := errors.AsType[*arrapi.StatusError](err); !ok || se != tc.se {
-				t.Errorf("errors.As(*StatusError) through the GrabError = %v, %v; want the input", se, ok)
+			if got := grabfail.Reason(tc.code, tc.msg); got != tc.want {
+				t.Errorf("Reason(%d, %q) = %d, want %d", tc.code, tc.msg, got, tc.want)
 			}
 		})
 	}
 }
 
-func TestClassifyLeavesAnyOtherErrorUnchanged(t *testing.T) {
-	cached := &arrapi.StatusError{Code: 404, Message: cacheMiss}
-	for name, err := range map[string]error{
-		"a proxy's 404":                      &arrapi.StatusError{Code: 404, Message: "Not Found"},
-		"a 404 web page, no message":         &arrapi.StatusError{Code: 404, Body: "<html><body>" + cacheMiss + "</body></html>"},
-		"a 409 database constraint":          &arrapi.StatusError{Code: 409, Message: "UNIQUE constraint failed: History.Id"},
-		"a 500 with the cache sentence":      &arrapi.StatusError{Code: 500, Message: cacheMiss},
-		"a 409 with the cache sentence":      &arrapi.StatusError{Code: 409, Message: cacheMiss},
-		"a 404 with the indexer sentence":    &arrapi.StatusError{Code: 404, Message: indexerFailed},
-		"a 409 with the unmapped sentence":   &arrapi.StatusError{Code: 409, Message: noSeries},
-		"the indexer sentence run on":        &arrapi.StatusError{Code: 409, Message: indexerFailed + "ed"},
-		"the cache sentence in another case": &arrapi.StatusError{Code: 404, Message: "couldn't find requested release in cache, try searching again"},
-		"the unmapped head alone":            &arrapi.StatusError{Code: 404, Message: "Unable to find matching series"},
-		"the unmapped tail alone":            &arrapi.StatusError{Code: 404, Message: "Release, will need to be manually provided"},
-		"a 302":                              &arrapi.StatusError{Code: 302, Message: cacheMiss},
-		"another version's 404":              &arrapi.ServerChangedError{Status: cached, From: "4.0.1.1", To: "5.0.0.1"},
-		"a wrapped 404":                      fmt.Errorf("wrapped: %w", cached),
-		"not a status":                       errors.New("arrapi: request /api/v3/release: connection refused"),
-		"an outcome unknown":                 fmt.Errorf("%w: %w", arrapi.ErrCommandOutcomeUnknown, errors.New("no header")),
+func TestReasonRefusesAnyOtherAnswer(t *testing.T) {
+	for name, tc := range map[string]struct {
+		msg  string
+		code int
+	}{
+		"a proxy's 404":                      {"Not Found", 404},
+		"no message":                         {"", 404},
+		"a 409 database constraint":          {"UNIQUE constraint failed: History.Id", 409},
+		"a 500 with the cache sentence":      {cacheMiss, 500},
+		"a 409 with the cache sentence":      {cacheMiss, 409},
+		"a 404 with the indexer sentence":    {indexerFailed, 404},
+		"a 409 with the unmapped sentence":   {noSeries, 409},
+		"the indexer sentence run on":        {indexerFailed + "ed", 409},
+		"the cache sentence in another case": {"couldn't find requested release in cache, try searching again", 404},
+		"the unmapped head alone":            {"Unable to find matching series", 404},
+		"the unmapped tail alone":            {"Release, will need to be manually provided", 404},
+		"a sentence padded by spaces":        {" " + cacheMiss, 404},
+		"a 302":                              {cacheMiss, 302},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if got := grabfail.Classify(err); got != err {
-				t.Errorf("Classify = %#v, want the input unchanged", got)
+			if got := grabfail.Reason(tc.code, tc.msg); got != 0 {
+				t.Errorf("Reason(%d, %q) = %d, want 0", tc.code, tc.msg, got)
 			}
 		})
 	}
-	t.Run("nil", func(t *testing.T) {
-		if got := grabfail.Classify(nil); got != nil {
-			t.Errorf("Classify(nil) = %#v, want nil", got)
-		}
-	})
 }
 
 // Sonarr 5's 409 quotes its download error, and TorrentClientBase's
@@ -86,102 +71,59 @@ func TestClassifyLeavesAnyOtherErrorUnchanged(t *testing.T) {
 // link, whose announce URL can hold a private tracker's passkey.
 const passkey = "PASSKEY0451"
 
-func TestClassifyMasksMagnetLinks(t *testing.T) {
-	magnet := "magnet:?xt=urn:btih:zz&tr=https%3A%2F%2Ftracker.example%2Fannounce%2F" + passkey
-	parseFailure := indexerFailed + ": Failed to parse magnetlink for episode 'Show S01E01': '" + magnet + "'"
+func TestMaskText(t *testing.T) {
 	head := indexerFailed + ": Failed to parse magnetlink for episode 'Show S01E01': '"
-	jsonHead := `{"message":"` + indexerFailed + `: Failed to parse magnetlink for episode \u0027Show S01E01\u0027: \u0027`
 	for name, tc := range map[string]struct {
-		message, body         string
-		wantMessage, wantBody string
-		want                  arrapi.GrabReason
+		in, key, want string
 	}{
-		"Sonarr 5's magnet parse failure": {
-			message:     parseFailure,
-			body:        jsonHead + `magnet:?xt=urn:btih:zz\u0026tr=https%3A%2F%2Ftracker.example%2Fannounce%2F` + passkey + `\u0027"}`,
-			wantMessage: head + "[***]",
-			wantBody:    jsonHead + "[***]",
-			want:        arrapi.GrabUnavailable,
-		},
-		"a display name holding a space": {
-			message:     head + "magnet:?xt=urn:btih:zz&dn=Frieren Beyond Journeys End&tr=" + passkey + "'",
-			body:        jsonHead + `magnet:?xt=urn:btih:zz\u0026dn=Frieren Beyond Journeys End\u0026tr=` + passkey + `\u0027"}`,
-			wantMessage: head + "[***]",
-			wantBody:    jsonHead + "[***]",
-			want:        arrapi.GrabUnavailable,
-		},
-		"a display name holding an apostrophe": {
-			message:     head + "magnet:?xt=urn:btih:zz&dn=Frieren.Journey's.End&tr=" + passkey + "'",
-			body:        jsonHead + `magnet:?xt=urn:btih:zz\u0026dn=Frieren.Journey\u0027s.End\u0026tr=` + passkey + `\u0027"}`,
-			wantMessage: head + "[***]",
-			wantBody:    jsonHead + "[***]",
-			want:        arrapi.GrabUnavailable,
-		},
-		"a display name holding a quote": {
-			message:     head + `magnet:?xt=urn:btih:zz&dn=Show."Quoted"&tr=` + passkey + "'",
-			body:        jsonHead + `magnet:?xt=urn:btih:zz\u0026dn=Show.\"Quoted\"\u0026tr=` + passkey + `\u0027"}`,
-			wantMessage: head + "[***]",
-			wantBody:    jsonHead + "[***]",
-			want:        arrapi.GrabUnavailable,
-		},
-		"a display name holding a line break": {
-			message:     head + "magnet:?xt=urn:btih:zz&dn=Show\r\nS01&tr=" + passkey + "'",
-			body:        jsonHead + `magnet:?xt=urn:btih:zz\u0026dn=Show\r\nS01\u0026tr=` + passkey + `\u0027"}`,
-			wantMessage: head + "[***]",
-			wantBody:    jsonHead + "[***]",
-			want:        arrapi.GrabUnavailable,
-		},
-		"two links, the second in another case": {
-			message:     "Unable to add magnet:?tr=" + passkey + " or MAGNET:?tr=" + passkey + "\tnow",
-			wantMessage: "Unable to add [***]",
-		},
-		"a link the body quotes": {
-			body:     `"magnet:?tr=` + passkey + `" then magnet:` + passkey,
-			wantBody: `"[***]`,
-		},
-		"a link the transport cut": {
-			body:     `{"message":"` + indexerFailed + `: \u0027magnet:?tr=` + passkey[:4] + "...",
-			wantBody: `{"message":"` + indexerFailed + `: \u0027[***]...`,
-		},
-		"the scheme alone": {
-			message:     indexerFailed + ": magnet:",
-			wantMessage: indexerFailed + ": [***]",
-			want:        arrapi.GrabUnavailable,
-		},
-		"no link": {
-			message:     indexerFailedX,
-			body:        `{"message":"` + indexerFailedX + `"}`,
-			wantMessage: indexerFailedX,
-			wantBody:    `{"message":"` + indexerFailedX + `"}`,
-			want:        arrapi.GrabUnavailable,
-		},
+		"Sonarr 5's magnet parse failure":       {head + "magnet:?xt=urn:btih:zz&tr=https%3A%2F%2Ftracker.example%2Fannounce%2F" + passkey + "'", "k", head + "[***]"},
+		"a display name holding a space":        {head + "magnet:?xt=urn:btih:zz&dn=Frieren Beyond Journeys End&tr=" + passkey + "'", "k", head + "[***]"},
+		"a display name holding a quote":        {head + `magnet:?xt=urn:btih:zz&dn=Show."Quoted"&tr=` + passkey + "'", "k", head + "[***]"},
+		"a display name holding a line break":   {head + "magnet:?dn=Show\r\nS01&tr=" + passkey + "'", "k", head + "[***]"},
+		"two links, the first in another case":  {"Unable to add MAGNET:?tr=" + passkey + " or magnet:?tr=" + passkey, "k", "Unable to add [***]"},
+		"the scheme alone":                      {indexerFailed + ": magnet:", "k", indexerFailed + ": [***]"},
+		"the scheme split by a non-ASCII fold":  {indexerFailed + ": magneт:" + passkey, "k", indexerFailed + ": magneт:" + passkey},
+		"a key the scheme ends inside":          {"add premagnet:?tr=" + passkey, "premagnet", "add [***]"},
+		"a chain of overlapping keys":           {"x amamamagnet:?tr=" + passkey, "amam", "x [***]"},
+		"key bytes before the scheme, no split": {"add aaaamagnet:?tr=" + passkey, "aaa", "add aaaa[***]"},
+		"a key that is the scheme's start":      {"add magnet:?tr=" + passkey, "magnet", "add [***]"},
+		"a key the cut does not split":          {"a k magnet:?tr=" + passkey, "k", "a k [***]"},
+		"no link":                               {indexerFailedX, "k", indexerFailedX},
 	} {
 		t.Run(name, func(t *testing.T) {
-			se := &arrapi.StatusError{Code: 409, Message: tc.message, Body: tc.body}
-			err := grabfail.Classify(se)
-			if se.Message != tc.wantMessage || se.Body != tc.wantBody {
-				t.Errorf("Message, Body = %q, %q; want %q, %q", se.Message, se.Body, tc.wantMessage, tc.wantBody)
-			}
-			if strings.Contains(err.Error(), passkey) {
-				t.Errorf("Error() = %q, holds the passkey", err.Error())
-			}
-			ge, ok := errors.AsType[*arrapi.GrabError](err)
-			switch {
-			case tc.want == 0 && ok:
-				t.Errorf("Classify = %v, want a plain *arrapi.StatusError", err)
-			case tc.want != 0 && (!ok || ge.Reason != tc.want || ge.Err != se):
-				t.Errorf("Classify = %#v, want a *GrabError{Reason %d} over the input", err, tc.want)
+			if got := grabfail.MaskText(tc.in, tc.key); got != tc.want {
+				t.Errorf("MaskText(%q, %q) = %q, want %q", tc.in, tc.key, got, tc.want)
 			}
 		})
 	}
-	t.Run("another version's refusal", func(t *testing.T) {
-		se := &arrapi.StatusError{Code: 409, Message: parseFailure, Body: parseFailure}
-		changed := &arrapi.ServerChangedError{Status: se, From: "4.0.1.1", To: "5.0.0.1"}
-		if got := grabfail.Classify(changed); got != error(changed) {
-			t.Fatalf("Classify = %#v, want the input unchanged", got)
-		}
-		if strings.Contains(se.Message, passkey) || strings.Contains(se.Body, passkey) || strings.Contains(changed.Error(), passkey) {
-			t.Errorf("the inner refusal still holds the passkey: %q, %q, %q", se.Message, se.Body, changed.Error())
-		}
-	})
+}
+
+func TestMaskBody(t *testing.T) {
+	jsonHead := `{"message":"` + indexerFailed + `: Failed to parse magnetlink for episode 'Show S01E01': '`
+	for name, tc := range map[string]struct {
+		in, key, want string
+	}{
+		"Sonarr 5's magnet parse failure":      {jsonHead + `magnet:?xt=urn:btih:zz&tr=` + passkey + `'"}`, "k", jsonHead + "[***]"},
+		"the colon escaped":                    {jsonHead + `magnet\u003a?tr=` + passkey + `"}`, "k", jsonHead + "[***]"},
+		"the first letter escaped":             {jsonHead + `\u006dagnet:?tr=` + passkey + `"}`, "k", jsonHead + "[***]"},
+		"every letter escaped, any case":       {jsonHead + `\u004D\u0061G\u006eE\u0074\u003A?tr=` + passkey + `"}`, "k", jsonHead + "[***]"},
+		"an escaped backslash before u":        {`{"message":"a \\u006dagnet:?tr=x"}`, "k", `{"message":"a \\u006dagnet:?tr=x"}`},
+		"an escaped backslash, then one":       {`{"message":"a \\magnet:?tr=` + passkey + `"}`, "k", `{"message":"a \\[***]`},
+		"a non-ASCII escape":                   {`{"message":"\u00edagnet:?tr=x"}`, "k", `{"message":"\u00edagnet:?tr=x"}`},
+		"an escape of three hex digits":        {`{"message":"\u6dagnet:?tr=x"}`, "k", `{"message":"\u6dagnet:?tr=x"}`},
+		"a link the body quotes":               {`"magnet:?tr=` + passkey + `" then magnet:` + passkey, "k", `"[***]`},
+		"a body the read cut":                  {`{"message":"` + indexerFailed + `: 'magnet:?tr=` + passkey[:4], "k", `{"message":"` + indexerFailed + `: '[***]`},
+		"a body that is not JSON":              {"<p>MaGnEt:?tr=" + passkey + "</p>", "k", "<p>[***]"},
+		"a key the scheme ends inside":         {`{"message":"premagnet:?tr=` + passkey + `"}`, "premagnet", `{"message":"[***]`},
+		"a key the escaped scheme ends inside": {`{"message":"pre\u006dagnet:?tr=` + passkey + `"}`, "premagnet", `{"message":"[***]`},
+		"a key spelled across an escape":       {`{"message":"pr\u0065magnet:?tr=` + passkey + `"}`, "premagnet", `{"message":"[***]`},
+		"a key far before the scheme":          {`{"message":"premagnet!! magnet:?tr=` + passkey + `"}`, "premagnet", `{"message":"premagnet!! [***]`},
+		"no link":                              {`{"message":"` + indexerFailedX + `"}`, "k", `{"message":"` + indexerFailedX + `"}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := grabfail.MaskBody(tc.in, tc.key); got != tc.want {
+				t.Errorf("MaskBody(%q, %q) = %q, want %q", tc.in, tc.key, got, tc.want)
+			}
+		})
+	}
 }

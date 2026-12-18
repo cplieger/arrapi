@@ -70,7 +70,7 @@ func (e radarrAPIv3) releases(ctx context.Context, d *transport.Detection, movie
 }
 
 func (e radarrAPIv3) grab(ctx context.Context, d *transport.Detection, g releaseGrab) transport.Result {
-	return e.t.Post(ctx, d, radarrPrefix+"/release", g)
+	return e.t.PostGrab(ctx, d, radarrPrefix+"/release", g)
 }
 
 type rescanCommand struct {
