@@ -11,11 +11,10 @@ import (
 // and End the token that ends the head: a {, a ;, or the = of an =>. Owner
 // is the path of the namespaces and types that hold it, "" for none, joined
 // as the runtime names types (N.Outer+Inner): a type with type parameters
-// carries their count (Box`1), a file-local type is file:Name. Opens is the
-// path of the namespace or type the member opens, "" for any other member.
-// Types counts the types in Owner.
+// carries their count (Box`1), a file-local type is file:Name. Types counts
+// the types in Owner.
 type Member struct {
-	Owner, Opens            string
+	Owner                   string
 	Attrs, Head, End, Types int
 }
 
@@ -251,7 +250,6 @@ func (w *walk) after(m *Member) error {
 			return errorAt(head[0], "a file-scoped namespace inside another namespace")
 		}
 		w.frames[0].Owner = scopeName(head, scope)
-		m.Opens = w.frames[0].Owner
 		w.pos = m.End + 1
 	case scope >= 0 && end.Is(Punct, "{"):
 		w.pos = m.End + 1
@@ -260,7 +258,6 @@ func (w *walk) after(m *Member) error {
 			inner.Types++
 		}
 		w.frames = append(w.frames, inner)
-		m.Opens = inner.Owner
 	default:
 		if err := w.rest(m); err != nil {
 			return err

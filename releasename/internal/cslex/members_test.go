@@ -129,29 +129,6 @@ func TestMembers(t *testing.T) {
 	}
 }
 
-// TestMembersOpens: a namespace or type member names the path it opens, a
-// file-scoped namespace included; any other member opens none.
-func TestMembersOpens(t *testing.T) {
-	for src, want := range map[string][]string{
-		"namespace A.B { class C<T> { class D { } int F; } }": {"A.B", "A.B.C`1", "A.B.C`1+D", ""},
-		"namespace N;\npartial class C { }\nenum E { X }":     {"N", "N.C", ""},
-	} {
-		t.Run(src, func(t *testing.T) {
-			ms, err := Members(codeOf(t, src))
-			if err != nil {
-				t.Fatal(err)
-			}
-			var got []string
-			for _, m := range ms {
-				got = append(got, m.Opens)
-			}
-			if !slices.Equal(got, want) {
-				t.Errorf("Opens %q, want %q", got, want)
-			}
-		})
-	}
-}
-
 // TestMembersRefuses: a file the walk cannot read whole is refused at a
 // line, with fixed words.
 func TestMembersRefuses(t *testing.T) {
