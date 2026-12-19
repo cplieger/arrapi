@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"syscall"
@@ -312,7 +313,7 @@ func TestCheckNotArrAPI(t *testing.T) {
 }
 
 func TestCheckBodyReadFailure(t *testing.T) {
-	const wait = 7 * time.Second
+	const wait = 2 * time.Second
 	for _, probe := range []struct {
 		name, route string
 		requests    []string
@@ -353,10 +354,14 @@ func TestCheckBodyReadFailure(t *testing.T) {
 					}
 				}
 				wantRequests(t, f, probe.requests...)
-				if len(w.attempts) == 0 {
-					t.Fatal("no attempt was reported")
+				if len(w.attempts) != len(probe.requests) {
+					t.Fatalf("%d attempts reported, want one per request (%d)", len(w.attempts), len(probe.requests))
 				}
-				if a := w.attempts[len(w.attempts)-1]; a.RetryAfter != tc.retryAfter {
+				a := w.attempts[len(w.attempts)-1]
+				if !errors.Is(a.Err, tc.read) {
+					t.Errorf("the last attempt's Err = %v, want the failed probe's read error", a.Err)
+				}
+				if a.RetryAfter != tc.retryAfter {
 					t.Errorf("the failed probe's Attempt.RetryAfter = %v, want %v", a.RetryAfter, tc.retryAfter)
 				}
 			})
@@ -378,12 +383,12 @@ func TestCheckServer(t *testing.T) {
 	for _, tc := range []struct {
 		name, key, ct, body string
 		wantContentType     string
-		wantSyntaxError     bool
+		wantCause           reflect.Type
 	}{
-		{"cut JSON", testKeyText, "application/json; charset=utf-8", `{"appName":"Son`, "application/json", true},
-		{"cut problem JSON", testKeyText, "application/problem+json", `{"a`, "application/problem+json", true},
-		{"a key the media type holds", "json", "application/json", `{"appName":"Son`, "application/[redacted]", true},
-		{"a key the syntax error holds", "end", "application/json", `{"appName":"Son`, "application/json", false},
+		{"cut JSON", testKeyText, "application/json; charset=utf-8", `{"appName":"Son`, "application/json", reflect.TypeFor[*json.SyntaxError]()},
+		{"cut problem JSON", testKeyText, "application/problem+json", `{"a`, "application/problem+json", reflect.TypeFor[*json.SyntaxError]()},
+		{"a key the media type holds", "json", "application/json", `{"appName":"Son`, "application/[redacted]", reflect.TypeFor[*json.SyntaxError]()},
+		{"a key the syntax error holds", "end", "application/json", `{"appName":"Son`, "application/json", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFake().sonarr4(v4)
@@ -404,11 +409,8 @@ func TestCheckServer(t *testing.T) {
 			if de.ContentType != tc.wantContentType {
 				t.Errorf("DecodeError.ContentType = %q, want %q", de.ContentType, tc.wantContentType)
 			}
-			switch _, syntax := de.Err.(*json.SyntaxError); {
-			case tc.wantSyntaxError && !syntax:
-				t.Errorf("DecodeError.Err = %#v, want the *json.SyntaxError", de.Err)
-			case !tc.wantSyntaxError && de.Err != nil:
-				t.Errorf("DecodeError.Err = %#v, want nil: its text renders the key", de.Err)
+			if got := reflect.TypeOf(de.Err); got != tc.wantCause {
+				t.Errorf("DecodeError.Err is a %v, want a %v", got, tc.wantCause)
 			}
 			for _, e := range errorTree(err) {
 				if strings.Contains(e.Error(), tc.key) {

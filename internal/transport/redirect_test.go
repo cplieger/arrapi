@@ -90,9 +90,6 @@ func TestRedirectToKeyBearingHostRedacted(t *testing.T) {
 	}
 }
 
-// TestWithHTTPClientRedactsRefusedCrossOriginTarget: arrapi's own rules refuse the
-// cross-origin hop before the caller's policy runs, with the default client's typed,
-// redacted refusal.
 func TestWithHTTPClientRedactsRefusedCrossOriginTarget(t *testing.T) {
 	other := newFake(t, reply(200, v4, `[]`))
 	target := strings.Replace(other.srv.URL, "127.0.0.1", testKeyText+".localhost", 1)
@@ -439,8 +436,8 @@ func TestCallerHTTPClientRefusalRemainsReachable(t *testing.T) {
 	var out any
 	res := c.GetJSON(t.Context(), d, "/api/v3/series", transport.MaxListBytes, &out)
 	refused, ok := errors.AsType[*httpclient.RedirectRefusedError](res.Err)
-	if !ok || refused != returned.Load() || refused.Reason != httpclient.RedirectScheme {
-		t.Fatalf("Err = %v, want the very *httpclient.RedirectRefusedError the caller returned (%v)", res.Err, httpclient.RedirectScheme)
+	if !ok || refused.Reason != httpclient.RedirectScheme || !errors.Is(res.Err, returned.Load()) {
+		t.Fatalf("Err = %v, want the *httpclient.RedirectRefusedError the caller returned (%v)", res.Err, httpclient.RedirectScheme)
 	}
 	if _, ok := errors.AsType[*arrapi.RedirectRefusedError](res.Err); ok {
 		t.Errorf("Err = %v, want no arrapi refusal for a hop the caller refused", res.Err)

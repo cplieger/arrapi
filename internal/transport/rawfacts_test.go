@@ -16,7 +16,6 @@ import (
 	"github.com/cplieger/go/masked"
 )
 
-// keyedErr is a caller transport's error whose text renders the key it was handed.
 type keyedErr struct {
 	key     string
 	timeout bool
@@ -66,8 +65,6 @@ func rawFactsClient(t *testing.T, fail error, body bool, cfg transport.Config) (
 	return c, d
 }
 
-// TestFailureFactsSurviveKeyRedaction pins that a Do or body-read failure supplies its
-// retry verdict, wait and cause while the returned error's text omits the key.
 func TestFailureFactsSurviveKeyRedaction(t *testing.T) {
 	for name, tc := range map[string]struct {
 		err        error

@@ -164,8 +164,8 @@ func TestDecodeErrorSyntax(t *testing.T) {
 }
 
 // TestDecodeErrorFieldOnlyFromTheType pins that a field path keeps only names out's
-// type declares (declaredNames), never a tagged field's Go name or an unexported
-// field's name: an index or empty segment is dropped, any other segment drops the path.
+// type declares (declaredNames), never the Go name of a tagged field that is not
+// embedded or an unexported field's name: an index or empty segment is dropped, any other segment drops the path.
 func TestDecodeErrorFieldOnlyFromTheType(t *testing.T) {
 	names := declaredNames(reflect.TypeFor[[]decodeProbe]())
 	for field, want := range map[string]string{

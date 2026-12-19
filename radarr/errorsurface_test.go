@@ -13,7 +13,6 @@ import (
 	"github.com/cplieger/go/httpclient/v2"
 )
 
-// httpclientPath is httpclient's module path, as an error type's PkgPath names it.
 const httpclientPath = "github.com/cplieger/go/httpclient/v2"
 
 // httpclientInTree is the name of the first exported httpclient error type standing in
@@ -42,8 +41,8 @@ func httpclientInTree(err error) string {
 }
 
 // TestSelectedFailuresUseArrapiErrorTypes runs sonarr/errorsurface_test.go's checks
-// over radarr's own paths, its Check classification included: each failure arrives in
-// arrapi's own type and reaches no httpclient error type, so a type a later httpclient
+// over radarr's own paths, its Check classification included: each failure is the error
+// its row names and reaches no httpclient error type, so a type a later httpclient
 // release boxes needs its own named check in both files.
 func TestSelectedFailuresUseArrapiErrorTypes(t *testing.T) {
 	for name, tc := range map[string]struct {

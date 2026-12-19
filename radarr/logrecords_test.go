@@ -108,18 +108,18 @@ func (b failingBody) RoundTrip(req *http.Request) (*http.Response, error) {
 	return resp, err
 }
 
-// TestCommandRecordIncludesServerTextOnlyInTextMode: an accepted command whose answer's read
-// fails with an error quoting server bytes, as an HTTP/2 GOAWAY's debug data does
-// (net/http/internal/http2 GoAwayError.Error), writes one record naming the app and
-// the path; the server's bytes reach it only when the client logs error text.
-func TestCommandRecordIncludesServerTextOnlyInTextMode(t *testing.T) {
-	goAway := errors.New(`http2: server sent GOAWAY and closed the connection; LastStreamID=1, ErrCode=NO_ERROR, debug="` + serverMarker + `"`)
+// TestCommandRecordIncludesUnclassifiedBodyReadTextOnlyInTextMode: an accepted command
+// whose answer's read fails with an error httpclient leaves unclassified, quoting
+// server bytes, writes one record naming the app and the path; the server's bytes
+// reach it only when the client logs error text.
+func TestCommandRecordIncludesUnclassifiedBodyReadTextOnlyInTextMode(t *testing.T) {
+	quoted := errors.New(`stream closed by the server: debug="` + serverMarker + `"`)
 	for mode, logged := range loggedErrorText {
 		t.Run(mode, func(t *testing.T) {
 			out, logger := jsonLog()
 			f := newFake().radarr(vRadarr)
 			f.on(command, ans(http.StatusCreated, vRadarr, `{"id":77}`))
-			rt := failingBody{f: f, route: command, err: goAway}
+			rt := failingBody{f: f, route: command, err: quoted}
 			c := newClient(t, f, WithHTTPClient(&http.Client{Transport: rt}), logger, WithLoggedErrorText(logged))
 			if id, err := c.MoviesSearch(t.Context(), []int{41}); id != 0 || err != nil {
 				t.Fatalf("MoviesSearch = (%d, %v), want (0, nil)", id, err)

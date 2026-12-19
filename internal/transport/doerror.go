@@ -66,8 +66,9 @@ func (e *redactedError) Unwrap() []error { return e.kept }
 // keyFree appends to kept each largest subtree of err that renders no key, a copy of a
 // *arrapi.RedirectRefusedError with Path, Origin and URL redacted, a
 // *httpclient.ProxyConnectError whose dial cause renders no key, and each leaf that
-// renders the key behind keyedLeafError, which forwards errors.Is, so a key that is a
-// word of fixed wording ("refused", "transport", "proxy") keeps sentinel matches.
+// renders the key behind keyedLeafError, which forwards the leaf's errors.Is, so a key
+// that is a word of fixed wording ("refused", "transport", "proxy") keeps those
+// matches; a key-rendering wrapper's own Is method is not kept.
 func (c *Client) keyFree(err error, kept []error) []error {
 	if err == nil {
 		return kept

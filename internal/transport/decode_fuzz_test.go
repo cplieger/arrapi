@@ -72,7 +72,8 @@ func FuzzDecodeErrorTextIsArrapis(f *testing.F) {
 }
 
 // FuzzGetFileContentType pins that a file read accepts an answer exactly when its
-// Content-Type is ASCII and parses as the media type the call reads, and that a refusal's
+// Content-Type's media type, before any parameters, is ASCII and parses as the media
+// type the call reads, and that a refusal's
 // ContentType is one line of at most ServerTextBytes.
 func FuzzGetFileContentType(f *testing.F) {
 	for _, seed := range []string{

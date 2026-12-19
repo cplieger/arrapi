@@ -19,13 +19,12 @@ type options struct{ cfg transport.Config }
 
 // WithHTTPClient sends every request, detection probes included, through copies of c whose
 // Transport wraps c's, so arrapi sees every answer; nil is ignored. The caller owns c's
-// transport. A read follows a redirect only where the default client would, to the exact
-// origin under httpclient's default hop cap, and then only if c.CheckRedirect, when set, allows
-// it too; a command follows none. c's Transport must not follow redirects itself (the
-// http.RoundTripper contract): one that does hides a redirect from arrapi and can turn a
-// command into a GET that reads as success. The context deadline and WithTimeout still
-// bound each attempt. A non-nil WithProxy beside it is refused at construction: set the
-// proxy on c's transport.
+// transport. A read follows a redirect only where the default client would (the exact
+// origin, httpclient's default hop cap) and c.CheckRedirect, when set, allows; a command
+// follows none. c's Transport must not follow redirects itself (the http.RoundTripper
+// contract): one that does hides a redirect from arrapi and can turn a command into a GET
+// that reads as success. The context deadline and WithTimeout still bound each attempt. A
+// non-nil WithProxy beside it is refused at construction: set the proxy on c's transport.
 func WithHTTPClient(c *http.Client) Option {
 	return func(o *options) {
 		if c != nil {

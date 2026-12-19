@@ -13,7 +13,6 @@ import (
 	"github.com/cplieger/go/httpclient/v2"
 )
 
-// httpclientPath is httpclient's module path, as an error type's PkgPath names it.
 const httpclientPath = "github.com/cplieger/go/httpclient/v2"
 
 // httpclientErrorType is err's own type name when it is an exported type httpclient
@@ -38,8 +37,8 @@ func holdsType[T error](err error) bool {
 	return ok
 }
 
-// TestSelectedFailuresUseArrapiErrorTypes pins that each failure below arrives in
-// arrapi's own type and reaches no httpclient error type. The named errors.As checks
+// TestSelectedFailuresUseArrapiErrorTypes pins that each failure below is the error its
+// row names and reaches no httpclient error type. The named errors.As checks
 // find boxed types the Unwrap walk misses, so a type a later httpclient release boxes
 // needs a named check here and in radarr's copy. A proxy's *ProxyConnectError and a
 // caller's own errors stay reachable by design (docs/request-behavior.md).

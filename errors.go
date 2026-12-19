@@ -47,8 +47,7 @@ var (
 )
 
 // Error renders "arrapi: <path>: HTTP <code>" on one line: each rune of Path unsafe in
-// a single-line sink becomes a space. It renders nothing the server wrote; Message and
-// Body are the fields a caller reads to show the server's own words.
+// a single-line sink becomes a space. Message and Body hold the captured answer's text.
 func (e *StatusError) Error() string {
 	return fmt.Sprintf("arrapi: %s: HTTP %d", textsafe.SanitizeSingleLine(e.Path), e.Code)
 }
@@ -210,11 +209,11 @@ type UnsupportedReason int
 // The reasons a server cannot be read.
 const (
 	ReasonV5Unreachable      UnsupportedReason = iota + 1 // /api/v5/system/status answers 404 while /api announces v5 or /api/v3 answers as Sonarr 5 or later, or an announced later generation's status path answers 404
-	ReasonUnsupportedVersion                              // a Sonarr below 4, or one announcing API v3 at a major other than 4
+	ReasonUnsupportedVersion                              // a Sonarr below 4, one announcing or answering API v3 at a major other than 4, or one answering /api/v5 at a major below 5
 	ReasonUnknownGeneration                               // the server announces no API generation arrapi implements
 	ReasonWrongApp                                        // system/status names another application
 	ReasonNotAPI                                          // a status path answers 200 with no usable status that is not a ReasonDamagedAnswer: a web page (wrong base path), another API's JSON, JSON naming no application or version, a body over the cap
-	ReasonNoVersionHeader                                 // a status answer, or a successful data or command answer, carries no well-formed X-Application-Version
+	ReasonNoVersionHeader                                 // a status answer, or a successful data or command answer, carries no single well-formed X-Application-Version
 	ReasonDamagedAnswer                                   // a status path answers 200 with a JSON media type and a body, read whole within the cap, that does not parse: the server or a proxy in front of it cut or broke the answer
 )
 
@@ -345,7 +344,7 @@ type CheckReason int
 const (
 	CheckKey         CheckReason = iota + 1 // the key is refused: a 401 or 403, or a key New refuses
 	CheckBasePath                           // nothing answers at the URL's path: the last status path detection tries answered 404
-	CheckURL                                // the URL or the path to it: New refuses the URL; a *StatusError with code 400, which a TLS port sends to a plain http:// request; or any failure no other reason matches: a dial, DNS, TLS or redirect failure (a sign-in portal on another origin included), a probe's response body that could not be read, or the 5 s bound
+	CheckURL                                // the URL or the path to it: New refuses the URL; a *StatusError with code 400, which a TLS port can send to a plain http:// request; or any failure no other reason matches: a dial, DNS, TLS or redirect failure (a sign-in portal on another origin included), a probe's response body that could not be read, or the 5 s bound
 	CheckWrongApp                           // the URL answers as another application
 	CheckUnsupported                        // the application answers, but arrapi cannot read it: its version, its API generation, or a reverse proxy hiding /api/v5 or X-Application-Version
 	CheckNotArrAPI                          // a status path answers 200 with no usable status that is not a ReasonDamagedAnswer (ReasonNotAPI): a web page (fix the base path, or what answers at the URL), a sign-in portal on the same origin, another JSON API, a body over the cap; no *StatusError, so no status to show

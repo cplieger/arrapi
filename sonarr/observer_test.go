@@ -332,7 +332,7 @@ func TestObserverSentOnceCallsReportOneAttempt(t *testing.T) {
 	}
 }
 
-func TestObserverErrorTextOmitsFailedDialHostAndEchoedKey(t *testing.T) {
+func TestObserverErrorsOmitFailedDialHostAndRedactEchoedKey(t *testing.T) {
 	tests := []struct {
 		name  string
 		step  step
@@ -367,17 +367,19 @@ func TestObserverErrorTextOmitsFailedDialHostAndEchoedKey(t *testing.T) {
 					t.Errorf("outcome error = %q, want no %q", o.Err, tc.carry)
 				}
 			}
-			if o := w.lastOutcome(t); o.Err == nil {
-				t.Error("the read's outcome carries no error")
+			last, o := w.attempts[len(w.attempts)-1], w.lastOutcome(t)
+			if last.Err == nil || o.Err == nil {
+				t.Fatalf("the read's last attempt and outcome carry %v and %v, want its failure", last.Err, o.Err)
+			}
+			for _, e := range []error{last.Err, o.Err} {
+				if se, ok := errors.AsType[*arrapi.StatusError](e); ok && (strings.Contains(se.Message, tc.carry) || strings.Contains(se.Body, tc.carry)) {
+					t.Errorf("a record's StatusError holds %q: Message %q, Body %q", tc.carry, se.Message, se.Body)
+				}
 			}
 		})
 	}
 }
 
-// TestObserverReadsTheCommandVerdict pins that a command's verdict reaches an
-// observer's records: the last Attempt.Err and the Outcome.Err both answer errors.Is,
-// and Attempt.Cause, copied from the attempt's result, names the refused connection.
-// No record field carries the verdict.
 func TestObserverReadsTheCommandVerdict(t *testing.T) {
 	f := newFake().sonarr4(v4)
 	w := &watcher{}

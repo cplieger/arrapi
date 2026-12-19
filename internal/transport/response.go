@@ -122,8 +122,8 @@ type ErrorDoc struct {
 }
 
 // rawMessage is the server's message in raw, the error text as read: its message,
-// else its title, as sent, so it can span lines; "" when raw does not decode or
-// neither holds non-blank text.
+// else its title, decoded from its JSON string, so it can span lines; "" when raw
+// does not decode or neither holds non-blank text.
 func rawMessage(raw string) string {
 	var doc ErrorDoc
 	if json.Unmarshal([]byte(raw), &doc) != nil {
@@ -350,8 +350,7 @@ func ASCIIEqualFold(a, b string) bool {
 // key, an UnmarshalJSON method anything), and a server can echo the key there. A
 // *json.SyntaxError keeps its text, which quotes at most one escaped character or
 // escape sequence; an UnmarshalTypeError is rebuilt from the kind word, declared names
-// and answerType; no other error has a form without the value, so the cause drops
-// it. Both lose Offset: the
+// and answerType; any other cause is dropped. Both lose Offset: the
 // answer's bytes choose where decoding stops, and a field type can set any integer.
 func newDecodeError(out reflect.Type, err error) decodeFault {
 	if se, ok := errors.AsType[*json.SyntaxError](err); ok {

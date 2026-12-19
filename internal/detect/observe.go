@@ -21,7 +21,6 @@ type observation struct {
 	on      bool
 }
 
-// newObservation returns the observation by value, so the loop's copy stays on its stack.
 func newObservation(obs httpclient.Observer) observation {
 	o := observation{obs: obs, on: obs.Attempt != nil || obs.Outcome != nil}
 	if o.on {
