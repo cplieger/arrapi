@@ -1,0 +1,342 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+const (
+	setCommit    = "2222222222222222222222222222222222222222"
+	setDir       = "sonarr-v4"
+	setID        = "set-" + setDir
+	setParser    = "namespace Arr\n{\n    public static class Parser\n    {\n        public static int Read() { return 1; }\n    }\n}\n"
+	setLicence   = "The set's licence text.\n"
+	setParserAt  = "src/Parser/Parser.cs"
+	setLicenceAt = "docs/LICENSE.md"
+)
+
+// setManifest is the manifest of a set tracking fixtureRepo's branch at
+// setCommit, with two donor files.
+func setManifest(branch string) map[string]any {
+	return map[string]any{
+		"commit": setCommit, "repository": "https://github.com/" + fixtureRepo, "branch": branch,
+		"files": map[string]any{
+			"Parser.cs":  map[string]any{"path": setParserAt, "sha256": strings.Repeat("0", 64)},
+			"LICENSE.md": map[string]any{"path": setLicenceAt, "sha256": strings.Repeat("0", 64)},
+		},
+	}
+}
+
+// withSet writes the set setDir with manifest into m's root, with copies of
+// the donor files that f serves at every commit, and returns the copies'
+// directory.
+func withSet(t *testing.T, m *refreshModule, dir string, manifest map[string]any) string {
+	t.Helper()
+	m.f.files[fixtureRepo+"/"+setParserAt] = setParser
+	m.f.files[fixtureRepo+"/"+setLicenceAt] = setLicence
+	b, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copies := rootPath(m.root, setsDir+"/"+dir)
+	for name, body := range map[string]string{"manifest.json": string(b), "Parser.cs": setParser, "LICENSE.md": setLicence} {
+		writeTestFile(t, filepath.Join(copies, name), body)
+	}
+	return copies
+}
+
+func writeTestFile(t *testing.T, name, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(name), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(name, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// refreshNotices refreshes m and returns the proposal's changes and notices.
+func refreshNotices(t *testing.T, m *refreshModule) (string, []string, []notice) {
+	t.Helper()
+	out, err := m.refresh(t, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	changes, notices := readProposal(t, out)
+	return out, changes, notices
+}
+
+func noticeOf(t *testing.T, notices []notice, id string) notice {
+	t.Helper()
+	for _, n := range notices {
+		if n.ID == id {
+			return n
+		}
+	}
+	t.Fatalf("no notice %s in %v", id, ids(notices))
+	return notice{}
+}
+
+func TestRefreshWatchesTheEpisodeSets(t *testing.T) {
+	t.Run("copies equal to the head give no notice", func(t *testing.T) {
+		m := newRefreshModule(t)
+		withSet(t, m, setDir, setManifest("main"))
+		if _, _, notices := refreshNotices(t, m); len(notices) != 0 {
+			t.Errorf("notices %v", ids(notices))
+		}
+	})
+	t.Run("CRLF line breaks at the head read as the LF copy", func(t *testing.T) {
+		m := newRefreshModule(t)
+		withSet(t, m, setDir, setManifest("main"))
+		m.f.atHead[fixtureRepo+"/"+setParserAt] = strings.ReplaceAll(setParser, "\n", "\r\n")
+		if _, _, notices := refreshNotices(t, m); len(notices) != 0 {
+			t.Errorf("notices %v", ids(notices))
+		}
+	})
+	t.Run("a donor changed at the head is the set's notice, and no pull request", func(t *testing.T) {
+		m := newRefreshModule(t)
+		withSet(t, m, setDir, setManifest("main"))
+		m.f.atHead[fixtureRepo+"/"+setParserAt] = strings.Replace(setParser, "return 1;", "return 2;", 1)
+		out, changes, notices := refreshNotices(t, m)
+		if len(changes) != 0 || len(notices) != 1 {
+			t.Fatalf("changes %v, notices %v", changes, ids(notices))
+		}
+		n := notices[0]
+		if n.ID != setID || n.Upstream != "sonarr" || n.From != setCommit || n.To != fixtureHead || !slices.Equal(n.Labels, []string{labelCandidate}) {
+			t.Errorf("got %+v", n)
+		}
+		if want := "Sonarr main changed the donor files of the episode set sonarr-v4: regenerate it"; n.Title != want {
+			t.Errorf("title %q, want %q", n.Title, want)
+		}
+		diff := "`" + setParserAt + "`:\n\n```diff\n-         public static int Read() { return 1; }\n+         public static int Read() { return 2; }\n```"
+		if !strings.Contains(n.Body, diff) || strings.Contains(n.Body, setLicenceAt) {
+			t.Errorf("body:\n%s\nwant the Parser.cs diff only:\n%s", n.Body, diff)
+		}
+		if _, err := os.Stat(filepath.Join(out, "title")); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("title: %v, want no pull request", err)
+		}
+	})
+	t.Run("a copy that is not the head's file is the set's notice", func(t *testing.T) {
+		m := newRefreshModule(t)
+		copies := withSet(t, m, setDir, setManifest("main"))
+		writeTestFile(t, filepath.Join(copies, "LICENSE.md"), "An edited copy.\n")
+		_, _, notices := refreshNotices(t, m)
+		if n := noticeOf(t, notices, setID); !strings.Contains(n.Body, "```diff\n- An edited copy.\n+ The set's licence text.\n```") {
+			t.Errorf("body:\n%s", n.Body)
+		}
+	})
+	t.Run("a donor gone at the head", func(t *testing.T) {
+		m := newRefreshModule(t)
+		withSet(t, m, setDir, setManifest("main"))
+		m.f.atHead[fixtureRepo+"/"+setParserAt] = ""
+		_, _, notices := refreshNotices(t, m)
+		if n := noticeOf(t, notices, setID); !strings.Contains(n.Body, "`"+setParserAt+"`: gone at `3333333`, removed or moved.") {
+			t.Errorf("body:\n%s", n.Body)
+		}
+	})
+	t.Run("a gone branch is the set's notice, with no compare window", func(t *testing.T) {
+		m := newRefreshModule(t)
+		withSet(t, m, setDir, setManifest("main"))
+		m.f.branches[fixtureRepo+"@main"] = ""
+		_, _, notices := refreshNotices(t, m)
+		n := noticeOf(t, notices, setID)
+		if n.Upstream != "sonarr" || n.From != "" || n.To != "" {
+			t.Errorf("got %+v", n)
+		}
+		if want := "Sonarr has no branch main, the line the episode set sonarr-v4 tracks"; n.Title != want {
+			t.Errorf("title %q, want %q", n.Title, want)
+		}
+		if !strings.Contains(n.Body, "The set stays at `2222222`.") {
+			t.Errorf("body:\n%s", n.Body)
+		}
+	})
+	t.Run("each set reads its own branch", func(t *testing.T) {
+		m := newRefreshModule(t)
+		withSet(t, m, setDir, setManifest("main"))
+		const other = "4444444444444444444444444444444444444444"
+		m.f.branches[fixtureRepo+"@main"] = other
+		m.f.atHead[fixtureRepo+"/"+setParserAt] = "changed at the patterns' head only\n"
+		_, _, notices := refreshNotices(t, m)
+		if len(notices) != 0 {
+			t.Errorf("notices %v: the set read the patterns' branch", ids(notices))
+		}
+	})
+}
+
+func TestRefreshProposesTheCommitsBesideASetNotice(t *testing.T) {
+	m := newRefreshModule(t)
+	withSet(t, m, setDir, setManifest("main"))
+	m.f.atHead[fixtureRepo+"/"+setParserAt] = strings.Replace(setParser, "return 1;", "return 2;", 1)
+	m.f.atHead[fixtureRepo+"/"+parserPath] = strings.Replace(fixtureParser, "    }\n}\n", "        public static void Reset() { }\n    }\n}\n", 1)
+	out, changes, notices := refreshNotices(t, m)
+	if !slices.Equal(changes, []string{generated}) {
+		t.Fatalf("changes %v", changes)
+	}
+	t.Run("the set notice comes first", func(t *testing.T) {
+		if got := ids(notices); !slices.Equal(got, []string{setID, "sonarr-logic-qualityparser-cs"}) {
+			t.Errorf("notices %v", got)
+		}
+	})
+	t.Run("the body says which notices the merge closes", func(t *testing.T) {
+		body := readText(t, filepath.Join(out, "body.md"))
+		for _, want := range []string{
+			"\n1 notice lists an upstream change outside the import, as a `community-data` issue. Merging records the commits above, which closes that issue, so review it first.\n",
+			"\n1 notice asks for an episode set to be regenerated. Merging this does not close it: the regeneration does.\n",
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("body:\n%s\nwant %q", body, want)
+			}
+		}
+	})
+}
+
+func TestRefreshRefusesASet(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		dir  string
+		edit func(map[string]any)
+		want string
+	}{
+		{"a directory name outside the id form", "Sonarr_V4", func(map[string]any) {}, "episode set Sonarr_V4: a set's directory name is of [a-z0-9-]"},
+		{"no branch", setDir, func(s map[string]any) { delete(s, "branch") }, "names no branch, the line the set tracks"},
+		{"a branch the API path cannot hold", setDir, func(s map[string]any) { s["branch"] = "../main" }, `branch "../main"`},
+		{"a repository no upstream names", setDir, func(s map[string]any) { s["repository"] = "https://github.com/Other/Repo" }, `repository "https://github.com/Other/Repo" is no upstream of patterns.manifest.json`},
+		{"a short commit", setDir, func(s map[string]any) { s["commit"] = "2222222" }, `commit "2222222" is not a 40-hex commit`},
+		{"an unknown key", setDir, func(s map[string]any) { s["pinned"] = true }, `json: unknown field "pinned"`},
+		{"no donor file", setDir, func(s map[string]any) { s["files"] = map[string]any{} }, "lists no donor file"},
+		{"a path that is not clean", setDir, func(s map[string]any) {
+			s["files"] = map[string]any{"Parser.cs": map[string]any{"path": "src/../Parser.cs", "sha256": ""}}
+		}, `Parser.cs: path "src/../Parser.cs" is not a clean slash path`},
+		{"a path naming another file", setDir, func(s map[string]any) {
+			s["files"] = map[string]any{"Parser.cs": map[string]any{"path": "src/Parser/Other.cs", "sha256": ""}}
+		}, `Parser.cs: path "src/Parser/Other.cs" names another file`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m := newRefreshModule(t)
+			s := setManifest("main")
+			c.edit(s)
+			withSet(t, m, c.dir, s)
+			checkRefused(t, m, c.want)
+		})
+	}
+	t.Run("a set directory with no manifest", func(t *testing.T) {
+		m := newRefreshModule(t)
+		writeTestFile(t, rootPath(m.root, setsDir+"/"+setDir+"/Parser.cs"), setParser)
+		checkRefused(t, m, "episode set "+setDir+": open ")
+	})
+	t.Run("a head that is not a commit", func(t *testing.T) {
+		m := newRefreshModule(t)
+		withSet(t, m, setDir, setManifest("main"))
+		m.f.branches[fixtureRepo+"@main"] = "<html>"
+		checkRefused(t, m, "episode set "+setDir+": "+fixtureRepo+" main: head")
+	})
+	t.Run("a donor read that fails", func(t *testing.T) {
+		m := newRefreshModule(t)
+		withSet(t, m, setDir, setManifest("main"))
+		m.f.statuses[fixtureRepo+"/"+setParserAt] = 500
+		checkRefused(t, m, "episode set "+setDir+": fetch ")
+	})
+}
+
+// checkRefused refreshes m and wants an error holding want, with nothing
+// written.
+func checkRefused(t *testing.T, m *refreshModule, want string) {
+	t.Helper()
+	out, err := m.refresh(t, "")
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("got %v, want %q", err, want)
+	}
+	if _, err := os.Stat(out); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("out: %v, want nothing written", err)
+	}
+}
+
+// TestEpisodeSetsAreTheRepos reads the checkout's sets: each tracks a
+// Sonarr line, and v5 watches the project file that pins Diacritical.Net.
+func TestEpisodeSetsAreTheRepos(t *testing.T) {
+	m, err := loadManifest(rootPath(repoRoot, manifestFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sets, err := readSets(repoRoot, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, s := range sets {
+		got[s.dir] = s.upstream + " " + s.Branch
+	}
+	if want := map[string]string{"sonarr-v4": "sonarr main", "sonarr-v5": "sonarr develop"}; !maps.Equal(got, want) {
+		t.Fatalf("sets %v, want %v", got, want)
+	}
+	t.Run("v5 watches Sonarr.Common.csproj", func(t *testing.T) {
+		for _, s := range sets {
+			if f := s.Files["Sonarr.Common.csproj"]; s.dir == "sonarr-v5" && f.Path != "src/NzbDrone.Common/Sonarr.Common.csproj" {
+				t.Errorf("v5 lists %+v", f)
+			}
+		}
+	})
+	t.Run("ci accepts each set's notices", func(t *testing.T) {
+		for i := range sets {
+			s := &sets[i]
+			r := setReport(s)
+			r.sections = []string{codeSpan("src/a.cs") + ":\n\n" + diffBlock([]string{"- @x #12", "+ https://e.example"}, maxDiffLines)}
+			title := fmt.Sprintf("%s %s changed the donor files of the episode set %s: regenerate it", display(s.upstream), s.Branch, s.dir)
+			checkCIAccepts(t, []notice{setNoticeOf(s, title, r, commitH)})
+			checkCIAccepts(t, []notice{goneBranchNotice(s)})
+		}
+	})
+}
+
+func TestNoticesPutTheSetsFirst(t *testing.T) {
+	u := newWatchUpstream()
+	for i := range maxNotices + 2 {
+		u.atHead(trashRepo, sonarrCF+fmt.Sprintf("/new-%02d.json", i), cfJSON(fmt.Sprintf("n%d", i), "x", 1))
+	}
+	set := notice{ID: setID, Title: "set", Body: "b", Labels: []string{labelCandidate}}
+	got, err := noticesAfter(t, u, watchManifest(), []notice{set})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != maxNotices || got[0].ID != setID || got[maxNotices-1].ID != "more" {
+		t.Fatalf("got %d notices, first %s, last %s", len(got), got[0].ID, got[len(got)-1].ID)
+	}
+	if want := "4 more upstream changes outside the imported patterns"; got[maxNotices-1].Title != want {
+		t.Errorf("last %q, want %q", got[maxNotices-1].Title, want)
+	}
+	t.Run("a set notice keeps its id from every other notice", func(t *testing.T) {
+		set.ID = "trash-guides-cf-new-00"
+		if _, err := noticesAfter(t, u, watchManifest(), []notice{set}); err == nil || !strings.Contains(err.Error(), "share the id trash-guides-cf-new-00") {
+			t.Errorf("got %v", err)
+		}
+	})
+}
+
+func TestProposeCountsOnlyTheNoticesAMergeRetires(t *testing.T) {
+	const share = "release-patterns: 1 of 1 shared"
+	m := &manifest{Upstreams: map[string]upstreamDecl{"sonarr": {Repo: fixtureRepo, Branch: "develop"}}}
+	from, to := map[string]string{"sonarr": fixtureRecorded}, map[string]string{"sonarr": fixtureHead}
+	set := notice{ID: setID, regenerate: true}
+	t.Run("set notices alone propose no commit-only change", func(t *testing.T) {
+		p := propose(m, from, to, share, []changedFile{{name: generated, data: []byte("x")}}, []notice{set, set})
+		if len(p.changes) != 0 || p.title != "" || len(p.notices) != 2 {
+			t.Errorf("proposed %q %v with %d notices", p.title, p.changes, len(p.notices))
+		}
+	})
+	t.Run("a moved import counts the set notices apart", func(t *testing.T) {
+		p := propose(m, from, to, share, []changedFile{{name: generated, data: []byte("x"), moved: true}}, []notice{set, set})
+		if want := "\n2 notices ask for episode sets to be regenerated. Merging this does not close them: the regenerations do.\n"; !strings.HasSuffix(p.body, want) {
+			t.Errorf("body:\n%s\nwant it to end with:\n%s", p.body, want)
+		}
+		if strings.Contains(p.body, "outside the import") {
+			t.Errorf("body counts a set notice as one the merge closes:\n%s", p.body)
+		}
+	})
+}

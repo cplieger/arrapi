@@ -67,6 +67,10 @@ func (r *refreshRun) run(ctx context.Context, log io.Writer) error {
 	if err != nil {
 		return err
 	}
+	sets, err := readSets(r.root, m)
+	if err != nil {
+		return err
+	}
 	from, date, err := readRecorded(rootPath(r.root, generated), m)
 	if err != nil {
 		return err
@@ -90,7 +94,11 @@ func (r *refreshRun) run(ctx context.Context, log io.Writer) error {
 	if err != nil {
 		return err
 	}
-	notices, err := w.notices(ctx)
+	setN, err := setNotices(ctx, r.up, r.root, sets)
+	if err != nil {
+		return err
+	}
+	notices, err := w.notices(ctx, setN)
 	if err != nil {
 		return err
 	}
@@ -262,12 +270,12 @@ func compare(root string, regenerated []namedFile) ([]changedFile, error) {
 }
 
 // propose proposes the changed files when an import or test case moved, and
-// when only the recorded commits moved but notices are listed, since merging
-// the recorded commits is what retires a notice.
+// when only the recorded commits moved but notices a merge retires are
+// listed, since merging the recorded commits is what retires them.
 func propose(m *manifest, from, to map[string]string, share string, changed []changedFile, notices []notice) *proposal {
 	p := &proposal{notices: notices}
 	moved := slices.ContainsFunc(changed, func(f changedFile) bool { return f.moved })
-	if len(changed) == 0 || !moved && len(notices) == 0 {
+	if len(changed) == 0 || !moved && !slices.ContainsFunc(notices, func(n notice) bool { return !n.regenerate }) {
 		return p
 	}
 	for _, f := range changed {
@@ -281,11 +289,11 @@ func propose(m *manifest, from, to map[string]string, share string, changed []ch
 	default:
 		p.title = "chore: record the upstream commits the release-name notices were read at"
 	}
-	p.body = prBody(m, from, to, share, p.changes, moved, len(notices))
+	p.body = prBody(m, from, to, share, p.changes, moved, notices)
 	return p
 }
 
-func prBody(m *manifest, from, to map[string]string, share string, changed []namedFile, moved bool, notices int) string {
+func prBody(m *manifest, from, to map[string]string, share string, changed []namedFile, moved bool, notices []notice) string {
 	var b strings.Builder
 	b.WriteString("Regenerates the release-name patterns at the newest upstream commits. `patterns_gen.go` records the commits it was imported at, and `go generate ./releasename/upstream` regenerates every file at them.\n\n")
 	for _, name := range slices.Sorted(maps.Keys(m.Upstreams)) {
@@ -306,11 +314,23 @@ func prBody(m *manifest, from, to map[string]string, share string, changed []nam
 		names[i] = "`" + path.Base(f.name) + "`"
 	}
 	fmt.Fprintf(&b, "\nChanged: %s. %s.\n", strings.Join(names, ", "), strings.TrimPrefix(share, "release-patterns: "))
-	switch {
-	case notices == 1:
+	sets := 0
+	for i := range notices {
+		if notices[i].regenerate {
+			sets++
+		}
+	}
+	switch retired := len(notices) - sets; {
+	case retired == 1:
 		b.WriteString("\n1 notice lists an upstream change outside the import, as a `community-data` issue. Merging records the commits above, which closes that issue, so review it first.\n")
-	case notices > 1:
-		fmt.Fprintf(&b, "\n%d notices list upstream changes outside the import, one `community-data` issue each. Merging records the commits above, which closes those issues, so review them first.\n", notices)
+	case retired > 1:
+		fmt.Fprintf(&b, "\n%d notices list upstream changes outside the import, one `community-data` issue each. Merging records the commits above, which closes those issues, so review them first.\n", retired)
+	}
+	switch {
+	case sets == 1:
+		b.WriteString("\n1 notice asks for an episode set to be regenerated. Merging this does not close it: the regeneration does.\n")
+	case sets > 1:
+		fmt.Fprintf(&b, "\n%d notices ask for episode sets to be regenerated. Merging this does not close them: the regenerations do.\n", sets)
 	}
 	return b.String()
 }

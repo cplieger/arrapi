@@ -300,7 +300,7 @@ func checkManifest(t *testing.T, folder string) {
 	}
 	var donors []string
 	for _, e := range entries {
-		if n := e.Name(); strings.HasSuffix(n, ".cs") || n == "LICENSE.md" || n == "LICENSE" {
+		if n := e.Name(); strings.HasSuffix(n, ".cs") || strings.HasSuffix(n, ".csproj") || n == "LICENSE.md" || n == "LICENSE" {
 			donors = append(donors, n)
 		}
 	}

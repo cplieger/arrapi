@@ -1,6 +1,7 @@
 {
   "commit": "5c6c271fdabaf3f6dda17511672f1f2ad7596ec5",
   "repository": "https://github.com/Sonarr/Sonarr",
+  "branch": "develop",
   "files": {
     "AdditionalDiacriticsProvider.cs": {
       "path": "src/NzbDrone.Common/Globalization/AdditionalDiacriticsProvider.cs",
@@ -45,6 +46,10 @@
     "RegexReplace.cs": {
       "path": "src/NzbDrone.Core/Parser/RegexReplace.cs",
       "sha256": "a533b38e7ede66cbb2e8f17d5dc1c293f8becddb5757c2c5c9598eb69096e588"
+    },
+    "Sonarr.Common.csproj": {
+      "path": "src/NzbDrone.Common/Sonarr.Common.csproj",
+      "sha256": "85a251dc197f49d74badf0f6bfca789bc4bee693c525430cc0776a3ddf5548eb"
     },
     "StringExtensions.cs": {
       "path": "src/NzbDrone.Common/Extensions/StringExtensions.cs",

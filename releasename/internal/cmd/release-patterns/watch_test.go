@@ -204,6 +204,13 @@ func runNotices(t *testing.T, u *watchUpstream) []notice {
 
 func tryNotices(t *testing.T, u *watchUpstream, manifest map[string]any) ([]notice, error) {
 	t.Helper()
+	return noticesAfter(t, u, manifest, nil)
+}
+
+// noticesAfter returns the notices from P, recorded for every upstream, to
+// the heads u names, after the episode set notices sets.
+func noticesAfter(t *testing.T, u *watchUpstream, manifest map[string]any, sets []notice) ([]notice, error) {
+	t.Helper()
 	name := rootPath(t.TempDir(), manifestFile)
 	b, err := json.Marshal(manifest)
 	if err != nil {
@@ -233,7 +240,7 @@ func tryNotices(t *testing.T, u *watchUpstream, manifest map[string]any) ([]noti
 	if err != nil {
 		return nil, err
 	}
-	got, err := w.notices(t.Context())
+	got, err := w.notices(t.Context(), sets)
 	if err == nil {
 		checkCIAccepts(t, got)
 	}
@@ -651,12 +658,12 @@ func TestCodeSpanQuotesUpstreamText(t *testing.T) {
 		})
 	}
 	t.Run("a line break inside a line shows", func(t *testing.T) {
-		if got := codeBlock("diff", []string{"+ @\"a\n b\""}, 10); got != "```diff\n+ @\"a⏎ b\"\n```" {
+		if got := diffBlock([]string{"+ @\"a\n b\""}, 10); got != "```diff\n+ @\"a⏎ b\"\n```" {
 			t.Errorf("got %q", got)
 		}
 	})
 	t.Run("a block fence outruns the text", func(t *testing.T) {
-		if got := codeBlock("diff", []string{"+ ````"}, 10); !strings.HasPrefix(got, "`````diff\n") {
+		if got := diffBlock([]string{"+ ````"}, 10); !strings.HasPrefix(got, "`````diff\n") {
 			t.Errorf("got %q", got)
 		}
 	})

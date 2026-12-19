@@ -1,6 +1,7 @@
 {
   "commit": "cab419ade8ac7fcab5bf80394ee492abd35d5f5a",
   "repository": "https://github.com/Sonarr/Sonarr",
+  "branch": "main",
   "files": {
     "LICENSE.md": {
       "path": "LICENSE.md",

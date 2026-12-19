@@ -184,6 +184,7 @@ type fixture struct {
 	atHead   map[string]string
 	statuses map[string]int
 	heads    map[string]string // repo -> the commit its branch names
+	branches map[string]string // "<repo>@<branch>" -> its head over heads; "" is a branch that does not exist
 	manifest map[string]any
 	recorded map[string]string // repo -> the commit patterns_gen.go records
 	extra    string            // an override no entry names
@@ -208,6 +209,7 @@ func newFixture(t *testing.T) *fixture {
 		atHead:   map[string]string{},
 		statuses: map[string]int{},
 		heads:    map[string]string{fixtureRepo: fixtureHead, trashRepo: fixtureHead},
+		branches: map[string]string{},
 		manifest: fixtureManifest(),
 		recorded: map[string]string{fixtureRepo: fixtureRecorded, trashRepo: fixtureRecorded},
 	}
@@ -256,12 +258,20 @@ func (f *fixture) serve(t *testing.T) *httptest.Server {
 	return srv
 }
 
-// api answers git/ref/heads/<branch> with the repository's head, whatever the
-// branch, and the contents API for one directory.
+// api answers git/ref/heads/<branch> with the branch's head in branches, else
+// the repository's head, and the contents API for one directory.
 func (f *fixture) api(w http.ResponseWriter, r *http.Request, rest string) {
 	if repo, branch, ok := strings.Cut(rest, "/git/ref/heads/"); ok {
+		head, named := f.branches[repo+"@"+branch]
+		switch {
+		case !named:
+			head = f.heads[repo]
+		case head == "":
+			http.NotFound(w, r)
+			return
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ref": "refs/heads/" + branch, "object": map[string]string{"sha": f.heads[repo], "type": "commit"},
+			"ref": "refs/heads/" + branch, "object": map[string]string{"sha": head, "type": "commit"},
 		})
 		return
 	}
