@@ -21,8 +21,13 @@ type tableRow struct {
 // patterns_gen.go, which the upstream package keeps unexported.
 func committedTable(t *testing.T, name string) []tableRow {
 	t.Helper()
+	return readTable(t, rootPath(repoRoot, generated), name)
+}
+
+// readTable reads the rows of the table variable name in the Go file file.
+func readTable(t *testing.T, file, name string) []tableRow {
+	t.Helper()
 	fset := token.NewFileSet()
-	file := rootPath(repoRoot, generated)
 	f, err := parser.ParseFile(fset, file, nil, parser.SkipObjectResolution)
 	if err != nil {
 		t.Fatal(err)
@@ -49,8 +54,28 @@ func committedTable(t *testing.T, name string) []tableRow {
 			return rows
 		}
 	}
-	t.Fatalf("patterns_gen.go declares no %s", name)
+	t.Fatalf("%s declares no %s", file, name)
 	return nil
+}
+
+// readList reads the rows of a composite literal's source text, such as a
+// row's Specs field.
+func readList(t *testing.T, src string) []tableRow {
+	t.Helper()
+	fset := token.NewFileSet()
+	e, err := parser.ParseExprFrom(fset, "", src, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, ok := e.(*ast.CompositeLit)
+	if !ok {
+		t.Fatalf("%q is not a composite literal", src)
+	}
+	rows := make([]tableRow, 0, len(list.Elts))
+	for _, elt := range list.Elts {
+		rows = append(rows, readRow(t, fset, src, elt))
+	}
+	return rows
 }
 
 func readRow(t *testing.T, fset *token.FileSet, src string, elt ast.Expr) tableRow {

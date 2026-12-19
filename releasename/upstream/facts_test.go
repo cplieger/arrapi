@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/arrapi/v4/releasename"
+	"github.com/cplieger/arrapi/v4/releasename/internal/table"
 )
 
 var allHeights = []releasename.Resolution{
@@ -38,8 +39,6 @@ var (
 	movie   = []releasename.Kind{releasename.Movie}
 )
 
-// TestReadFacts pins what each reader states for each spelling it reads or
-// must not read.
 func TestReadFacts(t *testing.T) {
 	const (
 		bluRay = releasename.BluRay
@@ -91,6 +90,9 @@ func TestReadFacts(t *testing.T) {
 		{"[Group] Show - 01 (1280x720p) [BD1080AF]", both, facts{Source: bluRay, Resolution: releasename.R720p}},
 		{"Title.BD2160", both, facts{Source: bluRay, Resolution: releasename.R2160p}},
 		{"Title.bd10800", both, facts{Source: bluRay}},
+		{"Title.XBD1080", both, facts{Source: bluRay}},
+		{"Title.BD1080界", both, facts{Source: bluRay}},
+		{"Show.S01E01.1080p-GROUP.720p", both, facts{Resolution: releasename.R1080p}},
 
 		{"[Grp] Show - 01 (WEB DL1080p)", both, facts{Source: webDL, Resolution: releasename.R1080p}},
 		{"Show - 01v\u0663 [720p]", both, facts{Resolution: releasename.R720p}},
@@ -151,6 +153,22 @@ func TestReadFactsParsed(t *testing.T) {
 	want := releasename.Parsed{Group: "GRP", Service: "AMZN", Source: releasename.WebDL, Resolution: releasename.R1080p, Codec: releasename.CodecH265}
 	if got != want {
 		t.Errorf("Parse = %+v, want %+v", got, want)
+	}
+}
+
+// TestCodecFamilyIsOneSpec: a codec row with no spec, or two, stops the
+// package with the table's message, never an index panic.
+func TestCodecFamilyIsOneSpec(t *testing.T) {
+	spec := table.Spec{Kind: "title", Pattern: "x"}
+	for _, specs := range [][]table.Spec{nil, {spec, spec}} {
+		func() {
+			defer func() {
+				if r := recover(); r != "upstream: codec family codec/x is not one title spec" {
+					t.Errorf("%d specs: recovered %v", len(specs), r)
+				}
+			}()
+			newFormats([]table.Format{{ID: "codec/x", Codec: releasename.CodecH264, Kind: releasename.Episode, Specs: specs}}, releasename.Episode)
+		}()
 	}
 }
 

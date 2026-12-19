@@ -20,7 +20,7 @@ func parseGo(name string) (*ast.File, error) {
 	return parser.ParseFile(token.NewFileSet(), name, nil, 0)
 }
 
-// constBlocks returns each const declaration's specs.
+// constBlocks returns the specs of each const declaration that has any.
 func constBlocks(f *ast.File) [][]*ast.ValueSpec {
 	var blocks [][]*ast.ValueSpec
 	for _, decl := range f.Decls {
@@ -34,7 +34,9 @@ func constBlocks(f *ast.File) [][]*ast.ValueSpec {
 				specs = append(specs, vs)
 			}
 		}
-		blocks = append(blocks, specs)
+		if len(specs) > 0 {
+			blocks = append(blocks, specs)
+		}
 	}
 	return blocks
 }
@@ -128,9 +130,9 @@ func stripRecord(b []byte) []byte {
 	return slices.Concat(b[:loc[0]+1], b[end:])
 }
 
-// readConstNames lists the constants of type typ, so a manifest naming
-// a missing one is refused instead of generating code that does not build.
-// The block's first spec carries the type; the rest repeat it by iota.
+// readConstNames lists the constants of type typ, so a manifest naming a
+// missing one is refused. A block's first spec carries the type; the rest
+// repeat it by iota.
 func readConstNames(name, typ string) (map[string]bool, error) {
 	f, err := parseGo(name)
 	if err != nil {

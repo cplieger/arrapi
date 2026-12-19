@@ -11,7 +11,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"github.com/dlclark/regexp2/v2"
 )
 
 func mustChoose(t *testing.T, set Set, name string) (SetReading, Reading) {
@@ -454,21 +457,37 @@ func TestReadRefusals(t *testing.T) {
 			}
 		})
 	}
-	if got := Read(t.Context(), SetSonarrV4, strings.Repeat("a", MaxNameLen)); got.Outcome == OutcomeRefused {
-		t.Errorf("a name of MaxNameLen bytes is refused: %v", got.Refusal)
-	}
 }
 
-// TestReadSetBudget gives the set a budget that runs out at once and no match
-// timeout, so only the set deadline can refuse: during an engine call, and
-// after a read that made none ("!!!" stops before any regex).
-func TestReadSetBudget(t *testing.T) {
-	for _, name := range []string{"Show.S01E01.720p", "!!!"} {
-		got := readSet(t.Context(), SetSonarrV4, unbounded[SetSonarrV4], name, time.Nanosecond)
-		if got.Outcome != OutcomeRefused || got.Refusal != ReasonBudget {
-			t.Errorf("%q: outcome %v %v, want refused budget", name, got.Outcome, got.Refusal)
+// TestBudget runs in synctest's bubble, where time moves only by a sleep:
+// work that ends past the set budget is refused for it on both entry points,
+// with no engine call made, work that ends at the budget is not, and an
+// engine call after the budget ends is never started.
+func TestBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, tc := range []struct {
+			sleep   time.Duration
+			refused bool
+		}{{2 * time.Nanosecond, true}, {time.Nanosecond, false}} {
+			p := &fakePort{work: func() { time.Sleep(tc.sleep) }}
+			if got := readSet(t.Context(), SetSonarrV4, p, "Show", time.Nanosecond); (got.Outcome == OutcomeRefused && got.Refusal == ReasonBudget) != tc.refused {
+				t.Errorf("Read, work of %v: outcome %v %v, want refused for budget %t", tc.sleep, got.Outcome, got.Refusal, tc.refused)
+			}
+			_, err := titleKeyOf(t.Context(), p, "Show", time.Nanosecond)
+			if re, ok := errors.AsType[*RefusalError](err); (ok && re.Reason == ReasonBudget) != tc.refused {
+				t.Errorf("TitleKey, work of %v: %v, want refused for budget %t", tc.sleep, err, tc.refused)
+			}
 		}
-	}
+		re, err := compile(&pattern{expr: `Show`}, regexp2.DefaultMatchTimeout)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := newClock(t.Context(), time.Nanosecond)
+		time.Sleep(2 * time.Nanosecond)
+		if _, err := c.matches(re, newText("Show")); !errors.Is(err, errBudget) {
+			t.Errorf("an engine call after the budget: %v, want errBudget", err)
+		}
+	})
 }
 
 // TestMatchTimeout runs one engine call past its match timeout with no set

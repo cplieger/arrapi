@@ -105,7 +105,7 @@ const (
 )
 
 // Parsed is one name read by the imported tables; the zero value is a name
-// nothing matched, and each zero field a fact the name does not state.
+// nothing matched.
 type Parsed struct {
 	// Group is the release group after upstream's clean, exception and
 	// invalid-group steps; "" when none.
