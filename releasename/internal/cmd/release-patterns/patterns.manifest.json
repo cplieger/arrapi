@@ -22,6 +22,7 @@
       "id": "source/episode",
       "upstream": "sonarr",
       "path": "src/NzbDrone.Core/Parser/QualityParser.cs",
+      "owner": "NzbDrone.Core.Parser.QualityParser",
       "symbol": "SourceRegex",
       "kind": "regex",
       "options": [
@@ -46,6 +47,7 @@
       "id": "source-other/episode",
       "upstream": "sonarr",
       "path": "src/NzbDrone.Core/Parser/QualityParser.cs",
+      "owner": "NzbDrone.Core.Parser.QualityParser",
       "symbol": "OtherSourceRegex",
       "kind": "regex",
       "options": [
@@ -60,6 +62,7 @@
       "id": "anime-bluray/episode",
       "upstream": "sonarr",
       "path": "src/NzbDrone.Core/Parser/QualityParser.cs",
+      "owner": "NzbDrone.Core.Parser.QualityParser",
       "symbol": "AnimeBlurayRegex",
       "kind": "regex",
       "options": [
@@ -70,6 +73,7 @@
       "id": "anime-webdl/episode",
       "upstream": "sonarr",
       "path": "src/NzbDrone.Core/Parser/QualityParser.cs",
+      "owner": "NzbDrone.Core.Parser.QualityParser",
       "symbol": "AnimeWebDlRegex",
       "kind": "regex",
       "options": [
@@ -80,6 +84,7 @@
       "id": "remux/episode",
       "upstream": "sonarr",
       "path": "src/NzbDrone.Core/Parser/QualityParser.cs",
+      "owner": "NzbDrone.Core.Parser.QualityParser",
       "symbol": "RemuxRegex",
       "kind": "regex",
       "options": [
@@ -90,6 +95,7 @@
       "id": "rawhd/episode",
       "upstream": "sonarr",
       "path": "src/NzbDrone.Core/Parser/QualityParser.cs",
+      "owner": "NzbDrone.Core.Parser.QualityParser",
       "symbol": "RawHDRegex",
       "kind": "regex",
       "options": [
@@ -100,6 +106,7 @@
       "id": "group/release/episode",
       "upstream": "sonarr",
       "path": "src/NzbDrone.Core/Parser/ReleaseGroupParser.cs",
+      "owner": "NzbDrone.Core.Parser.ReleaseGroupParser",
       "symbol": "ReleaseGroupRegex",
       "kind": "regex",
       "options": [
@@ -111,6 +118,7 @@
       "id": "group/invalid/episode",
       "upstream": "sonarr",
       "path": "src/NzbDrone.Core/Parser/ReleaseGroupParser.cs",
+      "owner": "NzbDrone.Core.Parser.ReleaseGroupParser",
       "symbol": "InvalidReleaseGroupRegex",
       "kind": "regex",
       "options": [
@@ -121,6 +129,7 @@
       "id": "group/anime/episode",
       "upstream": "sonarr",
       "path": "src/NzbDrone.Core/Parser/ReleaseGroupParser.cs",
+      "owner": "NzbDrone.Core.Parser.ReleaseGroupParser",
       "symbol": "AnimeReleaseGroupRegex",
       "kind": "regex",
       "options": [
@@ -134,6 +143,7 @@
       "id": "group/exception-exact/episode",
       "upstream": "sonarr",
       "path": "src/NzbDrone.Core/Parser/ReleaseGroupParser.cs",
+      "owner": "NzbDrone.Core.Parser.ReleaseGroupParser",
       "symbol": "ExceptionReleaseGroupRegexExact",
       "kind": "regex",
       "options": [
@@ -147,6 +157,7 @@
       "id": "group/exception/episode",
       "upstream": "sonarr",
       "path": "src/NzbDrone.Core/Parser/ReleaseGroupParser.cs",
+      "owner": "NzbDrone.Core.Parser.ReleaseGroupParser",
       "symbol": "ExceptionReleaseGroupRegex",
       "kind": "regex",
       "options": [
@@ -160,6 +171,7 @@
       "id": "group/clean/episode",
       "upstream": "sonarr",
       "path": "src/NzbDrone.Core/Parser/ReleaseGroupParser.cs",
+      "owner": "NzbDrone.Core.Parser.ReleaseGroupParser",
       "symbol": "CleanReleaseGroupRegex",
       "kind": "replace",
       "options": [
@@ -170,6 +182,7 @@
       "id": "prefix/website/episode",
       "upstream": "sonarr",
       "path": "src/NzbDrone.Core/Parser/ParserCommon.cs",
+      "owner": "NzbDrone.Core.Parser.ParserCommon",
       "symbol": "WebsitePrefixRegex",
       "kind": "replace",
       "options": [
@@ -180,6 +193,7 @@
       "id": "suffix/torrent/episode",
       "upstream": "sonarr",
       "path": "src/NzbDrone.Core/Parser/ParserCommon.cs",
+      "owner": "NzbDrone.Core.Parser.ParserCommon",
       "symbol": "CleanTorrentSuffixRegex",
       "kind": "replace",
       "options": [
@@ -190,6 +204,7 @@
       "id": "extension/pattern/episode",
       "upstream": "sonarr",
       "path": "src/NzbDrone.Core/MediaFiles/FileExtensions.cs",
+      "owner": "NzbDrone.Core.MediaFiles.FileExtensions",
       "symbol": "FileExtensionRegex",
       "kind": "regex",
       "options": [
@@ -200,6 +215,7 @@
       "id": "extension/media/episode",
       "upstream": "sonarr",
       "path": "src/NzbDrone.Core/MediaFiles/MediaFileExtensions.cs",
+      "owner": "NzbDrone.Core.MediaFiles.MediaFileExtensions",
       "symbol": "FileExtensions",
       "kind": "list"
     },
@@ -207,6 +223,7 @@
       "id": "extension/usenet/episode",
       "upstream": "sonarr",
       "path": "src/NzbDrone.Core/MediaFiles/FileExtensions.cs",
+      "owner": "NzbDrone.Core.MediaFiles.FileExtensions",
       "symbol": "UsenetExtensions",
       "kind": "list"
     },
@@ -214,6 +231,7 @@
       "id": "source-enum/episode",
       "upstream": "sonarr",
       "path": "src/NzbDrone.Core/Qualities/QualitySource.cs",
+      "owner": "NzbDrone.Core.Qualities",
       "symbol": "QualitySource",
       "kind": "enum",
       "members": {
@@ -253,6 +271,7 @@
       "id": "source/movie",
       "upstream": "radarr",
       "path": "src/NzbDrone.Core/Parser/QualityParser.cs",
+      "owner": "NzbDrone.Core.Parser.QualityParser",
       "symbol": "SourceRegex",
       "kind": "regex",
       "options": [
@@ -284,6 +303,7 @@
       "id": "source-other/movie",
       "upstream": "radarr",
       "path": "src/NzbDrone.Core/Parser/QualityParser.cs",
+      "owner": "NzbDrone.Core.Parser.QualityParser",
       "symbol": "OtherSourceRegex",
       "kind": "regex",
       "options": [
@@ -298,6 +318,7 @@
       "id": "anime-bluray/movie",
       "upstream": "radarr",
       "path": "src/NzbDrone.Core/Parser/QualityParser.cs",
+      "owner": "NzbDrone.Core.Parser.QualityParser",
       "symbol": "AnimeBlurayRegex",
       "kind": "regex",
       "options": [
@@ -308,6 +329,7 @@
       "id": "anime-webdl/movie",
       "upstream": "radarr",
       "path": "src/NzbDrone.Core/Parser/QualityParser.cs",
+      "owner": "NzbDrone.Core.Parser.QualityParser",
       "symbol": "AnimeWebDlRegex",
       "kind": "regex",
       "options": [
@@ -318,6 +340,7 @@
       "id": "remux/movie",
       "upstream": "radarr",
       "path": "src/NzbDrone.Core/Parser/QualityParser.cs",
+      "owner": "NzbDrone.Core.Parser.QualityParser",
       "symbol": "RemuxRegex",
       "kind": "regex",
       "options": [
@@ -328,6 +351,7 @@
       "id": "rawhd/movie",
       "upstream": "radarr",
       "path": "src/NzbDrone.Core/Parser/QualityParser.cs",
+      "owner": "NzbDrone.Core.Parser.QualityParser",
       "symbol": "RawHDRegex",
       "kind": "regex",
       "options": [
@@ -338,6 +362,7 @@
       "id": "group/release/movie",
       "upstream": "radarr",
       "path": "src/NzbDrone.Core/Parser/ReleaseGroupParser.cs",
+      "owner": "NzbDrone.Core.Parser.ReleaseGroupParser",
       "symbol": "ReleaseGroupRegex",
       "kind": "regex",
       "options": [
@@ -349,6 +374,7 @@
       "id": "group/invalid/movie",
       "upstream": "radarr",
       "path": "src/NzbDrone.Core/Parser/ReleaseGroupParser.cs",
+      "owner": "NzbDrone.Core.Parser.ReleaseGroupParser",
       "symbol": "InvalidReleaseGroupRegex",
       "kind": "regex",
       "options": [
@@ -359,6 +385,7 @@
       "id": "group/anime/movie",
       "upstream": "radarr",
       "path": "src/NzbDrone.Core/Parser/ReleaseGroupParser.cs",
+      "owner": "NzbDrone.Core.Parser.ReleaseGroupParser",
       "symbol": "AnimeReleaseGroupRegex",
       "kind": "regex",
       "options": [
@@ -372,6 +399,7 @@
       "id": "group/exception-exact/movie",
       "upstream": "radarr",
       "path": "src/NzbDrone.Core/Parser/ReleaseGroupParser.cs",
+      "owner": "NzbDrone.Core.Parser.ReleaseGroupParser",
       "symbol": "ExceptionReleaseGroupRegexExact",
       "kind": "regex",
       "options": [
@@ -385,6 +413,7 @@
       "id": "group/exception/movie",
       "upstream": "radarr",
       "path": "src/NzbDrone.Core/Parser/ReleaseGroupParser.cs",
+      "owner": "NzbDrone.Core.Parser.ReleaseGroupParser",
       "symbol": "ExceptionReleaseGroupRegex",
       "kind": "regex",
       "options": [
@@ -398,6 +427,7 @@
       "id": "group/clean/movie",
       "upstream": "radarr",
       "path": "src/NzbDrone.Core/Parser/ReleaseGroupParser.cs",
+      "owner": "NzbDrone.Core.Parser.ReleaseGroupParser",
       "symbol": "CleanReleaseGroupRegex",
       "kind": "replace",
       "options": [
@@ -408,6 +438,7 @@
       "id": "prefix/website/movie",
       "upstream": "radarr",
       "path": "src/NzbDrone.Core/Parser/ParserCommon.cs",
+      "owner": "NzbDrone.Core.Parser.ParserCommon",
       "symbol": "WebsitePrefixRegex",
       "kind": "replace",
       "options": [
@@ -418,6 +449,7 @@
       "id": "suffix/torrent/movie",
       "upstream": "radarr",
       "path": "src/NzbDrone.Core/Parser/ParserCommon.cs",
+      "owner": "NzbDrone.Core.Parser.ParserCommon",
       "symbol": "CleanTorrentSuffixRegex",
       "kind": "replace",
       "options": [
@@ -428,6 +460,7 @@
       "id": "extension/pattern/movie",
       "upstream": "radarr",
       "path": "src/NzbDrone.Core/MediaFiles/FileExtensions.cs",
+      "owner": "NzbDrone.Core.MediaFiles.FileExtensions",
       "symbol": "FileExtensionRegex",
       "kind": "regex",
       "options": [
@@ -438,6 +471,7 @@
       "id": "extension/media/movie",
       "upstream": "radarr",
       "path": "src/NzbDrone.Core/MediaFiles/MediaFileExtensions.cs",
+      "owner": "NzbDrone.Core.MediaFiles.MediaFileExtensions",
       "symbol": "FileExtensions",
       "kind": "list"
     },
@@ -445,6 +479,7 @@
       "id": "extension/usenet/movie",
       "upstream": "radarr",
       "path": "src/NzbDrone.Core/MediaFiles/FileExtensions.cs",
+      "owner": "NzbDrone.Core.MediaFiles.FileExtensions",
       "symbol": "UsenetExtensions",
       "kind": "list"
     },
@@ -452,6 +487,7 @@
       "id": "edition/movie",
       "upstream": "radarr",
       "path": "src/NzbDrone.Core/Parser/Parser.cs",
+      "owner": "NzbDrone.Core.Parser.Parser",
       "symbol": "EditionRegex",
       "kind": "regex",
       "options": [
@@ -465,6 +501,7 @@
       "id": "source-enum/movie",
       "upstream": "radarr",
       "path": "src/NzbDrone.Core/Qualities/QualitySource.cs",
+      "owner": "NzbDrone.Core.Qualities",
       "symbol": "QualitySource",
       "kind": "enum",
       "members": {

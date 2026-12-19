@@ -31,6 +31,7 @@ const (
 type Field struct {
 	Go    string // the table field
 	File  string // donor file name, as in the set's testdata folder
+	Owner string // the dotted namespace and type path that declares Decl
 	Decl  string // the C# declaration name
 	Shape Shape
 }
@@ -60,9 +61,9 @@ func Render(t *Table) ([]byte, error) {
 	}
 	fmt.Fprintf(&b, "\npackage episode\n\nvar %s = table{\n\tset:    %s,\n\tcommit: %q,\n", t.Var, t.Set, t.Commit)
 	for _, f := range t.Fields {
-		d, ok := t.Decls[f.File][f.Decl]
+		d, ok := t.Decls[f.File][f.Owner+"."+f.Decl]
 		if !ok {
-			return nil, fmt.Errorf("%s declares no %s", f.File, f.Decl)
+			return nil, fmt.Errorf("%s declares no %s in %s", f.File, f.Decl, f.Owner)
 		}
 		fmt.Fprintf(&b, "\t// %s %s (line %d)\n", f.File, f.Decl, d.Line)
 		lit, err := t.fieldLit(f.Shape, &d)

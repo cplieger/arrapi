@@ -65,7 +65,7 @@ func TestParse(t *testing.T) {
 		t.Errorf("declarations %v, want %d", slices.Sorted(maps.Keys(got)), len(want))
 	}
 	for name, w := range want {
-		g, ok := got[name]
+		g, ok := got["Parser."+name]
 		if !ok {
 			t.Errorf("%s: missing", name)
 			continue
@@ -124,11 +124,15 @@ func TestParseRefuses(t *testing.T) {
 		"three-quote raw":   "static string S = \"\"\"x\"\"\"; static readonly Regex R = new Regex(@\"x\");",
 		"raw in a hole":     "static string S = $\"{F(\"\"\"x\"\"\")}\"; static readonly Regex R = new Regex(@\"x\");",
 	} {
-		if _, err := Parse([]byte(src)); err == nil {
+		if _, err := Parse([]byte(inType(src))); err == nil {
 			t.Errorf("%s: Parse accepted %s", name, src)
 		}
 	}
 }
+
+// inType puts src in a class P, its first line on P's line, so the
+// declarations in it are members and keep their line numbers.
+func inType(src string) string { return "class P { " + src + "\n}\n" }
 
 // TestParseRefusesWithAReason: the separator, argument and option rules,
 // nested arrays and a conditional directive anywhere are refused at their
@@ -147,8 +151,18 @@ func TestParseRefusesWithAReason(t *testing.T) {
 		{"an unsupported constructor", "\nstatic readonly Regex R = new Other(@\"x\");", "line 2: an unsupported constructor"},
 		{"a comparer written as a string", `static readonly Dictionary<string, int> R = new("StringComparer.OrdinalIgnoreCase") { { "a", 1 } };`, "line 1: a dictionary takes no argument or only StringComparer.OrdinalIgnoreCase"},
 		{"an empty dictionary value", `static readonly Dictionary<string, int> R = new() { { "a", } };`, "line 1: an empty dictionary value"},
-		{"a using alias of a name the grammar reads", "using Regex = Other.Regex;\nstatic readonly Regex R = new Regex(@\"x\");", "line 1: a using alias of a name the reader interprets"},
-		{"an unsafe using alias", "global using unsafe RegexOptions = Other;\nstatic readonly Regex R = new Regex(@\"x\");", "line 1: a using alias of a name the reader interprets"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := Parse([]byte(inType(c.src)))
+			if err == nil || err.Error() != c.want {
+				t.Errorf("Parse = %v, want %q", err, c.want)
+			}
+		})
+	}
+	for _, c := range []struct{ name, src, want string }{
+		{"a using alias of a name the grammar reads", "using Regex = Other.Regex;\nclass P { static readonly Regex R = new Regex(@\"x\"); }", "line 1: a using alias of a name the reader interprets"},
+		{"an unsafe using alias", "global using unsafe RegexOptions = Other;\nclass P { static readonly Regex R = new Regex(@\"x\"); }", "line 1: a using alias of a name the reader interprets"},
+		{"a field outside every type", `static readonly Regex R = new Regex(@"x");`, "line 1: a statement or member outside a type"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			_, err := Parse([]byte(c.src))
@@ -163,8 +177,8 @@ func TestParseRefusesWithAReason(t *testing.T) {
 // interpolation hole neither ends the hole nor hides a declaration after it.
 func TestParseReadsPastHoles(t *testing.T) {
 	src := "string A() => $\"{'}'}\";\nstring B() => $\"{'\"'}\";\nstatic readonly Regex R = new Regex(@\"x\");\n"
-	got, err := Parse([]byte(src))
-	if err != nil || got["R"].Line != 3 || len(got["R"].Regexes) != 1 || got["R"].Regexes[0].Pattern != "x" {
+	got, err := Parse([]byte(inType(src)))
+	if r := got["P.R"]; err != nil || r.Line != 3 || len(r.Regexes) != 1 || r.Regexes[0].Pattern != "x" {
 		t.Errorf("Parse = %+v, %v", got, err)
 	}
 }
@@ -174,11 +188,11 @@ func TestParseReadsPastHoles(t *testing.T) {
 func TestRenderRefuses(t *testing.T) {
 	render := func(r Regex) error {
 		_, err := Render(&Table{
-			Decls:  map[string]map[string]Decl{"P.cs": {"R": {Name: "R", Regexes: []Regex{r}}}},
+			Decls:  map[string]map[string]Decl{"P.cs": {"P.R": {Name: "R", Regexes: []Regex{r}}}},
 			Var:    "tbl",
 			Set:    "SetX",
 			Commit: "c0",
-			Fields: []Field{{Go: "f", File: "P.cs", Decl: "R", Shape: One}},
+			Fields: []Field{{Go: "f", File: "P.cs", Owner: "P", Decl: "R", Shape: One}},
 		})
 		return err
 	}
@@ -209,11 +223,11 @@ func TestRenderRefuses(t *testing.T) {
 // donor line.
 func TestRender(t *testing.T) {
 	out, err := Render(&Table{
-		Decls:  map[string]map[string]Decl{"P.cs": {"R": {Name: "R", Line: 3, Regexes: []Regex{{Pattern: `a"b\d`, Line: 3}}}}},
+		Decls:  map[string]map[string]Decl{"P.cs": {"P.R": {Name: "R", Line: 3, Regexes: []Regex{{Pattern: `a"b\d`, Line: 3}}}}},
 		Var:    "tbl",
 		Set:    "SetX",
 		Commit: "c0",
-		Fields: []Field{{Go: "f", File: "P.cs", Decl: "R", Shape: One}},
+		Fields: []Field{{Go: "f", File: "P.cs", Owner: "P", Decl: "R", Shape: One}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -232,11 +246,11 @@ func TestRender(t *testing.T) {
 func TestRenderDictionaries(t *testing.T) {
 	render := func(d Decl, shape Shape) (string, error) {
 		out, err := Render(&Table{
-			Decls:  map[string]map[string]Decl{"P.cs": {"R": d}},
+			Decls:  map[string]map[string]Decl{"P.cs": {"P.R": d}},
 			Var:    "tbl",
 			Set:    "SetX",
 			Commit: "c0",
-			Fields: []Field{{Go: "f", File: "P.cs", Decl: "R", Shape: shape}},
+			Fields: []Field{{Go: "f", File: "P.cs", Owner: "P", Decl: "R", Shape: shape}},
 		})
 		return string(out), err
 	}
@@ -272,11 +286,11 @@ func TestRenderDictionaries(t *testing.T) {
 			t.Errorf("%s: Render accepted it", name)
 		}
 	}
-	parsed, err := Parse([]byte(`static readonly Dictionary<string, int> R = new() { { "jan", "1" }, { "feb", '2' } };`))
+	parsed, err := Parse([]byte(inType(`static readonly Dictionary<string, int> R = new() { { "jan", "1" }, { "feb", '2' } };`)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d := parsed["R"]; !slices.Equal(d.Values, []string{`"1"`, "'2'"}) {
+	if d := parsed["P.R"]; !slices.Equal(d.Values, []string{`"1"`, "'2'"}) {
 		t.Errorf("literal values %q, want them in their quotes", d.Values)
 	} else if _, err := render(d, IntMap); err == nil {
 		t.Error("an int map of string and char literals: Render accepted it")
@@ -288,13 +302,13 @@ func TestRenderDictionaries(t *testing.T) {
 func TestRenderMarked(t *testing.T) {
 	render := func(opts ...string) (string, error) {
 		out, err := Render(&Table{
-			Decls:   map[string]map[string]Decl{"P.cs": {"R": {Name: "R", Regexes: []Regex{{Pattern: `S(?<season>\d)`, Line: 3, Options: opts}}}}},
+			Decls:   map[string]map[string]Decl{"P.cs": {"P.R": {Name: "R", Regexes: []Regex{{Pattern: `S(?<season>\d)`, Line: 3, Options: opts}}}}},
 			Var:     "tbl",
 			Set:     "SetX",
 			Commit:  "c0",
 			Markers: map[string]string{`S(?<season>\d)`: `«S»(?<season>\d)`},
 			Numbers: []string{"season"},
-			Fields:  []Field{{Go: "f", File: "P.cs", Decl: "R", Shape: ManyMarked}},
+			Fields:  []Field{{Go: "f", File: "P.cs", Owner: "P", Decl: "R", Shape: ManyMarked}},
 		})
 		return string(out), err
 	}
@@ -307,5 +321,67 @@ func TestRenderMarked(t *testing.T) {
 	}
 	if _, err := render("IgnorePatternWhitespace"); err == nil {
 		t.Error("a marked pattern with IgnorePatternWhitespace was accepted")
+	}
+}
+
+// TestParseKeysByOwner: each declaration is keyed by the namespace and type
+// that declare it, so a same-named field of a nested or another type is
+// never the one a table field names, and the provider is its type's.
+func TestParseKeysByOwner(t *testing.T) {
+	src := "using System.Collections.Generic;\nusing System.Text.RegularExpressions;\nnamespace N;\n" +
+		"public class Parser\n" +
+		"{\n" +
+		"    public static bool operator ==(Parser a, Parser b) { return true; }\n" +
+		"    public static bool operator !=(Parser a, Parser b) { return false; }\n" +
+		"    private static readonly Regex R = new Regex(@\"primary\");\n" +
+		"    private static class Helper\n" +
+		"    {\n" +
+		"        private static readonly Regex R = new Regex(@\"helper\");\n" +
+		"    }\n" +
+		"}\n" +
+		"public class Other\n" +
+		"{\n" +
+		"    private static readonly Regex Moved = new Regex(@\"other\");\n" +
+		"    " + provide + "{ {'a', \"b\"} }; }\n" +
+		"}\n" +
+		"file static class Parser2\n" +
+		"{\n" +
+		"    private static readonly Regex R = new Regex(@\"file-local\");\n" +
+		"}\n"
+	got, err := Parse([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"N.Parser.R": "primary", "N.Parser.Helper.R": "helper", "N.Other.Moved": "other", "N.file:Parser2.R": "file-local"}
+	for key, pattern := range want {
+		if r := got[key].Regexes; len(r) != 1 || r[0].Pattern != pattern {
+			t.Errorf("%s: %+v, want %q", key, got[key], pattern)
+		}
+	}
+	if _, ok := got["N.Other.Provide"]; !ok || len(got) != len(want)+1 {
+		t.Errorf("keys %v, want %v and N.Other.Provide", slices.Sorted(maps.Keys(got)), slices.Sorted(maps.Keys(want)))
+	}
+	for name, f := range map[string]Field{
+		"the helper's name in its own owner": {Go: "f", File: "P.cs", Owner: "N.Parser", Decl: "Moved", Shape: One},
+		"a field moved to another type":      {Go: "f", File: "P.cs", Owner: "N.Parser.Helper", Decl: "Moved", Shape: One},
+	} {
+		if _, err := Render(&Table{Decls: map[string]map[string]Decl{"P.cs": got}, Var: "tbl", Set: "SetX", Commit: "c0", Fields: []Field{f}}); err == nil || !strings.Contains(err.Error(), "declares no Moved in "+f.Owner) {
+			t.Errorf("%s: Render = %v", name, err)
+		}
+	}
+}
+
+// TestParseFileLocalTypeIsNoOwner: a file-local type (C# 11) of the owner's
+// name, in a file while the owner itself moved to another, is never the
+// table field's declaration.
+func TestParseFileLocalTypeIsNoOwner(t *testing.T) {
+	src := "using System.Text.RegularExpressions;\nnamespace N;\nfile static class Parser\n{\n    private static readonly Regex R = new Regex(@\"helper\");\n}\n"
+	got, err := Parse([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := Field{Go: "f", File: "Parser.cs", Owner: "N.Parser", Decl: "R", Shape: One}
+	if _, err := Render(&Table{Decls: map[string]map[string]Decl{"Parser.cs": got}, Var: "tbl", Set: "SetX", Commit: "c0", Fields: []Field{f}}); err == nil || !strings.Contains(err.Error(), "declares no R in N.Parser") {
+		t.Errorf("Render = %v, want no R in N.Parser (keys %v)", err, slices.Sorted(maps.Keys(got)))
 	}
 }

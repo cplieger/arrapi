@@ -171,11 +171,6 @@ func TestExtractFixtureSources(t *testing.T) {
     public void trailing(string title, [NotNull] Quality quality) { Parse(title); }
 
     private static readonly string[] Kept = Keep(["title"]);
-
-    public class Other
-    {
-        public static object[] Pairs = { new object[] { "other" } };
-    }
 }
 `
 	methods, err := extractFixture([]byte(src))
@@ -196,27 +191,18 @@ func TestExtractFixtureSources(t *testing.T) {
 	}
 }
 
-// TestExtractFixtureTypes: a source is read across the partial declarations
-// of its type, an index after a field's initializer is no member, and a
-// comparison in an argument is code.
+// TestExtractFixtureTypes: an index after a field's initializer is no
+// member, and a comparison in an argument is code.
 func TestExtractFixtureTypes(t *testing.T) {
-	const src = `public partial class F
+	const src = `public class F
 {
     [TestCaseSource("Cases")]
     [TestCase("b", Max == 3)]
     public void m(string a, bool b) { Parse(a); }
 
     private static readonly string Kept = new[] { "x" }[0];
-}
 
-public partial class F
-{
     static object[] Cases = { "a" };
-}
-
-public class F<T>
-{
-    static object[] Cases = { "other arity" };
 }
 `
 	methods, err := extractFixture([]byte(src))
@@ -240,15 +226,16 @@ func TestExtractFixtureRefuses(t *testing.T) {
 	}
 	const void = "public void m(string a)"
 	cases := []struct{ name, src, want string }{
-		{"rows with no method", "public class F\n{\n    [TestCase(\"a\")]\n}\n", "line 4: test cases with no method after them"},
-		{"rows at the end of the file", `[TestCase("a")]`, "line 1: test cases with no method after them"},
+		{"rows with no method", "public class F\n{\n    [TestCase(\"a\")]\n}\n", "line 4: attributes with no member after them"},
+		{"rows at the end of the file", `[TestCase("a")]`, "line 1: attributes with no member after them"},
+		{"rows before a lone semicolon", "public class F\n{\n    [TestCase(\"a\")]\n    ;\n}\n", "line 4: test cases with no method after them"},
 		{"concatenated argument", method(`[TestCase("a" + "b")]`, void), "line 3: a test case argument is not one literal"},
 		{"a named string argument", method(`[TestCase("a", Description = "b")]`, void), "line 3: a named test case property is not read"},
 		{"an interpolated argument", method(`[TestCase($"a{b}")]`, void), "line 3: a test case argument is not one literal"},
 		{"a generic argument", method(`[TestCase(typeof(List<int>))]`, void), "line 3: a test case argument holding < is not read"},
 		{"an empty argument", method(`[TestCase("a",)]`, void), "line 3: an empty test case argument"},
 		{"unterminated attribute", `[TestCase("a"`, "line 1: an unterminated attribute list"},
-		{"unterminated body", `[TestCase("a")] public void m() { x`, "line 1: an unterminated block"},
+		{"unterminated body", `public class F { [TestCase("a")] public void m() { x`, "line 1: an unterminated block"},
 		{"a verbatim TestCase", method(`[@TestCase("a")]`, void), "line 3: an attribute that names TestCase in a form that is not read"},
 		{"a verbatim TestCaseSource", method(`[@TestCaseSource(nameof(Cases))]`, void), "line 3: an attribute that names TestCase in a form that is not read"},
 		{"a qualification NUnit does not use", method(`[Framework.TestCase("a")]`, void), "line 3: an attribute that names TestCase in a form that is not read"},
@@ -282,6 +269,19 @@ func TestExtractFixtureRefuses(t *testing.T) {
 		{"a wrapped case data element", "public class F\n{\n    static object[] Cases = { (new TestCaseData(\"a\")) };\n    [TestCaseSource(\"Cases\")]\n    public void m(string a) { }\n}\n", "line 3: a test case source element that is not read"},
 		{"an empty source element", "public class F\n{\n    static object[] Cases = { , };\n    [TestCaseSource(\"Cases\")]\n    public void m(string a) { }\n}\n", "line 4: an empty test case source element"},
 		{"a Values parameter after a tuple return", method(`[Test]`, `public (int, int) m([Values(1, 2)] int a)`), "line 4: an attribute that makes test cases the reader cannot see"},
+		{"a top-level statement", "System.Console.WriteLine(\"setup\");\n" + method(`[TestCase("a")]`, void), "line 1: a statement or member outside a type"},
+		{"a test method outside every type", "using NUnit.Framework;\n[TestCase(\"a\")]\nvoid m(string a) { }\n", "line 3: a statement or member outside a type"},
+		{"a source a static constructor assigns", "using NUnit.Framework;\npublic class F\n{\n    static object[] Cases = { \"old\" };\n    static F() { Cases = new object[] { \"old\", \"new\" }; }\n    [TestCaseSource(nameof(Cases))]\n    public void m(string a) { }\n}\n", "line 6: a test case source named outside its declaration and attributes"},
+		{"a source a nested helper assigns", "using NUnit.Framework;\npublic class F\n{\n    private static object[] Cases = { \"old\" };\n    static F() { Setup.AddCases(); }\n    private static class Setup\n    {\n        internal static void AddCases() { Cases = new object[] { \"old\", \"new\" }; }\n    }\n    [TestCaseSource(nameof(Cases))]\n    public void m(string a) { }\n}\n", "line 10: a test case source named outside its declaration and attributes"},
+		{"a source whose element is written", "using NUnit.Framework;\npublic class F\n{\n    static object[] Cases = { \"old\" };\n    static F() { Cases[0] = \"new\"; }\n    [TestCaseSource(nameof(Cases))]\n    public void m(string a) { }\n}\n", "line 6: a test case source named outside its declaration and attributes"},
+		{"a source a constructor initializer assigns", "using NUnit.Framework;\npublic class F\n{\n    static object[] Cases = { \"old\" };\n    static F() { _ = new F(); }\n    public F() : this(Cases = new object[] { \"old\", \"new\" }) { }\n    private F(object[] rows) { }\n    [TestCaseSource(nameof(Cases))]\n    public void m(string a) { }\n}\n", "line 8: a test case source named outside its declaration and attributes"},
+		{"a source an interpolation hole assigns", "using NUnit.Framework;\npublic class F\n{\n    static object[] Cases = { \"old\" };\n    static string S = $\"{Cases = new object[] { \"old\", \"new\" }}\";\n    [TestCaseSource(nameof(Cases))]\n    public void m(string a) { }\n}\n", "line 6: a test case source named outside its declaration and attributes"},
+		{"a source read in code", "using NUnit.Framework;\npublic class F\n{\n    static object[] Cases = { \"old\" };\n    static int Count = Cases.Length;\n    [TestCaseSource(nameof(Cases))]\n    public void m(string a) { }\n}\n", "line 6: a test case source named outside its declaration and attributes"},
+		{"a same-named field of another type", "using NUnit.Framework;\npublic class F\n{\n    static object[] Cases = { \"a\" };\n    [TestCaseSource(nameof(Cases))]\n    public void m(string a) { }\n    public class Other { static object[] Cases = { \"other\" }; }\n}\n", "line 5: a test case source named outside its declaration and attributes"},
+		{"a same-named field of a type with type parameters", "using NUnit.Framework;\npublic class F\n{\n    static object[] Cases = { \"a\" };\n    [TestCaseSource(nameof(Cases))]\n    public void m(string a) { }\n}\npublic class F<T> { static object[] Cases = { \"other arity\" }; }\n", "line 5: a test case source named outside its declaration and attributes"},
+		{"a source of a partial type", "using NUnit.Framework;\npublic partial class F\n{\n    [TestCaseSource(\"Cases\")]\n    public void m(string a) { }\n}\npublic partial class F\n{\n    static object[] Cases = { \"a\" };\n}\n", "line 4: a test case source of a partial type"},
+		{"a source beside an interpolated string with a Unicode escape", "using NUnit.Framework;\npublic class F\n{\n    static object[] Cases = { \"old\" };\n    static string S = $\"{C\\u0061ses[0] = \"new\"}\";\n    [TestCaseSource(nameof(Cases))]\n    public void m(string a) { }\n}\n", "line 6: a test case source named outside its declaration and attributes"},
+		{"a nested new in a row's arguments", "using NUnit.Framework;\npublic class F\n{\n    static object[] Cases = { new object[] { new int[] { 1 } } };\n    [TestCaseSource(nameof(Cases))]\n    public void m(int[] a) { }\n}\n", "line 4: a test case source element that is not read"},
 		{"a source element that is not one literal", "public class F\n{\n    static object[] Cases = { new object[] { \"a\" + \"b\" } };\n    [TestCaseSource(\"Cases\")]\n    public void m(string a) { }\n}\n", "line 3: a test case argument is not one literal"},
 	}
 	for _, c := range cases {
@@ -289,6 +289,37 @@ func TestExtractFixtureRefuses(t *testing.T) {
 			_, err := extractFixture([]byte(c.src))
 			if err == nil || err.Error() != c.want {
 				t.Errorf("err = %v, want %q", err, c.want)
+			}
+		})
+	}
+}
+
+// TestExtractFixtureReadsPastOperators: block bodied operators end at their
+// blocks, so no test method after them, or its rows, is dropped from a read
+// that succeeds.
+func TestExtractFixtureReadsPastOperators(t *testing.T) {
+	for name, operators := range map[string]string{
+		"== and !=":           "public static bool operator ==(F a, F b) { return true; }\n    public static bool operator !=(F a, F b) { return false; }",
+		">= and <=":           "public static bool operator >=(F a, F b) { return true; }\n    public static bool operator <=(F a, F b) { return false; }",
+		"a compound operator": "public void operator +=(F b) { }",
+	} {
+		t.Run(name, func(t *testing.T) {
+			src := "using NUnit.Framework;\npublic class F\n{\n    " + operators + `
+    [TestCase("a")]
+    public void first(string a) { Assert.That(a, Is.Not.Null); }
+    private static int counter;
+    [TestCase("b")]
+    public void second(string b) { Assert.That(b, Is.Not.Null); }
+}`
+			methods, err := extractFixture([]byte(src))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(methods) != 2 || methods[0].Name != "first" || methods[1].Name != "second" {
+				t.Fatalf("methods = %+v, want first and second", methods)
+			}
+			if got := [][]string{rows(t, methods[0]), rows(t, methods[1])}; !slices.Equal(got[0], []string{`["a"]`}) || !slices.Equal(got[1], []string{`["b"]`}) {
+				t.Errorf("rows %q, want [a] and [b]", got)
 			}
 		})
 	}
