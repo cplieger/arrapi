@@ -156,13 +156,17 @@ func compact(t *testing.T, v any) []byte {
 
 // corpusNames is the golden names and every upstream fixture case's name.
 func corpusNames(t *testing.T) []string {
+	files := readFixtures(t)
+	if err := checkFormatted(files); err != nil {
+		t.Fatal(err)
+	}
 	var golden struct{ Names []string }
 	readJSON(t, "testdata/golden/names.json", &golden)
 	names := map[string]bool{}
 	for _, n := range golden.Names {
 		names[n] = true
 	}
-	for _, f := range readFixtures(t) {
+	for _, f := range files {
 		for _, m := range f.Methods {
 			if slices.Contains(formatted, m.Name) {
 				continue
@@ -194,7 +198,7 @@ type fixtureCase []json.RawMessage
 
 func (c fixtureCase) str(i int) (string, bool) {
 	var s string
-	if i >= len(c) || json.Unmarshal(c[i], &s) != nil {
+	if i >= len(c) || string(c[i]) == "null" || json.Unmarshal(c[i], &s) != nil {
 		return "", false
 	}
 	return s, true
@@ -284,7 +288,8 @@ var unasserted = []string{"should_be_able_to_parse_repack", "should_be_able_to_p
 var formatted = []string{"parsing_our_own_quality_enum_name", "should_parse_quality_from_other_source"}
 
 // checkFormatted refuses a formatted entry that names no fixture method, or
-// a method of that name whose body does not call string.Format.
+// a method of that name whose body does not pass a name it builds with
+// string.Format to the parser.
 func checkFormatted(files map[string]fixtureFile) error {
 	for _, name := range formatted {
 		found := false
@@ -293,8 +298,8 @@ func checkFormatted(files map[string]fixtureFile) error {
 				if m.Name != name {
 					continue
 				}
-				if found = true; !slices.Contains(m.Body, "string.Format") {
-					return fmt.Errorf("%s %s is listed as formatted, but its body does not call string.Format", id, name)
+				if found = true; !formatsItsNames(m.Body) {
+					return fmt.Errorf("%s %s is listed as formatted, but its body does not parse a name it builds with string.Format", id, name)
 				}
 			}
 		}
@@ -359,15 +364,31 @@ func assertions(t *testing.T, id, name string, body []string, c fixtureCase) (as
 	return assertion{}, false
 }
 
+// formatsItsNames reports whether body assigns string.Format's result to a
+// variable (var X = string.Format) and later passes X to the parser.
+func formatsItsNames(body []string) bool {
+	for i := 0; i+2 < len(body); i++ {
+		if body[i] != "var" || body[i+2] != "string.Format" {
+			continue
+		}
+		for j := i + 3; j+1 < len(body); j++ {
+			if (body[j] == "ParseAndVerifyQuality" || body[j] == "QualityParser.ParseQuality") && body[j+1] == body[i+1] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func TestCheckFormatted(t *testing.T) {
-	format := fixtureMethod{Name: formatted[1], Body: []string{"var", "title", "string.Format"}}
+	format := fixtureMethod{Name: formatted[1], Body: []string{"var", "title", "string.Format", "qualityString.Replace", "ParseAndVerifyQuality", "title", "quality"}}
 	for _, c := range []struct {
 		files map[string]fixtureFile
 		name  string
 		want  string
 	}{
 		{name: "every listed method formats its names", files: map[string]fixtureFile{
-			"quality/episode": {Methods: []fixtureMethod{{Name: formatted[0], Body: []string{"string.Format"}}}},
+			"quality/episode": {Methods: []fixtureMethod{{Name: formatted[0], Body: []string{"var", "fileName", "string.Format", "quality.Name", "var", "result", "QualityParser.ParseQuality", "fileName"}}}},
 			"quality/movie":   {Methods: []fixtureMethod{format}},
 		}},
 		{name: "a listed method that is gone", files: map[string]fixtureFile{
@@ -376,7 +397,11 @@ func TestCheckFormatted(t *testing.T) {
 		{name: "a listed method without string.Format", files: map[string]fixtureFile{
 			"quality/episode": {Methods: []fixtureMethod{{Name: formatted[0], Body: []string{"ParseAndVerifyQuality", "title"}}}},
 			"quality/movie":   {Methods: []fixtureMethod{format}},
-		}, want: "quality/episode " + formatted[0] + " is listed as formatted, but its body does not call string.Format"},
+		}, want: "quality/episode " + formatted[0] + " is listed as formatted, but its body does not parse a name it builds with string.Format"},
+		{name: "string.Format kept only for a message", files: map[string]fixtureFile{
+			"quality/episode": {Methods: []fixtureMethod{{Name: formatted[0], Body: []string{"var", "message", "string.Format", "ParseAndVerifyQuality", "title", "message"}}}},
+			"quality/movie":   {Methods: []fixtureMethod{format}},
+		}, want: "quality/episode " + formatted[0] + " is listed as formatted, but its body does not parse a name it builds with string.Format"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			err := checkFormatted(c.files)
@@ -387,24 +412,36 @@ func TestCheckFormatted(t *testing.T) {
 	}
 }
 
-func TestFixtureCaseLabel(t *testing.T) {
-	for row, want := range map[string]struct {
-		label string
-		ok    bool
+// TestFixtureCaseArguments: a case's name is a JSON string and nothing else;
+// its label is a string, or none when null or absent.
+func TestFixtureCaseArguments(t *testing.T) {
+	for _, c := range []struct {
+		name, row string
+		first     string
+		firstOK   bool
+		label     string
+		labelOK   bool
 	}{
-		`["a","g"]`:            {"g", true},
-		`["a",null]`:           {"", true},
-		`["a"]`:                {"", true},
-		`["a",{"code":"'x'"}]`: {"", false},
-		`["a",7]`:              {"", false},
+		{"a name and a label", `["a","g"]`, "a", true, "g", true},
+		{"a null label", `["a",null]`, "a", true, "", true},
+		{"no label", `["a"]`, "a", true, "", true},
+		{"a code label", `["a",{"code":"'x'"}]`, "a", true, "", false},
+		{"a number label", `["a",7]`, "a", true, "", false},
+		{"a null name", `[null,"g"]`, "", false, "g", true},
+		{"an empty name", `["","g"]`, "", true, "g", true},
 	} {
-		var c fixtureCase
-		if err := json.Unmarshal([]byte(row), &c); err != nil {
-			t.Fatal(err)
-		}
-		if label, ok := c.label(); label != want.label || ok != want.ok {
-			t.Errorf("%s: label %q, %v; want %q, %v", row, label, ok, want.label, want.ok)
-		}
+		t.Run(c.name, func(t *testing.T) {
+			var fc fixtureCase
+			if err := json.Unmarshal([]byte(c.row), &fc); err != nil {
+				t.Fatal(err)
+			}
+			if first, ok := fc.str(0); first != c.first || ok != c.firstOK {
+				t.Errorf("str(0) = %q, %v; want %q, %v", first, ok, c.first, c.firstOK)
+			}
+			if label, ok := fc.label(); label != c.label || ok != c.labelOK {
+				t.Errorf("label = %q, %v; want %q, %v", label, ok, c.label, c.labelOK)
+			}
+		})
 	}
 }
 

@@ -134,7 +134,11 @@ func TestExtractSymbolRefusesWhatItDoesNotRead(t *testing.T) {
 		{"another constructed type", "list", `HashSet<string> L = new List<string>() { ".mkv" };`, "line 1: constructs another type than the declared one"},
 		{"another constructed dictionary", "list", `Dictionary<string, Quality> L = new Dictionary<string, Other>() { };`, "line 1: constructs another type than the declared one"},
 		{"another constructed regex", "regex", `Regex L = new Other(@"x");`, "line 1: constructs another type than the declared one"},
-		{"a symbol declared twice", "list", "HashSet<string> L = new() { \".mkv\" };\nHashSet<string> L = new() { \".avi\" };", "declared more than once"},
+		{"a symbol declared twice", "list", "HashSet<string> L = new() { \".mkv\" };\nHashSet<string> L = new() { \".avi\" };", "line 2: declared more than once"},
+		{"a qualified type beside a nested helper's field", "regex", "System.Text.RegularExpressions.Regex L = new(@\"x\");\nclass Helper { static readonly Regex L = new(@\"y\"); }", "line 2: declared more than once"},
+		{"a method of the same name", "regex", "static readonly Regex L = new(@\"x\");\nstatic string L(string s) { return s; }", "line 2: declared more than once"},
+		{"a property with an expression body", "regex", `static Regex L => new(@"x");`, "line 1: declared in a form that is not read"},
+		{"a using alias of a name the grammar reads", "regex", "using RegexOptions = Other.Options;\nstatic readonly Regex L = new(@\"x\", RegexOptions.IgnoreCase);", "line 1: a using alias of a name the reader interprets"},
 		{"a call after the initializer", "list", `HashSet<string> L = new() { ".mkv" }.Concat(Other).ToHashSet();`, `line 1: expected ";"`},
 		{"a culture comparer", "list", `HashSet<string> L = new(StringComparer.CurrentCulture) { ".mkv" };`, "line 1: a constructor argument is not read"},
 		{"a call after the constructor", "regex", `Regex L = new(@"x", RegexOptions.IgnoreCase).Something;`, `line 1: expected ";"`},
@@ -150,7 +154,7 @@ func TestExtractSymbolRefusesWhatItDoesNotRead(t *testing.T) {
 		{"an enum with a base type", "enum", `enum L : int { A }`, "line 1: declared in a form that is not read"},
 		{"an auto-property", "regex", `private static Regex L { get; } = new(@"x");`, "line 1: declared in a form that is not read"},
 		{"a field with no initializer", "regex", `private static readonly Regex L;`, "line 1: declared in a form that is not read"},
-		{"an auto-property beside a same-named helper field", "regex", "private static Regex L { get; } = new(@\"x\");\nclass Helper { private static readonly Regex L = new(@\"y\"); }", "declared more than once"},
+		{"an auto-property beside a same-named helper field", "regex", "private static Regex L { get; } = new(@\"x\");\nclass Helper { private static readonly Regex L = new(@\"y\"); }", "line 2: declared more than once"},
 		{"a verbatim string.Empty", "replace", `RegexReplace L = new(@"x", @string.Empty);`, "line 1: the replacement is not a literal"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -221,13 +225,21 @@ func TestExtractSymbolReads(t *testing.T) {
 			t.Errorf("options %+v, %+v; want none", opts, r)
 		}
 	})
-	t.Run("a qualified type is another type", func(t *testing.T) {
-		if _, err := extractSymbol([]byte(`Other.Regex L = new(@"x");`), "L", "regex"); !errors.Is(err, errRenamed) {
-			t.Errorf("got %v, want renamed or removed", err)
+	for name, src := range map[string]string{"qualified": `Other.Regex L = new(@"x");`, "nullable": `static readonly Regex? L = new(@"x");`, "an array": `static readonly Regex[] L = { new(@"x") };`} {
+		t.Run("another type: "+name, func(t *testing.T) {
+			if _, err := extractSymbol([]byte(src), "L", "regex"); !errors.Is(err, errRenamed) {
+				t.Errorf("got %v, want renamed or removed", err)
+			}
+		})
+	}
+	t.Run("a local of the same name in a method is no declaration", func(t *testing.T) {
+		s, err := extractSymbol([]byte("static readonly Regex L = new(@\"x\");\nstatic void M() { Regex L = new(@\"y\"); }"), "L", "regex")
+		if err != nil || s.pattern != "x" {
+			t.Errorf("got %+v, %v", s, err)
 		}
 	})
 	t.Run("a long generic run and deep nesting", func(t *testing.T) {
-		long := strings.Repeat("a < ", 1<<16) + strings.Repeat("(", 1<<16) + strings.Repeat(")", 1<<16) + "\nRegex L = new(@\"x\");"
+		long := strings.Repeat("a < ", 1<<16) + strings.Repeat("(", 1<<16) + strings.Repeat(")", 1<<16) + ";\nRegex L = new(@\"x\");"
 		s, err := extractSymbol([]byte(long), "L", "regex")
 		if err != nil || s.pattern != "x" {
 			t.Errorf("got %+v, %v", s, err)

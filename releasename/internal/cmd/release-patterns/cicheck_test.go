@@ -110,7 +110,7 @@ func TestCIRefusalFollowsCIsRules(t *testing.T) {
 			"see :octocat:", "an escaped \\`@x`", "an entity &#64;user",
 			"`<!-- community-data id=trash-guides-cf-hfr -->`",
 		} {
-			t.Run(body, func(t *testing.T) {
+			t.Run(strings.ReplaceAll(body, "/", " "), func(t *testing.T) {
 				n := ciNotice()
 				n["body"] = body
 				if err := ciVerdict(t, n); err == nil {

@@ -74,6 +74,9 @@ func Parse(src []byte) (map[string]Decl, error) {
 	}
 	out := map[string]Decl{}
 	for i := 0; i+1 < len(toks); i++ {
+		if i+2 < len(toks) && toks[i].Keyword("using") && slices.ContainsFunc(aliased, func(n string) bool { return toks[i+1].Is(cslex.Ident, n) }) && toks[i+2].Is(cslex.Punct, "=") {
+			return nil, failAt(toks[i], "a using alias of a name the reader interprets")
+		}
 		name, init, provides, err := opening(toks, i)
 		if err != nil {
 			return nil, err
@@ -99,7 +102,10 @@ func Parse(src []byte) (map[string]Decl, error) {
 	return out, nil
 }
 
-// failAt is a refusal at t's line.
+// aliased are the names the grammar reads; a using alias of one would give
+// the name another meaning.
+var aliased = []string{typeRegex, typeRegexReplace, "RegexOptions", typeDictionary, "IDictionary", "StringComparer"}
+
 func failAt(t cslex.Token, what string) error { return &cslex.Error{Line: t.Line, What: what} }
 
 // atLine gives err, a refusal in the declaration named by t, a line: its own
@@ -135,7 +141,7 @@ func declaration(toks []cslex.Token, i int) (cslex.Token, int, bool) {
 		return cslex.Token{}, 0, false
 	}
 	j := i + 2
-	for j < len(toks) && !toks[j].Is(cslex.Punct, "=") && !toks[j].Is(cslex.Punct, ";") {
+	for j < len(toks) && j < i+maxDeclaration && !toks[j].Is(cslex.Punct, "=") && !toks[j].Is(cslex.Punct, ";") {
 		j++
 	}
 	if j >= len(toks) || !toks[j].Is(cslex.Punct, "=") || j-i < 4 {
@@ -147,6 +153,10 @@ func declaration(toks []cslex.Token, i int) (cslex.Token, int, bool) {
 	}
 	return name, j + 1, true
 }
+
+// maxDeclaration bounds the tokens from static to a read declaration's =:
+// every read form needs fewer.
+const maxDeclaration = 16
 
 // providerForm is the one Provide the table reads, up to its initializer.
 const providerForm = "public IDictionary<char, string> Provide() { return"
@@ -217,10 +227,10 @@ func (p *parser) peek() cslex.Token {
 	return end
 }
 
-func (p *parser) at(k cslex.Kind, text string) bool { return p.peek().Is(k, text) }
+func (p *parser) at(text string) bool { return p.peek().Is(cslex.Punct, text) }
 
-func (p *parser) expect(k cslex.Kind, text string) error {
-	if !p.at(k, text) {
+func (p *parser) expect(text string) error {
+	if !p.at(text) {
 		return failAt(p.peek(), "want "+strconv.Quote(text))
 	}
 	p.pos++
@@ -239,7 +249,7 @@ func (p *parser) expectKeyword(word string) error {
 // end checks what follows an initializer: its ;, and for a provider the }
 // closing its method right after it.
 func (p *parser) end(provides bool) error {
-	if !p.at(cslex.Punct, ";") {
+	if !p.at(";") {
 		return failAt(p.peek(), "want ; after the initializer")
 	}
 	if provides && (p.pos+1 >= len(p.toks) || !p.toks[p.pos+1].Is(cslex.Punct, "}")) {
@@ -255,7 +265,7 @@ func (p *parser) initializer() (Decl, error) {
 	}
 	typ := p.constructed()
 	switch {
-	case p.at(cslex.Punct, "["): // new[] { ... } or new T[] { ... }
+	case p.at("["): // new[] { ... } or new T[] { ... }
 		return p.array(typ)
 	case typ == typeDictionary:
 		return p.charDictionary()
@@ -266,7 +276,7 @@ func (p *parser) initializer() (Decl, error) {
 	if err != nil {
 		return Decl{}, err
 	}
-	if typ == "" && p.at(cslex.Punct, "{") { // a target-typed dictionary
+	if typ == "" && p.at("{") { // a target-typed dictionary
 		return p.dictionary(args)
 	}
 	r, err := regexCall(typ, args)
@@ -290,7 +300,7 @@ func (p *parser) constructed() string {
 // array reads [] { ... } after new or new T, checking T against the items.
 func (p *parser) array(typ string) (Decl, error) {
 	p.pos++
-	if err := p.expect(cslex.Punct, "]"); err != nil {
+	if err := p.expect("]"); err != nil {
 		return Decl{}, err
 	}
 	d, err := p.arrayBody()
@@ -303,7 +313,7 @@ func (p *parser) array(typ string) (Decl, error) {
 // dictionary reads a target-typed dictionary's { ... } after its arguments:
 // none (ordinal keys) or the OrdinalIgnoreCase comparer.
 func (p *parser) dictionary(args []arg) (Decl, error) {
-	fold := len(args) == 1 && argText(args[0]) == ordinalIgnoreCase
+	fold := len(args) == 1 && len(args[0]) == 3 && args[0][0].Is(cslex.Ident, "StringComparer") && args[0][1].Is(cslex.Punct, ".") && args[0][2].Is(cslex.Ident, "OrdinalIgnoreCase")
 	if len(args) > 0 && !fold {
 		return Decl{}, errors.New("a dictionary takes no argument or only " + ordinalIgnoreCase)
 	}
@@ -350,16 +360,16 @@ func distinctKeys(keys []string, fold bool) error {
 // every item is a string literal.
 func (p *parser) arrayBody() (Decl, error) {
 	var d Decl
-	if err := p.expect(cslex.Punct, "{"); err != nil {
+	if err := p.expect("{"); err != nil {
 		return d, err
 	}
-	for !p.at(cslex.Punct, "}") {
+	for !p.at("}") {
 		if err := p.arrayItem(&d); err != nil {
 			return d, err
 		}
-		if p.at(cslex.Punct, ",") {
+		if p.at(",") {
 			p.pos++
-		} else if !p.at(cslex.Punct, "}") {
+		} else if !p.at("}") {
 			return d, failAt(p.peek(), "want , or } in an array")
 		}
 	}
@@ -379,7 +389,7 @@ func (p *parser) arrayItem(d *Decl) error {
 	case t.Keyword("new") && d.Strings == nil:
 		p.pos++
 		typ := p.constructed()
-		if typ != "" && typ != typeRegex && typ != typeRegexReplace || !p.at(cslex.Punct, "(") {
+		if typ != "" && typ != typeRegex && typ != typeRegexReplace || !p.at("(") {
 			return failAt(t, "an unsupported array item")
 		}
 		args, err := p.args()
@@ -401,11 +411,11 @@ func (p *parser) arrayItem(d *Decl) error {
 // tokens as written (entryValue); entries are separated by commas, with an
 // optional one after the last.
 func (p *parser) dictionaryBody(key cslex.Kind, literal bool) (keys, values []string, err error) {
-	if err := p.expect(cslex.Punct, "{"); err != nil {
+	if err := p.expect("{"); err != nil {
 		return nil, nil, err
 	}
-	for !p.at(cslex.Punct, "}") {
-		if err := p.expect(cslex.Punct, "{"); err != nil {
+	for !p.at("}") {
+		if err := p.expect("{"); err != nil {
 			return nil, nil, err
 		}
 		if p.peek().Kind != key {
@@ -413,7 +423,7 @@ func (p *parser) dictionaryBody(key cslex.Kind, literal bool) (keys, values []st
 		}
 		keys = append(keys, p.peek().Text)
 		p.pos++
-		if err := p.expect(cslex.Punct, ","); err != nil {
+		if err := p.expect(","); err != nil {
 			return nil, nil, err
 		}
 		value, err := p.entryValue(literal)
@@ -423,9 +433,9 @@ func (p *parser) dictionaryBody(key cslex.Kind, literal bool) (keys, values []st
 		values = append(values, value)
 		p.pos++
 		switch {
-		case p.at(cslex.Punct, ","):
+		case p.at(","):
 			p.pos++
-		case !p.at(cslex.Punct, "}"):
+		case !p.at("}"):
 			return nil, nil, failAt(p.peek(), "want , or } after a dictionary entry")
 		}
 	}
@@ -443,13 +453,16 @@ func (p *parser) entryValue(literal bool) (string, error) {
 			return "", failAt(v, "a dictionary value is not a string literal")
 		}
 		p.pos++
-		if !p.at(cslex.Punct, "}") {
+		if !p.at("}") {
 			return "", failAt(p.peek(), "want } after the value")
 		}
 		return v.Text, nil
 	}
+	if p.at("}") {
+		return "", failAt(p.peek(), "an empty dictionary value")
+	}
 	var value strings.Builder
-	for !p.at(cslex.Punct, "}") {
+	for !p.at("}") {
 		switch t := p.peek(); t.Kind {
 		case 0:
 			return "", failAt(t, "an unterminated dictionary entry")
@@ -471,14 +484,6 @@ type arg []cslex.Token
 // its keys are read lower-cased.
 const ordinalIgnoreCase = "StringComparer.OrdinalIgnoreCase"
 
-func argText(a arg) string {
-	var b strings.Builder
-	for _, t := range a {
-		b.WriteString(t.Text)
-	}
-	return b.String()
-}
-
 // arrayType checks an array's declared element type against its items.
 func arrayType(typ string, d *Decl) error {
 	switch {
@@ -495,7 +500,7 @@ func arrayType(typ string, d *Decl) error {
 // args reads a parenthesised argument list, one argument between every two
 // commas.
 func (p *parser) args() ([]arg, error) {
-	if err := p.expect(cslex.Punct, "("); err != nil {
+	if err := p.expect("("); err != nil {
 		return nil, err
 	}
 	var out []arg

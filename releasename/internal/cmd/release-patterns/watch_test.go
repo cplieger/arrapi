@@ -450,6 +450,15 @@ func TestNoticeLogicOutsideImportedSymbols(t *testing.T) {
 			t.Errorf("got %v", got)
 		}
 	})
+	t.Run("a line added to an imported multi-line pattern changes nothing", func(t *testing.T) {
+		u := newWatchUpstream()
+		two := strings.Replace(watchParser, `(?<stream>STREAM[-_. ]X)`, "(?<stream>STREAM[-_. ]X)\n            ", 1)
+		u.put(sonarrRp, recordedP, parserPath, two)
+		u.atHead(sonarrRp, parserPath, strings.Replace(two, "\n            ", "\n            \n            ", 1))
+		if got := runNotices(t, u); len(got) != 0 {
+			t.Errorf("got %v", ids(got))
+		}
+	})
 	t.Run("an imported declaration with no terminator stays visible", func(t *testing.T) {
 		u := newWatchUpstream()
 		src := strings.Replace(watchParser, "RegexOptions.IgnoreCase);", "RegexOptions.IgnoreCase)", 1)

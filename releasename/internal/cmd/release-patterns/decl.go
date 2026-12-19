@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -74,60 +75,73 @@ func extractSymbol(src []byte, symbol, kind string) (csSymbol, error) {
 	return sym, nil
 }
 
-var (
-	errRenamed  = errors.New("renamed or removed")
-	errDeclared = errors.New("declared more than once")
-)
+var errRenamed = errors.New("renamed or removed")
 
 // decl is where a declaration is: typ is its type's text, first the index
-// of the type's first token, at the index after its name.
+// of the type's first token, at the index after its name, and end the index
+// of the token that ends its member's head.
 type decl struct {
-	typ       string
-	first, at int
+	typ            string
+	first, at, end int
 }
 
-// findDecl finds symbol's one declaration: a name token that a type of kind
-// precedes, then a field initializer's = (an enum: its {). Every such name
-// is a candidate, whatever follows it, so a second one refuses the symbol
-// instead of hiding behind a form that is not read.
+// fieldModifiers may open a field's or an enum's head.
+var fieldModifiers = []string{"public", "private", "internal", "protected", "static", "readonly", "new", "const", "volatile", "unsafe"}
+
+// aliased are the names the declaration grammar reads; a using alias of one
+// would give the name another meaning.
+var aliased = []string{"Regex", "RegexReplace", "RegexOptions", "HashSet", "Dictionary", "StringComparer"}
+
+// findDecl finds symbol's one declaration among the file's members, whatever
+// its type: two refuse the symbol, and the one must have a type of kind
+// right after its modifiers and a supported form, a field initializer's =
+// (an enum: its body).
 func findDecl(toks []cslex.Token, symbol, kind string) (decl, error) {
-	found := decl{at: -1}
-	for i, t := range toks {
-		if !t.Is(cslex.Ident, symbol) {
-			continue
+	r := &tokReader{toks: toks}
+	var found []decl
+	err := r.walkMembers(func(m csMember) (bool, error) {
+		head := toks[m.head:m.end]
+		if len(head) > 2 && head[0].Keyword("using") && slices.ContainsFunc(aliased, func(n string) bool { return head[1].Is(cslex.Ident, n) }) && assignment(head[2:]) {
+			return false, fail(head[0], "a using alias of a name the reader interprets")
 		}
-		for _, typ := range declTypes[kind] {
-			words := strings.Fields(typ)
-			text, ok := matchType(toks, i-len(words), words)
-			if !ok {
-				continue
+		for _, i := range declarators(head) {
+			if head[i].Is(cslex.Ident, symbol) {
+				found = append(found, decl{first: m.head, at: m.head + i + 1, end: m.end})
 			}
-			if found.at >= 0 {
-				return decl{}, errDeclared
-			}
-			found = decl{typ: text, first: i - len(words), at: i + 1}
+		}
+		return false, nil
+	})
+	switch {
+	case err != nil:
+		return decl{}, err
+	case len(found) == 0:
+		return decl{}, errRenamed
+	case len(found) > 1:
+		return decl{}, fail(toks[found[1].at-1], "declared more than once")
+	}
+	d := found[0]
+	for d.first < d.at-1 && slices.ContainsFunc(fieldModifiers, toks[d.first].Keyword) {
+		d.first++
+	}
+	for _, typ := range declTypes[kind] {
+		words := strings.Fields(typ)
+		if text, ok := matchType(toks, d.first, words); ok && d.first+len(words) == d.at-1 {
+			d.typ = text
 		}
 	}
-	if found.at < 0 {
+	if d.typ == "" {
 		return decl{}, errRenamed
 	}
-	form := "="
-	if kind == kindEnum {
-		form = "{"
+	if kind == kindEnum && !(d.at == d.end && toks[d.end].Is(cslex.Punct, "{")) || kind != kindEnum && !assignment(toks[d.at:d.end]) {
+		return decl{}, fail(toks[d.at-1], "declared in a form that is not read")
 	}
-	if found.at >= len(toks) || !toks[found.at].Is(cslex.Punct, form) {
-		return decl{}, fail(toks[found.at-1], "declared in a form that is not read")
-	}
-	return found, nil
+	return d, nil
 }
 
-// matchType reports whether toks[at:] opens the type that words spell, not
-// qualified by a name before it, with the type's text.
+// matchType reports whether toks[at:] opens the type that words spell, with
+// the type's text.
 func matchType(toks []cslex.Token, at int, words []string) (string, bool) {
 	if at < 0 || at+len(words) > len(toks) {
-		return "", false
-	}
-	if at > 0 && (toks[at-1].Is(cslex.Punct, ".") || toks[at-1].Is(cslex.Punct, ":")) {
 		return "", false
 	}
 	var b strings.Builder
@@ -152,7 +166,6 @@ func matchType(toks []cslex.Token, at int, words []string) (string, bool) {
 	return b.String(), true
 }
 
-// fail is a refusal at t's line.
 func fail(t cslex.Token, what string) error { return &cslex.Error{Line: t.Line, What: what} }
 
 type tokReader struct {

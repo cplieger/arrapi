@@ -50,7 +50,8 @@ func TestLexTokens(t *testing.T) {
 		{"a directive inside generic arguments", "List<\n#if X\nint\n#endif\n> L", []tok{ident("List"), punct("<"), dir("if"), ident("int"), dir("endif"), punct(">"), ident("L")}},
 		{"identifiers take Unicode letters, digits, connectors and marks", "_a é ǅ Ⅻ a1 a_b e\u0301 a\u203fb", []tok{ident("_a"), ident("é"), ident("ǅ"), ident("Ⅻ"), ident("a1"), ident("a_b"), ident("e\u0301"), ident("a\u203fb")}},
 		{"dots and generic arguments are their own tokens", "HashSet<string> RegexOptions.IgnoreCase", []tok{ident("HashSet"), punct("<"), ident("string"), punct(">"), ident("RegexOptions"), punct("."), ident("IgnoreCase")}},
-		{"numbers", "0x1F_u 0B10 1_000 1.5e-3f .5 2UL 3lu 4m 6E+2", []tok{num("0x1F_u"), num("0B10"), num("1_000"), num("1.5e-3f"), num(".5"), num("2UL"), num("3lu"), num("4m"), num("6E+2")}},
+		{"numbers", "0x_1Fu 0B1_0 1__000 1.5e-3f .5 2UL 3lu 4m 6E+2 7d", []tok{num("0x_1Fu"), num("0B1_0"), num("1__000"), num("1.5e-3f"), num(".5"), num("2UL"), num("3lu"), num("4m"), num("6E+2"), num("7d")}},
+		{"a suffix only where its literal takes one", "0b10f 1.5u 0x1Fm", []tok{num("0b10"), ident("f"), num("1.5"), ident("u"), num("0x1F"), ident("m")}},
 		{"a hex number takes no exponent", "0xE+1", []tok{num("0xE"), punct("+"), num("1")}},
 		{"a dot before a name or a dot", "a.b 1.ToString 1..5", []tok{ident("a"), punct("."), ident("b"), num("1"), punct("."), ident("ToString"), num("1"), punct("."), punct("."), num("5")}},
 		{"simple escapes", `"\'\"\\\0\a\b\f\n\r\t\v"`, []tok{str("'\"\\\x00\a\b\f\n\r\t\v")}},
@@ -65,7 +66,7 @@ func TestLexTokens(t *testing.T) {
 		{"a format is text: a quoted colon", `$"{t:hh':'mm}"`, []tok{interp(`$"{t:hh':'mm}"`)}},
 		{"a format is text: #if", `$"{n:#if}"`, []tok{interp(`$"{n:#if}"`)}},
 		{"a format is text: commas and hashes", `$"{n:#,##0}"`, []tok{interp(`$"{n:#,##0}"`)}},
-		{"a format's doubled braces are text", `$"{x:a}}b{{c}"`, []tok{interp(`$"{x:a}}b{{c}"`)}},
+		{"a format ends at its first }", `$"{x:a}}}"`, []tok{interp(`$"{x:a}}}"`)}},
 		{"a verbatim format may span lines", "$@\"{x:a\nb}\"", []tok{interp("$@\"{x:a\nb}\"")}},
 		{"parenthesized colons stay in the code", `$"{(a ? b : c)}{(global::X.Y)}"`, []tok{interp(`$"{(a ? b : c)}{(global::X.Y)}"`)}},
 		{"a brace or a quote in a character in a hole", `$"{'}'}{'"'}"`, []tok{interp(`$"{'}'}{'"'}"`)}},
@@ -117,9 +118,16 @@ func TestLexRefuses(t *testing.T) {
 		{"an empty character literal", `''`, "line 1: a character literal holds no character"},
 		{"two characters", `'ab'`, "line 1: unterminated character literal"},
 		{"a lone } in an interpolated string", `$"a}b"`, "line 1: an interpolated string holds a lone }"},
-		{"a bare { in a format", `$"{x:{}"`, "line 1: an interpolation format holds a bare { or a quote"},
-		{"a quote in a format", `$"{x:a"b}"`, "line 1: an interpolation format holds a bare { or a quote"},
-		{"an escape that yields a brace in a format", `$"{x:\x7B}"`, "line 1: an escape in an interpolation format yields a brace"},
+		{"a { in a format", `$"{x:{}"`, "line 1: an interpolation format holds a { or a quote"},
+		{"a quote in a format", `$"{x:a"b}"`, "line 1: an interpolation format holds a { or a quote"},
+		{"a } after a format's end", `$"{x:a}}b}"`, "line 1: an interpolated string holds a lone }"},
+		{"an escape that yields a brace in a format", `$"{x:\x7B}"`, "line 1: an escape in an interpolated string yields a brace"},
+		{"an escape that yields a brace in an interpolated string's text", `$"a\u007Db"`, "line 1: an escape in an interpolated string yields a brace"},
+		{"a UTF-8 string in a hole", `$"{F("x"u8)}"`, "line 1: UTF-8 string literals are not read"},
+		{"a UTF-8 verbatim string in a hole", `$"{F(@"x"U8)}"`, "line 1: UTF-8 string literals are not read"},
+		{"a digit run that ends in _", "1_", "line 1: a numeric literal whose digits end in _"},
+		{"a hex digit run that ends in _", "0x1F_u", "line 1: a numeric literal whose digits end in _"},
+		{"a fraction that ends in _", "1.5_", "line 1: a numeric literal whose digits end in _"},
 		{"a line break in a regular string's format", "$\"{x:a\nb}\"", "line 1: a regular string holds a line break"},
 		{"a line break in a regular interpolated string's text", "$\"a\nb\"", "line 1: a regular string holds a line break"},
 		{"a hole's delimiters do not match", `$"{(]}"`, "line 1: an interpolation hole's delimiters do not match"},
@@ -173,10 +181,19 @@ func TestLexLines(t *testing.T) {
 }
 
 func TestLineBreak(t *testing.T) {
-	for s, want := range map[string]int{"\r\nx": 2, "\rx": 1, "\nx": 1, "\u0085x": 2, "\u2028x": 3, "\u2029x": 3, "x\n": 0, "": 0, "\u2027": 0} {
-		if got := LineBreak(s); got != want {
-			t.Errorf("LineBreak(%q) = %d, want %d", s, got, want)
-		}
+	for _, c := range []struct {
+		name, s string
+		want    int
+	}{
+		{"CR LF", "\r\nx", 2}, {"CR", "\rx", 1}, {"LF", "\nx", 1}, {"next line", "\u0085x", 2},
+		{"line separator", "\u2028x", 3}, {"paragraph separator", "\u2029x", 3},
+		{"a break later", "x\n", 0}, {"nothing", "", 0}, {"a neighbour of U+2028", "\u2027", 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := LineBreak(c.s); got != c.want {
+				t.Errorf("LineBreak(%q) = %d, want %d", c.s, got, c.want)
+			}
+		})
 	}
 }
 

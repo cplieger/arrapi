@@ -542,9 +542,10 @@ func (w *watcher) logicReport(ctx context.Context, k watchKey, from, to string) 
 // codeLines is src's code with comments and the manifest's declarations
 // from this file blanked, one line per non-blank line, its whitespace
 // collapsed outside the string and character literals and the directive
-// lines, which keep every byte; a directive line is never blanked. A
-// declaration renamed upstream is not found, so it shows as a change. A file
-// with a conditional directive is refused, so the caller compares its bytes.
+// lines, which keep every byte; a directive line is never blanked, and a
+// blanked line break still splits. A declaration renamed upstream is not
+// found, so it shows as a change. Source.Code's refusal of a conditional
+// sends the caller to its byte compare.
 func (w *watcher) codeLines(src []byte, k watchKey) ([]string, error) {
 	s, err := cslex.Lex(src)
 	if err != nil {
@@ -565,17 +566,24 @@ func (w *watcher) codeLines(src []byte, k watchKey) ([]string, error) {
 			mark(directive, t.Start, t.End)
 		}
 	}
-	text, str := bytes.Clone(src), string(src)
+	str := string(src)
+	breaks := make([]bool, len(src))
+	for i := 0; i < len(str); i++ {
+		if n := cslex.LineBreak(str[i:]); n > 0 {
+			mark(breaks, i, i+n)
+			i += n - 1
+		}
+	}
+	text := bytes.Clone(src)
 	for _, sp := range slices.Concat(s.Comments, w.declSpans(code, k)) {
-		for i := sp[0]; i < sp[1]; {
-			if n := cslex.LineBreak(str[i:]); n > 0 {
-				i += n
+		for i := sp[0]; i < sp[1]; i++ {
+			if directive[i] {
 				continue
 			}
-			if !directive[i] {
-				text[i], keep[i] = ' ', false
+			keep[i] = false
+			if !breaks[i] {
+				text[i] = ' '
 			}
-			i++
 		}
 	}
 	return collapse(text, keep), nil
@@ -625,8 +633,7 @@ func collapse(text []byte, keep []bool) []string {
 func isSpacing(c byte) bool { return c == ' ' || c == '\t' || c == '\v' || c == '\f' }
 
 // declSpans are the byte spans of the manifest's declarations from k's
-// file, each from its type to its terminator; one with no terminator is
-// left visible.
+// file, each from its type to its end; one with no end is left visible.
 func (w *watcher) declSpans(code []cslex.Token, k watchKey) [][2]int {
 	var spans [][2]int
 	for i := range w.m.Symbols {
@@ -638,34 +645,33 @@ func (w *watcher) declSpans(code []cslex.Token, k watchKey) [][2]int {
 		if err != nil {
 			continue
 		}
-		if end, ok := declEnd(code, d.at, s.Kind == kindEnum); ok {
+		if end, ok := declEnd(code, d, s.Kind == kindEnum); ok {
 			spans = append(spans, [2]int{code[d.first].Start, end})
 		}
 	}
 	return spans
 }
 
-// declEnd is the byte offset after the declaration whose name ends before
-// code[at]: its closing brace for an enum, else its semicolon, outside
-// brackets; ok is false when it has none.
-func declEnd(code []cslex.Token, at int, enum bool) (int, bool) {
-	depth := 0
-	for _, t := range code[at:] {
-		if t.Kind != cslex.Punct {
-			continue
+// declEnd is the byte offset after declaration d: the ; that ends its
+// member's head, or its initializer's block and the ; after it, or an enum's
+// block; ok is false when it ends otherwise.
+func declEnd(code []cslex.Token, d decl, enum bool) (int, bool) {
+	if d.end >= len(code) {
+		return 0, false
+	}
+	switch t := code[d.end]; {
+	case t.Is(cslex.Punct, ";") && !enum:
+		return t.End, true
+	case t.Is(cslex.Punct, "{"):
+		r := &tokReader{toks: code, pos: d.end + 1}
+		if _, err := r.until("}"); err != nil {
+			return 0, false
 		}
-		switch t.Text {
-		case "(", "{", "[":
-			depth++
-		case ")", "}", "]":
-			depth--
-			if enum && depth == 0 && t.Text == "}" {
-				return t.End, true
-			}
-		case ";":
-			if depth == 0 {
-				return t.End, true
-			}
+		if enum {
+			return code[r.pos-1].End, true
+		}
+		if end := r.peek(); end.Is(cslex.Punct, ";") {
+			return end.End, true
 		}
 	}
 	return 0, false

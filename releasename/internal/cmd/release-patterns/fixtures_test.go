@@ -164,13 +164,25 @@ func TestExtractFixtureSources(t *testing.T) {
     public void singles(Quality quality) { Parse(quality); }
 
     private static readonly object[] Singles = new object[] { Quality.SDTV, "a", null, };
+
+    public static object[] Trailing = { new object[] { "x", Quality.SDTV, }, };
+
+    [TestCaseSource(nameof(Trailing))]
+    public void trailing(string title, [NotNull] Quality quality) { Parse(title); }
+
+    private static readonly string[] Kept = Keep(["title"]);
+
+    public class Other
+    {
+        public static object[] Pairs = { new object[] { "other" } };
+    }
 }
 `
 	methods, err := extractFixture([]byte(src))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(methods) != 2 || methods[0].Name != "pairs" || methods[1].Name != "singles" {
+	if len(methods) != 3 || methods[0].Name != "pairs" || methods[1].Name != "singles" || methods[2].Name != "trailing" {
 		t.Fatalf("methods = %+v", methods)
 	}
 	if got, want := rows(t, methods[0]), []string{`["x",{"code":"Quality.DVD"}]`, `["SD TV",{"code":"Quality.SDTV"}]`, `["480p WEB-DL",{"code":"Quality.WEBDL480p"}]`}; !slices.Equal(got, want) {
@@ -178,6 +190,9 @@ func TestExtractFixtureSources(t *testing.T) {
 	}
 	if got, want := rows(t, methods[1]), []string{`[{"code":"Quality.SDTV"}]`, `["a"]`, `[null]`}; !slices.Equal(got, want) {
 		t.Errorf("singles' cases = %q, want %q", got, want)
+	}
+	if got, want := rows(t, methods[2]), []string{`["x",{"code":"Quality.SDTV"}]`}; !slices.Equal(got, want) {
+		t.Errorf("trailing's cases = %q, want %q", got, want)
 	}
 }
 
@@ -193,11 +208,11 @@ func TestExtractFixtureRefuses(t *testing.T) {
 		{"rows with no method", "public class F\n{\n    [TestCase(\"a\")]\n}\n", "line 4: test cases with no method after them"},
 		{"rows at the end of the file", `[TestCase("a")]`, "line 1: test cases with no method after them"},
 		{"concatenated argument", method(`[TestCase("a" + "b")]`, void), "line 3: a test case argument is not one literal"},
-		{"a named string argument", method(`[TestCase("a", Description = "b")]`, void), "line 3: a test case argument is not one literal"},
+		{"a named string argument", method(`[TestCase("a", Description = "b")]`, void), "line 3: a named test case property is not read"},
 		{"an interpolated argument", method(`[TestCase($"a{b}")]`, void), "line 3: a test case argument is not one literal"},
 		{"a generic argument", method(`[TestCase(typeof(List<int>))]`, void), "line 3: a test case argument holding < is not read"},
 		{"an empty argument", method(`[TestCase("a",)]`, void), "line 3: an empty test case argument"},
-		{"unterminated attribute", `[TestCase("a"`, "line 1: an unterminated argument list"},
+		{"unterminated attribute", `[TestCase("a"`, "line 1: an unterminated attribute list"},
 		{"unterminated body", `[TestCase("a")] public void m() { x`, "line 1: an unterminated block"},
 		{"a verbatim TestCase", method(`[@TestCase("a")]`, void), "line 3: an attribute that names TestCase in a form that is not read"},
 		{"a verbatim TestCaseSource", method(`[@TestCaseSource(nameof(Cases))]`, void), "line 3: an attribute that names TestCase in a form that is not read"},
@@ -216,11 +231,17 @@ func TestExtractFixtureRefuses(t *testing.T) {
 		{"a test case on a parameter", method(``, `public void m([TestCase("a")] string a)`), "line 4: a test case attribute on a parameter is not read"},
 		{"conditional compilation", "#if DEBUG\nstatic void Log() { }\n#endif\n" + method(`[TestCase("a")]`, void), "line 1: conditional compilation is not read"},
 		{"a } that closes nothing", "}", "line 1: a } that closes no block"},
-		{"a source the file does not declare", method(`[TestCaseSource(nameof(Cases))]`, void), "line 3: a test case source that is not one static object[] field in the file"},
-		{"a source that is not static", "public class F\n{\n    public object[] Cases = { \"a\" };\n    [TestCaseSource(\"Cases\")]\n    public void m(string a) { }\n}\n", "line 4: a test case source that is not one static object[] field in the file"},
-		{"a source declared twice", "public class F\n{\n    static object[] Cases = { \"a\" };\n    class G { static object[] Cases = { \"b\" }; }\n    [TestCaseSource(\"Cases\")]\n    public void m(string a) { }\n}\n", "line 5: a test case source that is not one static object[] field in the file"},
+		{"a source the file does not declare", method(`[TestCaseSource(nameof(Cases))]`, void), "line 3: a test case source that is not one static object[] field of its type"},
+		{"a source that is not static", "public class F\n{\n    public object[] Cases = { \"a\" };\n    [TestCaseSource(\"Cases\")]\n    public void m(string a) { }\n}\n", "line 4: a test case source that is not one static object[] field of its type"},
 		{"a source in another type", method(`[TestCaseSource(typeof(Sources), nameof(Sources.Cases))]`, void), "line 3: a test case source that is not read"},
 		{"a source with a qualified name", method(`[TestCaseSource(nameof(Other.Cases))]`, void), "line 3: a test case source that is not read"},
+		{"a source that joins another array", "public class F\n{\n    static object[] Cases = new object[] { \"a\" }.Concat(More).ToArray();\n    [TestCaseSource(\"Cases\")]\n    public void m(string a) { }\n}\n", "line 4: a test case source whose initializer is not one array"},
+		{"a source in a nested type only", "public class F\n{\n    class G { static object[] Cases = { \"a\" }; }\n    [TestCaseSource(\"Cases\")]\n    public void m(string a) { }\n}\n", "line 4: a test case source that is not one static object[] field of its type"},
+		{"a source element that is another array", "public class F\n{\n    static object[] Cases = { new[] { Quality.SDTV } };\n    [TestCaseSource(\"Cases\")]\n    public void m(Quality a) { }\n}\n", "line 3: a test case source element that is not read"},
+		{"a source element of case data", "public class F\n{\n    static object[] Cases = { new TestCaseData(\"a\") };\n    [TestCaseSource(\"Cases\")]\n    public void m(string a) { }\n}\n", "line 3: a test case source element that is not read"},
+		{"a named test case property", method(`[TestCase("a", ExpectedResult = true)]`, void), "line 3: a named test case property is not read"},
+		{"a Values parameter after another list", method(`[Test]`, `public void m([NotNull][Values(1, 2)] int a)`), "line 4: an attribute that makes test cases the reader cannot see"},
+		{"a global TestCaseSource outside NUnit", method(`[global::TestCaseSource("Cases")]`, void), "line 3: an attribute that names TestCase in a form that is not read"},
 		{"a source element that is not one literal", "public class F\n{\n    static object[] Cases = { new object[] { \"a\" + \"b\" } };\n    [TestCaseSource(\"Cases\")]\n    public void m(string a) { }\n}\n", "line 3: a test case argument is not one literal"},
 	}
 	for _, c := range cases {

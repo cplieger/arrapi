@@ -145,6 +145,9 @@ func TestParseRefusesWithAReason(t *testing.T) {
 		{"a conditional directive far from any declaration", "static readonly Regex R = new Regex(@\"x\");\nvoid M()\n{\n#if DEBUG\n    Log();\n#endif\n}\n", "line 4: conditional compilation is not read"},
 		{"a name declared twice", "static readonly Regex R = new Regex(@\"x\");\nstatic readonly Regex R = new Regex(@\"y\");", "line 2: a name declared twice"},
 		{"an unsupported constructor", "\nstatic readonly Regex R = new Other(@\"x\");", "line 2: an unsupported constructor"},
+		{"a comparer written as a string", `static readonly Dictionary<string, int> R = new("StringComparer.OrdinalIgnoreCase") { { "a", 1 } };`, "line 1: a dictionary takes no argument or only StringComparer.OrdinalIgnoreCase"},
+		{"an empty dictionary value", `static readonly Dictionary<string, int> R = new() { { "a", } };`, "line 1: an empty dictionary value"},
+		{"a using alias of a name the grammar reads", "using Regex = Other.Regex;\nstatic readonly Regex R = new Regex(@\"x\");", "line 1: a using alias of a name the reader interprets"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			_, err := Parse([]byte(c.src))

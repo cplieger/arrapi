@@ -104,4 +104,25 @@ func TestLexStepsGrowLinearly(t *testing.T) {
 			}
 		})
 	}
+	for name, build := range map[string]func(n int) string{
+		"one identifier":     func(n int) string { return strings.Repeat("a", n) },
+		"one number":         func(n int) string { return strings.Repeat("1", n) + "." + strings.Repeat("2", n) },
+		"one string":         func(n int) string { return `"` + strings.Repeat("a", n) + `"` },
+		"one verbatim":       func(n int) string { return `@"` + strings.Repeat("a\n", n) + `"` },
+		"one comment":        func(n int) string { return "/*" + strings.Repeat("a", n) + "*/" },
+		"one hole's depth":   func(n int) string { return `$"{` + strings.Repeat("(", n) + strings.Repeat(")", n) + `}"` },
+		"one format":         func(n int) string { return `$"{x:` + strings.Repeat("a", n) + `}"` },
+		"one directive line": func(n int) string { return "#region " + strings.Repeat("a", n) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, a, errA := lex([]byte(build(4096)))
+			_, b, errB := lex([]byte(build(8192)))
+			if errA != nil || errB != nil {
+				t.Fatalf("%v, %v", errA, errB)
+			}
+			if b > 2*a+16 {
+				t.Errorf("steps %d, then %d at twice the length: more than double", a, b)
+			}
+		})
+	}
 }

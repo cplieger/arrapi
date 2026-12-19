@@ -111,7 +111,7 @@ type lexer struct {
 	src   string
 	out   Source
 	pos   int
-	line  int // the line of pos; tokens are emitted in source order
+	line  int // the 1-based line of offset at, which lineOf only moves forward
 	at    int // the offset line was counted to
 	steps int // loop iterations, each of which consumes at least one byte
 	nest  int // interpolated strings open around the hole being read
@@ -205,31 +205,22 @@ func (l *lexer) next() error {
 
 // token reads the token at pos, whose first rune is r of width w.
 func (l *lexer) token(rest string, r rune, w int) error {
+	if opens, err := l.literal(rest, r); opens {
+		return err
+	}
 	switch {
-	case raw(rest):
-		return l.fail(l.pos, "raw string literals are not read")
-	case strings.HasPrefix(rest, `$"`), strings.HasPrefix(rest, `$@"`), strings.HasPrefix(rest, `@$"`):
-		return l.interp()
-	case strings.HasPrefix(rest, `@"`):
-		value, end := l.verbatim(l.pos + 1)
-		if end < 0 {
-			return l.fail(l.pos, "unterminated verbatim string")
-		}
-		return l.str(value, end)
-	case r == '"':
-		value, end, err := l.regular(l.pos)
-		if err != nil {
-			return err
-		}
-		return l.str(value, end)
-	case r == '\'':
-		return l.char()
 	case r == '@' && len(rest) > 1 && isIdentStart(rune0(rest[1:])):
-		l.emit(Ident, rest[1:identLen(rest[1:])+1], l.pos, l.pos+1+identLen(rest[1:]), true)
-	case isDigit(r) || r == '.' && len(rest) > 1 && isDigit(rune(rest[1])) && !l.after('.'):
-		l.emit(Number, rest[:numberLen(rest)], l.pos, l.pos+numberLen(rest), false)
+		n := l.identLen(rest[1:])
+		l.emit(Ident, rest[1:1+n], l.pos, l.pos+1+n, true)
+	case isDigit(r) || r == '.' && len(rest) > 1 && isDec(rest[1]) && !l.after('.'):
+		n, ok := l.number(rest)
+		if !ok {
+			return l.fail(l.pos, "a numeric literal whose digits end in _")
+		}
+		l.emit(Number, rest[:n], l.pos, l.pos+n, false)
 	case isIdentStart(r):
-		l.emit(Ident, rest[:identLen(rest)], l.pos, l.pos+identLen(rest), false)
+		n := l.identLen(rest)
+		l.emit(Ident, rest[:n], l.pos, l.pos+n, false)
 	case r == '\\' && len(rest) > 1 && (rest[1] == 'u' || rest[1] == 'U'):
 		return l.fail(l.pos, "a Unicode escape in an identifier is not read")
 	case unicode.Is(unicode.Cf, r):
@@ -240,13 +231,53 @@ func (l *lexer) token(rest string, r rune, w int) error {
 	return nil
 }
 
-// str emits the string ending at end, refusing a UTF-8 string's suffix.
+// literal reads the string, character or interpolated string literal that
+// rest opens; opens is false when it opens none.
+func (l *lexer) literal(rest string, r rune) (opens bool, err error) {
+	switch {
+	case raw(rest):
+		return true, l.fail(l.pos, "raw string literals are not read")
+	case interpolated(rest):
+		return true, l.interp()
+	case strings.HasPrefix(rest, `@"`):
+		value, end := l.verbatim(l.pos + 1)
+		if end < 0 {
+			return true, l.fail(l.pos, "unterminated verbatim string")
+		}
+		return true, l.str(value, end)
+	case r == '"':
+		value, end, err := l.regular(l.pos)
+		if err != nil {
+			return true, err
+		}
+		return true, l.str(value, end)
+	case r == '\'':
+		return true, l.char()
+	}
+	return false, nil
+}
+
+// interpolated reports whether s opens an interpolated string.
+func interpolated(s string) bool {
+	return strings.HasPrefix(s, `$"`) || strings.HasPrefix(s, `$@"`) || strings.HasPrefix(s, `@$"`)
+}
+
+// str emits the string at pos ending at end.
 func (l *lexer) str(value string, end int) error {
-	if strings.HasPrefix(l.src[end:], "u8") || strings.HasPrefix(l.src[end:], "U8") {
-		return l.fail(l.pos, "UTF-8 string literals are not read")
+	if _, err := l.stringEnd(l.pos, end); err != nil {
+		return err
 	}
 	l.emit(String, value, l.pos, end, false)
 	return nil
+}
+
+// stringEnd is the length of the string from start to end, refusing a
+// UTF-8 string's suffix after it.
+func (l *lexer) stringEnd(start, end int) (int, error) {
+	if strings.HasPrefix(l.src[end:], "u8") || strings.HasPrefix(l.src[end:], "U8") {
+		return 0, l.fail(start, "UTF-8 string literals are not read")
+	}
+	return end - start, nil
 }
 
 // after reports whether the byte before pos is c.
@@ -300,7 +331,7 @@ func (l *lexer) directive() error {
 		}
 		i += w
 	}
-	name := l.src[i : i+identLen(l.src[i:])]
+	name := l.src[i : i+l.identLen(l.src[i:])]
 	if _, known := directives[name]; !known {
 		return l.fail(l.pos, "a directive that is not read")
 	}
@@ -315,24 +346,19 @@ func (l *lexer) regular(open int) (value string, end int, err error) {
 	var units []uint16
 	for i := open + 1; i < len(l.src); {
 		l.steps++
-		switch c := l.src[i]; {
-		case c == '"':
+		switch {
+		case l.src[i] == '"':
 			value, ok := decode(units)
 			if !ok {
 				return "", 0, l.fail(open, "a string holds a lone surrogate")
 			}
 			return value, i + 1, nil
-		case LineBreak(l.src[i:]) > 0:
-			return "", 0, l.fail(open, "a regular string holds a line break")
-		case c == '\\':
-			u, n, err := l.escape(i)
-			if err != nil {
+		default:
+			var n int
+			if units, n, err = l.textUnit(literalAt{open: open}, i, units); err != nil {
 				return "", 0, err
 			}
-			units, i = append(units, u...), i+n
-		default:
-			r, w := utf8.DecodeRuneInString(l.src[i:])
-			units, i = utf16.AppendRune(units, r), i+w
+			i += n
 		}
 	}
 	return "", 0, l.fail(open, "unterminated string")
@@ -392,8 +418,7 @@ func (l *lexer) escape(i int) (units []uint16, n int, err error) {
 	case v > unicode.MaxRune:
 		return nil, 0, l.fail(i, "an escape past U+10FFFF")
 	case v > 0xFFFF:
-		hi, lo := utf16.EncodeRune(rune(v))
-		return []uint16{uint16(hi), uint16(lo)}, 2 + digits, nil
+		return utf16.AppendRune(nil, rune(v)), 2 + digits, nil
 	}
 	return []uint16{uint16(v)}, 2 + digits, nil
 }
@@ -457,7 +482,7 @@ func (l *lexer) charAt(open int) (value string, end int, err error) {
 // interp emits the interpolated string at pos.
 func (l *lexer) interp() error {
 	l.nest = 1
-	end, err := l.interpolated(l.pos)
+	end, err := l.interpolatedAt(l.pos)
 	if err != nil {
 		return err
 	}
@@ -465,54 +490,76 @@ func (l *lexer) interp() error {
 	return nil
 }
 
-// interpolated reads the interpolated string that starts at open ($", $@" or
-// @$"); it returns the offset after its closing quote.
-func (l *lexer) interpolated(open int) (int, error) {
-	verbatim := l.src[open+1] == '@' || l.src[open] == '@'
+// interpolatedAt reads the interpolated string that starts at open ($",
+// $@" or @$"); it returns the offset after its closing quote.
+func (l *lexer) interpolatedAt(open int) (int, error) {
+	s := literalAt{open: open, verbatim: l.src[open+1] == '@' || l.src[open] == '@'}
 	i := strings.IndexByte(l.src[open:], '"') + open + 1
 	var units []uint16
 	for i < len(l.src) {
 		l.steps++
 		rest := l.src[i:]
+		n := 2
+		var err error
 		switch {
-		case strings.HasPrefix(rest, "{{"), strings.HasPrefix(rest, "}}"), verbatim && strings.HasPrefix(rest, `""`):
-			i += 2
+		case strings.HasPrefix(rest, "{{"), strings.HasPrefix(rest, "}}"), s.verbatim && strings.HasPrefix(rest, `""`):
 		case rest[0] == '"':
 			if _, ok := decode(units); !ok {
 				return 0, l.fail(open, "a string holds a lone surrogate")
 			}
 			return i + 1, nil
 		case rest[0] == '{':
-			end, err := l.hole(open, i+1, verbatim)
-			if err != nil {
-				return 0, err
-			}
-			i = end
+			var end int
+			end, err = l.hole(s, i+1)
+			n = end - i
 		case rest[0] == '}':
 			return 0, l.fail(i, "an interpolated string holds a lone }")
-		case !verbatim && LineBreak(rest) > 0:
-			return 0, l.fail(open, "a regular string holds a line break")
-		case !verbatim && rest[0] == '\\':
-			u, n, err := l.escape(i)
-			if err != nil {
-				return 0, err
-			}
-			units, i = append(units, u...), i+n
 		default:
-			r, w := utf8.DecodeRuneInString(rest)
-			units, i = utf16.AppendRune(units, r), i+w
+			units, n, err = l.textUnit(s, i, units)
+			if err == nil && !s.verbatim && rest[0] == '\\' && isBrace(units[len(units)-1]) {
+				err = l.fail(i, "an escape in an interpolated string yields a brace")
+			}
 		}
+		if err != nil {
+			return 0, err
+		}
+		i += n
 	}
 	return 0, l.fail(open, "unterminated interpolated string")
+}
+
+// literalAt is the string literal a scan is in: the offset it opens at,
+// whose line a refusal names, and whether it is verbatim.
+type literalAt struct {
+	open     int
+	verbatim bool
+}
+
+// isBrace reports whether u is { or }.
+func isBrace(u uint16) bool { return u == '{' || u == '}' }
+
+// textUnit reads one character of s's text at i, appending its UTF-16
+// units: a regular string's escape (its line break is refused), else one
+// rune; n is the bytes it took.
+func (l *lexer) textUnit(s literalAt, i int, units []uint16) (out []uint16, n int, err error) {
+	rest := l.src[i:]
+	switch {
+	case !s.verbatim && LineBreak(rest) > 0:
+		return nil, 0, l.fail(s.open, "a regular string holds a line break")
+	case !s.verbatim && rest[0] == '\\':
+		u, n, err := l.escape(i)
+		return append(units, u...), n, err
+	}
+	r, w := utf8.DecodeRuneInString(rest)
+	return utf16.AppendRune(units, r), w, nil
 }
 
 // closers maps each delimiter a hole's code opens to the one that closes it.
 var closers = map[byte]byte{'(': ')', '[': ']', '{': '}'}
 
-// hole reads the code of the interpolation hole that starts at i, in the
-// string opened at open, for its boundary only; it returns the offset after
-// the } that closes the hole.
-func (l *lexer) hole(open, i int, verbatim bool) (int, error) {
+// hole reads the code of the interpolation hole that starts at i, in s, for
+// its boundary only; it returns the offset after the } that closes the hole.
+func (l *lexer) hole(s literalAt, i int) (int, error) {
 	var stack []byte
 	for i < len(l.src) {
 		l.steps++
@@ -535,13 +582,13 @@ func (l *lexer) hole(open, i int, verbatim bool) (int, error) {
 		case rest[0] == ')' || rest[0] == ']':
 			return 0, l.fail(i, "an interpolation hole's delimiters do not match")
 		case rest[0] == ':' && len(stack) == 0:
-			return l.format(open, i+1, verbatim)
+			return l.format(s, i+1)
 		default:
 			_, w := utf8.DecodeRuneInString(rest)
 			i += w
 		}
 	}
-	return 0, l.fail(open, "unterminated interpolation hole")
+	return 0, l.fail(s.open, "unterminated interpolation hole")
 }
 
 // skipInHole skips the space, comment, string, character literal or nested
@@ -566,12 +613,12 @@ func (l *lexer) skipInHole(i int) (n int, err error) {
 		return end + 4, nil
 	case raw(rest):
 		return 0, l.fail(i, "raw string literals are not read")
-	case strings.HasPrefix(rest, `$"`), strings.HasPrefix(rest, `$@"`), strings.HasPrefix(rest, `@$"`):
+	case interpolated(rest):
 		if l.nest == maxNest {
 			return 0, l.fail(i, "interpolated strings nest too deep")
 		}
 		l.nest++
-		end, err := l.interpolated(i)
+		end, err := l.interpolatedAt(i)
 		l.nest--
 		return end - i, err
 	case strings.HasPrefix(rest, `@"`):
@@ -579,10 +626,13 @@ func (l *lexer) skipInHole(i int) (n int, err error) {
 		if end < 0 {
 			return 0, l.fail(i, "unterminated verbatim string")
 		}
-		return end - i, nil
+		return l.stringEnd(i, end)
 	case r == '"':
 		_, end, err := l.regular(i)
-		return end - i, err
+		if err != nil {
+			return 0, err
+		}
+		return l.stringEnd(i, end)
 	case r == '\'':
 		_, end, err := l.charAt(i)
 		return end - i, err
@@ -590,30 +640,29 @@ func (l *lexer) skipInHole(i int) (n int, err error) {
 	return 0, nil
 }
 
-// format reads a hole's format text from i to the } that closes the hole,
-// returning the offset after it: {{ and }} are the string's doubled braces,
-// and a bare {, an unescaped quote, a regular string's line break and an
-// escape that yields a brace are refused.
-func (l *lexer) format(open, i int, verbatim bool) (int, error) {
+// format reads a hole's format text from i to its first }, which closes
+// the hole, returning the offset after it; a {, an unescaped quote, a
+// regular string's line break and an escape that yields a brace are refused.
+func (l *lexer) format(s literalAt, i int) (int, error) {
 	for i < len(l.src) {
 		l.steps++
 		rest := l.src[i:]
 		switch {
-		case strings.HasPrefix(rest, "{{"), strings.HasPrefix(rest, "}}"), verbatim && strings.HasPrefix(rest, `""`):
+		case s.verbatim && strings.HasPrefix(rest, `""`):
 			i += 2
 		case rest[0] == '}':
 			return i + 1, nil
 		case rest[0] == '{' || rest[0] == '"':
-			return 0, l.fail(i, "an interpolation format holds a bare { or a quote")
-		case !verbatim && LineBreak(rest) > 0:
-			return 0, l.fail(open, "a regular string holds a line break")
-		case !verbatim && rest[0] == '\\':
+			return 0, l.fail(i, "an interpolation format holds a { or a quote")
+		case !s.verbatim && LineBreak(rest) > 0:
+			return 0, l.fail(s.open, "a regular string holds a line break")
+		case !s.verbatim && rest[0] == '\\':
 			u, n, err := l.escape(i)
 			if err != nil {
 				return 0, err
 			}
-			if len(u) == 1 && (u[0] == '{' || u[0] == '}') {
-				return 0, l.fail(i, "an escape in an interpolation format yields a brace")
+			if len(u) == 1 && isBrace(u[0]) {
+				return 0, l.fail(i, "an escape in an interpolated string yields a brace")
 			}
 			i += n
 		default:
@@ -621,7 +670,7 @@ func (l *lexer) format(open, i int, verbatim bool) (int, error) {
 			i += w
 		}
 	}
-	return 0, l.fail(open, "unterminated interpolation hole")
+	return 0, l.fail(s.open, "unterminated interpolation hole")
 }
 
 // isSpace reports whether r is C# whitespace other than a new-line
@@ -637,9 +686,10 @@ func isIdentPart(r rune) bool {
 }
 
 // identLen is the length of the identifier at the start of s.
-func identLen(s string) int {
+func (l *lexer) identLen(s string) int {
 	n := 0
 	for n < len(s) {
+		l.steps++
 		r, w := utf8.DecodeRuneInString(s[n:])
 		if n == 0 && !isIdentStart(r) || n > 0 && !isIdentPart(r) {
 			break
@@ -656,7 +706,9 @@ func rune0(s string) rune {
 
 func isDigit(r rune) bool { return r >= '0' && r <= '9' }
 
-func isHex(c byte) bool { return isDigit(rune(c)) || c|0x20 >= 'a' && c|0x20 <= 'f' }
+func isDec(c byte) bool { return c >= '0' && c <= '9' }
+
+func isHex(c byte) bool { return isDec(c) || c|0x20 >= 'a' && c|0x20 <= 'f' }
 
 func allHex(s string) bool {
 	for i := range len(s) {
@@ -667,46 +719,69 @@ func allHex(s string) bool {
 	return true
 }
 
-// numberLen is the length of the numeric literal at the start of s, which
-// starts with an ASCII digit or a dot before one.
-func numberLen(s string) int {
-	digits := func(i int, ok func(byte) bool) int {
-		for i < len(s) && (ok(s[i]) || s[i] == '_') {
-			i++
+// number is the length of the numeric literal at the start of s, which
+// starts with an ASCII digit or a dot before one; ok is false when one of
+// its digit runs ends in _.
+func (l *lexer) number(s string) (n int, ok bool) {
+	if len(s) > 1 && s[0] == '0' && strings.IndexByte("xXbB", s[1]) >= 0 {
+		digit := isHex
+		if s[1]|0x20 == 'b' {
+			digit = func(c byte) bool { return c == '0' || c == '1' }
 		}
-		return i
+		i := l.digits(s, 2, digit)
+		return suffix(s, i, "ul"), i > 2 && s[i-1] != '_'
 	}
-	dec := func(c byte) bool { return isDigit(rune(c)) }
-	if len(s) > 1 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X') {
-		return suffix(s, digits(2, isHex))
+	i := l.digits(s, 0, isDec)
+	ok, real := i == 0 || s[i-1] != '_', false
+	if i+1 < len(s) && s[i] == '.' && isDec(s[i+1]) {
+		i, real = l.digits(s, i+1, isDec), true
+		ok = ok && s[i-1] != '_'
 	}
-	if len(s) > 1 && s[0] == '0' && (s[1] == 'b' || s[1] == 'B') {
-		return suffix(s, digits(2, func(c byte) bool { return c == '0' || c == '1' }))
+	if j := exponent(s, i); j > i {
+		i, real = l.digits(s, j, isDec), true
+		ok = ok && s[i-1] != '_'
 	}
-	i := digits(0, dec)
-	if i+1 < len(s) && s[i] == '.' && dec(s[i+1]) {
-		i = digits(i+1, dec)
+	if real {
+		return suffix(s, i, "dfm"), ok
 	}
-	if i < len(s) && (s[i] == 'e' || s[i] == 'E') {
-		j := i + 1
-		if j < len(s) && (s[j] == '+' || s[j] == '-') {
-			j++
-		}
-		if j < len(s) && dec(s[j]) {
-			i = digits(j, dec)
-		}
-	}
-	return suffix(s, i)
+	return suffix(s, i, "uldfm"), ok
 }
 
-// suffix extends a numeric literal ending at i over its type suffix.
-func suffix(s string, i int) int {
-	if i+1 < len(s) {
+// digits is the offset after the digits digit takes, and underscores, from i
+// on.
+func (l *lexer) digits(s string, i int, digit func(byte) bool) int {
+	for i < len(s) && (digit(s[i]) || s[i] == '_') {
+		l.steps++
+		i++
+	}
+	return i
+}
+
+// exponent is the offset of the first exponent digit of the decimal literal
+// ending at i, or i when no exponent part follows.
+func exponent(s string, i int) int {
+	if i >= len(s) || s[i] != 'e' && s[i] != 'E' {
+		return i
+	}
+	j := i + 1
+	if j < len(s) && (s[j] == '+' || s[j] == '-') {
+		j++
+	}
+	if j < len(s) && isDec(s[j]) {
+		return j
+	}
+	return i
+}
+
+// suffix extends a numeric literal ending at i over one type suffix from
+// allowed: a letter, in either case, or with u allowed the pair UL or LU.
+func suffix(s string, i int, allowed string) int {
+	if strings.Contains(allowed, "u") && i+1 < len(s) {
 		if pair := strings.ToLower(s[i : i+2]); pair == "ul" || pair == "lu" {
 			return i + 2
 		}
 	}
-	if i < len(s) && strings.IndexByte("uUlLfFdDmM", s[i]) >= 0 {
+	if i < len(s) && strings.IndexByte(allowed, s[i]|0x20) >= 0 {
 		return i + 1
 	}
 	return i
