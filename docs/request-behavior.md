@@ -63,7 +63,8 @@ A failure is an `*arrapi.CheckError`. Its `Reason` says what to fix, and `errors
 | an `*arrapi.StatusError` with code 404: the last status path detection tries answers 404 | `CheckBasePath` |
 | an `*arrapi.StatusError` with code 400, which a TLS port can send to a plain `http://` request | `CheckURL` |
 | any other `*arrapi.StatusError` | `CheckServer` |
-| `New` refuses the URL, or any failure no row above names: a dial, DNS, TLS or redirect failure, a probe's response body that could not be read, or the 5-second bound | `CheckURL` |
+| a probe's answer arrived, status line and headers read, and its body could not be read: the connection closed mid-body, a proxy cut the answer, or the 5-second bound ended mid-body | `CheckServer` |
+| `New` refuses the URL, or any failure no row above names: a dial, DNS, TLS or redirect failure, or the 5-second bound ending before the failing probe's answer arrived | `CheckURL` |
 
 A 401 from a sign-in proxy also reads as `CheckKey`, since no header tells it from Sonarr's own. A forward-auth proxy that redirects to a sign-in page on another origin is refused before the key leaves the origin, so it reads as `CheckURL`, and the error names that origin. `CheckError.Error` renders the cause's text. When your context ends before the check finishes, `Check` returns `ctx.Err()`, not a `CheckError`. A non-nil `WithProxy` beside `WithHTTPClient` is a fault in your code, not the connection, so `Check` returns the same error `New` does, not a `CheckError`.
 

@@ -50,6 +50,9 @@ func classify(err error) arrapi.CheckReason {
 			return arrapi.CheckUnsupported
 		}
 	}
+	if transport.IsBodyRead(err) {
+		return arrapi.CheckServer
+	}
 	if _, ok := errors.AsType[*arrapi.ServerChangedError](err); ok {
 		return arrapi.CheckServer
 	}
