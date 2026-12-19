@@ -328,9 +328,9 @@ func prBody(m *manifest, from, to map[string]string, share string, changed []nam
 	}
 	switch {
 	case sets == 1:
-		b.WriteString("\n1 notice asks for an episode set to be regenerated. Merging this does not close it: the regeneration does.\n")
+		b.WriteString("\n1 notice names an episode set to update. Merging this does not close it: updating the set does.\n")
 	case sets > 1:
-		fmt.Fprintf(&b, "\n%d notices ask for episode sets to be regenerated. Merging this does not close them: the regenerations do.\n", sets)
+		fmt.Fprintf(&b, "\n%d notices name episode sets to update. Merging this does not close them: updating the sets does.\n", sets)
 	}
 	return b.String()
 }

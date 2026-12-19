@@ -22,8 +22,6 @@ const (
 	setLicenceAt = "docs/LICENSE.md"
 )
 
-// setManifest is the manifest of a set tracking fixtureRepo's branch at
-// setCommit, with two donor files.
 func setManifest(branch string) map[string]any {
 	return map[string]any{
 		"commit": setCommit, "repository": "https://github.com/" + fixtureRepo, "branch": branch,
@@ -34,8 +32,8 @@ func setManifest(branch string) map[string]any {
 	}
 }
 
-// withSet writes the set setDir with manifest into m's root, with copies of
-// the donor files that f serves at every commit, and returns the copies'
+// withSet writes the set dir with manifest into m's root, with copies of the
+// donor files it also has f serve at every commit, and returns the copies'
 // directory.
 func withSet(t *testing.T, m *refreshModule, dir string, manifest map[string]any) string {
 	t.Helper()
@@ -62,7 +60,6 @@ func writeTestFile(t *testing.T, name, body string) {
 	}
 }
 
-// refreshNotices refreshes m and returns the proposal's changes and notices.
 func refreshNotices(t *testing.T, m *refreshModule) (string, []string, []notice) {
 	t.Helper()
 	out, err := m.refresh(t, "")
@@ -112,12 +109,12 @@ func TestRefreshWatchesTheEpisodeSets(t *testing.T) {
 		if n.ID != setID || n.Upstream != "sonarr" || n.From != setCommit || n.To != fixtureHead || !slices.Equal(n.Labels, []string{labelCandidate}) {
 			t.Errorf("got %+v", n)
 		}
-		if want := "Sonarr main changed the donor files of the episode set sonarr-v4: regenerate it"; n.Title != want {
+		if want := "The episode set sonarr-v4 differs from Sonarr main: regenerate it"; n.Title != want {
 			t.Errorf("title %q, want %q", n.Title, want)
 		}
 		diff := "`" + setParserAt + "`:\n\n```diff\n-         public static int Read() { return 1; }\n+         public static int Read() { return 2; }\n```"
-		if !strings.Contains(n.Body, diff) || strings.Contains(n.Body, setLicenceAt) {
-			t.Errorf("body:\n%s\nwant the Parser.cs diff only:\n%s", n.Body, diff)
+		if !strings.Contains(n.Body, "head: `"+setParserAt+"`.\n") || !strings.Contains(n.Body, diff) || strings.Contains(n.Body, setLicenceAt) {
+			t.Errorf("body:\n%s\nwant the Parser.cs path and diff only:\n%s", n.Body, diff)
 		}
 		if _, err := os.Stat(filepath.Join(out, "title")); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("title: %v, want no pull request", err)
@@ -129,6 +126,25 @@ func TestRefreshWatchesTheEpisodeSets(t *testing.T) {
 		writeTestFile(t, filepath.Join(copies, "LICENSE.md"), "An edited copy.\n")
 		_, _, notices := refreshNotices(t, m)
 		if n := noticeOf(t, notices, setID); !strings.Contains(n.Body, "```diff\n- An edited copy.\n+ The set's licence text.\n```") {
+			t.Errorf("body:\n%s", n.Body)
+		}
+	})
+	t.Run("a head at the set's commit names no compare window", func(t *testing.T) {
+		m := newRefreshModule(t)
+		copies := withSet(t, m, setDir, setManifest("main"))
+		writeTestFile(t, filepath.Join(copies, "LICENSE.md"), "An edited copy.\n")
+		m.f.branches[fixtureRepo+"@main"] = setCommit
+		_, _, notices := refreshNotices(t, m)
+		if n := noticeOf(t, notices, setID); n.Upstream != "sonarr" || n.From != "" || n.To != "" {
+			t.Errorf("got %+v", n)
+		}
+	})
+	t.Run("upstream text in a donor stays code", func(t *testing.T) {
+		m := newRefreshModule(t)
+		withSet(t, m, setDir, setManifest("main"))
+		m.f.atHead[fixtureRepo+"/"+setParserAt] = strings.Replace(setParser, "return 1;", "return 1; // "+hostile, 1)
+		_, _, notices := refreshNotices(t, m)
+		if n := noticeOf(t, notices, setID); strings.Contains(n.Body, "<!--") || !strings.Contains(n.Body, "\n+         public static int Read() { return 1; // @user #12") {
 			t.Errorf("body:\n%s", n.Body)
 		}
 	})
@@ -188,7 +204,7 @@ func TestRefreshProposesTheCommitsBesideASetNotice(t *testing.T) {
 		body := readText(t, filepath.Join(out, "body.md"))
 		for _, want := range []string{
 			"\n1 notice lists an upstream change outside the import, as a `community-data` issue. Merging records the commits above, which closes that issue, so review it first.\n",
-			"\n1 notice asks for an episode set to be regenerated. Merging this does not close it: the regeneration does.\n",
+			"\n1 notice names an episode set to update. Merging this does not close it: updating the set does.\n",
 		} {
 			if !strings.Contains(body, want) {
 				t.Errorf("body:\n%s\nwant %q", body, want)
@@ -245,8 +261,7 @@ func TestRefreshRefusesASet(t *testing.T) {
 	})
 }
 
-// checkRefused refreshes m and wants an error holding want, with nothing
-// written.
+// checkRefused wants the refresh to fail with want and write nothing.
 func checkRefused(t *testing.T, m *refreshModule, want string) {
 	t.Helper()
 	out, err := m.refresh(t, "")
@@ -286,11 +301,8 @@ func TestEpisodeSetsAreTheRepos(t *testing.T) {
 	t.Run("ci accepts each set's notices", func(t *testing.T) {
 		for i := range sets {
 			s := &sets[i]
-			r := setReport(s)
-			r.sections = []string{codeSpan("src/a.cs") + ":\n\n" + diffBlock([]string{"- @x #12", "+ https://e.example"}, maxDiffLines)}
-			title := fmt.Sprintf("%s %s changed the donor files of the episode set %s: regenerate it", display(s.upstream), s.Branch, s.dir)
-			checkCIAccepts(t, []notice{setNoticeOf(s, title, r, commitH)})
-			checkCIAccepts(t, []notice{goneBranchNotice(s)})
+			sections := []string{codeSpan("src/a.cs") + ":\n\n" + diffBlock([]string{"- @x #12", "+ https://e.example"}, maxDiffLines)}
+			checkCIAccepts(t, []notice{changedNotice(s, []string{codeSpan("src/a.cs")}, sections, commitH), goneBranchNotice(s)})
 		}
 	})
 }
@@ -301,15 +313,16 @@ func TestNoticesPutTheSetsFirst(t *testing.T) {
 		u.atHead(trashRepo, sonarrCF+fmt.Sprintf("/new-%02d.json", i), cfJSON(fmt.Sprintf("n%d", i), "x", 1))
 	}
 	set := notice{ID: setID, Title: "set", Body: "b", Labels: []string{labelCandidate}}
-	got, err := noticesAfter(t, u, watchManifest(), []notice{set})
+	v5 := notice{ID: "set-sonarr-v5", Title: "set", Body: "b", Labels: []string{labelCandidate}}
+	got, err := noticesAfter(t, u, watchManifest(), []notice{set, v5})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != maxNotices || got[0].ID != setID || got[maxNotices-1].ID != "more" {
-		t.Fatalf("got %d notices, first %s, last %s", len(got), got[0].ID, got[len(got)-1].ID)
+	if len(got) != 50 || got[0].ID != setID || got[1].ID != v5.ID || got[49].ID != "more" {
+		t.Fatalf("got %d notices: %v", len(got), ids(got))
 	}
-	if want := "4 more upstream changes outside the imported patterns"; got[maxNotices-1].Title != want {
-		t.Errorf("last %q, want %q", got[maxNotices-1].Title, want)
+	if want := "5 more upstream changes outside the imported patterns"; got[49].Title != want {
+		t.Errorf("last %q, want %q", got[49].Title, want)
 	}
 	t.Run("a set notice keeps its id from every other notice", func(t *testing.T) {
 		set.ID = "trash-guides-cf-new-00"
@@ -332,11 +345,31 @@ func TestProposeCountsOnlyTheNoticesAMergeRetires(t *testing.T) {
 	})
 	t.Run("a moved import counts the set notices apart", func(t *testing.T) {
 		p := propose(m, from, to, share, []changedFile{{name: generated, data: []byte("x"), moved: true}}, []notice{set, set})
-		if want := "\n2 notices ask for episode sets to be regenerated. Merging this does not close them: the regenerations do.\n"; !strings.HasSuffix(p.body, want) {
+		if want := "\n2 notices name episode sets to update. Merging this does not close them: updating the sets does.\n"; !strings.HasSuffix(p.body, want) {
 			t.Errorf("body:\n%s\nwant it to end with:\n%s", p.body, want)
 		}
 		if strings.Contains(p.body, "outside the import") {
 			t.Errorf("body counts a set notice as one the merge closes:\n%s", p.body)
 		}
 	})
+}
+
+func TestHeadResolvesOncePerRun(t *testing.T) {
+	u := newWatchUpstream()
+	srv := u.serve(t)
+	up := newUpstream(srv.URL+"/raw", srv.URL+"/api", "")
+	first, err := up.head(t.Context(), sonarrRp, "develop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.mu.Lock()
+	u.heads[sonarrRp] = recordedP
+	u.mu.Unlock()
+	again, err := up.head(t.Context(), sonarrRp, "develop")
+	if err != nil || again != first {
+		t.Errorf("second read %s, %v; want %s", again, err, first)
+	}
+	if other, err := up.head(t.Context(), sonarrRp, "main"); err != nil || other != recordedP {
+		t.Errorf("another branch %s, %v; want %s", other, err, recordedP)
+	}
 }

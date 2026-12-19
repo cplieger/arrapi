@@ -190,10 +190,10 @@ func (w *watcher) keys(ctx context.Context) ([]watchKey, error) {
 	return keys, nil
 }
 
-// notices reports the sets' notices, then each key whose watched content
-// differs between the recorded commit and the head, at most maxNotices with
-// the last one listing the rest. The sets' come first, so the cap never
-// folds one into that list.
+// notices reports each key whose watched content differs between the
+// recorded commit and the head, after the sets' notices, at most maxNotices
+// with the last one listing the rest. The sets' come first so the cap never
+// folds one: only its set's regeneration retires it.
 func (w *watcher) notices(ctx context.Context, sets []notice) ([]notice, error) {
 	keys, err := w.keys(ctx)
 	if err != nil {

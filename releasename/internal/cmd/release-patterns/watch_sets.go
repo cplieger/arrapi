@@ -21,7 +21,6 @@ import (
 // manifest.json that names the line.
 const setsDir = upstreamDir + "/episode/testdata"
 
-// episodeSet is one set's manifest.json.
 type episodeSet struct {
 	Files      map[string]donorFile `json:"files"` // by file name in the set's directory
 	Commit     string               `json:"commit"`
@@ -39,7 +38,6 @@ type donorFile struct {
 	SHA256 string `json:"sha256"`
 }
 
-// readSets reads the manifest of each directory under root's setsDir.
 func readSets(root string, m *manifest) ([]episodeSet, error) {
 	entries, err := os.ReadDir(rootPath(root, setsDir))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -114,8 +112,6 @@ func (s *episodeSet) validate(m *manifest) error {
 	return nil
 }
 
-// setNotices lists a notice for each set whose donor files differ from the
-// files at its branch's head, or whose branch is gone.
 func setNotices(ctx context.Context, up *upstream, root string, sets []episodeSet) ([]notice, error) {
 	var out []notice
 	for i := range sets {
@@ -141,7 +137,7 @@ func setNotice(ctx context.Context, up *upstream, root string, s *episodeSet) (n
 	if err != nil {
 		return notice{}, false, err
 	}
-	r := setReport(s)
+	var paths, sections []string
 	for _, name := range slices.Sorted(maps.Keys(s.Files)) {
 		f := s.Files[name]
 		copied, err := os.ReadFile(rootPath(root, setsDir+"/"+s.dir+"/"+name))
@@ -151,22 +147,44 @@ func setNotice(ctx context.Context, up *upstream, root string, s *episodeSet) (n
 		cur, err := up.file(ctx, s.repo, head, f.Path)
 		switch {
 		case errors.Is(err, errNotFound):
-			r.sections = append(r.sections, codeSpan(f.Path)+": gone at "+codeSpan(head[:7])+", removed or moved.")
+			sections = append(sections, codeSpan(f.Path)+": gone at "+codeSpan(head[:7])+", removed or moved.")
 		case err != nil:
 			return notice{}, false, err
 		default:
 			cur = bytes.ReplaceAll(cur, []byte("\r\n"), []byte("\n"))
-			if !bytes.Equal(copied, cur) {
-				d := lineDiff(strings.Split(string(copied), "\n"), strings.Split(string(cur), "\n"))
-				r.sections = append(r.sections, codeSpan(f.Path)+":\n\n"+diffBlock(d, maxDiffLines))
+			if bytes.Equal(copied, cur) {
+				continue
 			}
+			d := lineDiff(strings.Split(string(copied), "\n"), strings.Split(string(cur), "\n"))
+			sections = append(sections, codeSpan(f.Path)+":\n\n"+diffBlock(d, maxDiffLines))
 		}
+		paths = append(paths, codeSpan(f.Path))
 	}
-	if r.empty() {
+	if len(sections) == 0 {
 		return notice{}, false, nil
 	}
-	title := fmt.Sprintf("%s %s changed the donor files of the episode set %s: regenerate it", display(s.upstream), s.Branch, s.dir)
-	return setNoticeOf(s, title, r, head), true, nil
+	if head == s.Commit {
+		head = ""
+	}
+	return changedNotice(s, paths, sections, head), true, nil
+}
+
+// changedNotice is s's notice of the donor files paths names, which differ
+// from the line's head as sections show; a head of "" names no compare
+// window.
+func changedNotice(s *episodeSet, paths, sections []string, head string) notice {
+	r := &report{
+		labels: []string{labelCandidate},
+		intro: "The files the episode set " + codeSpan(s.dir) + " is generated from, in " + codeSpan(setsDir+"/"+s.dir) +
+			", differ from " + display(s.upstream) + "'s " + codeSpan(s.Branch) + " head: " + strings.Join(paths, ", ") + ".",
+		why: "the set's table is generated from these files and the episode reader follows their code, so any change can change a reading.",
+		footer: "Regenerate the set at the head: copy each listed file at the head into the set's directory, or drop or move one gone there; " +
+			"when a project file's package version moved, copy that package's files at the new version into its folder and record them in that folder's `manifest.json`; " +
+			"record the head and each copy's sha256 in the set's `manifest.json`; rewrite the set's table with `go test -run TestRuleTables -update` in `" + upstreamDir + "/episode`; " +
+			"and re-record the " + display(s.upstream) + " answers the set's tests hold. The next accepted refresh that finds every donor file equal to the line's head closes this issue.",
+		sections: sections,
+	}
+	return setNoticeOf(s, fmt.Sprintf("The episode set %s differs from %s %s: regenerate it", s.dir, display(s.upstream), s.Branch), r, head)
 }
 
 func goneBranchNotice(s *episodeSet) notice {
@@ -174,21 +192,9 @@ func goneBranchNotice(s *episodeSet) notice {
 		labels:   []string{labelCandidate},
 		intro:    "The episode set " + codeSpan(s.dir) + " tracks " + display(s.upstream) + "'s " + codeSpan(s.Branch) + " line, and the branch is gone.",
 		sections: []string{"The set stays at " + codeSpan(s.Commit[:7]) + ". Name the line it tracks in its " + codeSpan("manifest.json") + "."},
-		footer:   "This issue closes once a refresh finds the set's branch.",
+		footer:   "The next accepted refresh that finds the branch, with every donor file equal to its head, closes this issue.",
 	}
 	return setNoticeOf(s, fmt.Sprintf("%s has no branch %s, the line the episode set %s tracks", display(s.upstream), s.Branch, s.dir), r, "")
-}
-
-// setReport is the report of s's changed donor files, before its sections.
-func setReport(s *episodeSet) *report {
-	return &report{
-		labels: []string{labelCandidate},
-		intro:  display(s.upstream) + "'s " + codeSpan(s.Branch) + " line changed files that the episode set " + codeSpan(s.dir) + " is generated from, in " + codeSpan(setsDir+"/"+s.dir) + ".",
-		why:    "the set's table is generated from these files and the episode reader follows their code, so any change can change a reading.",
-		footer: "Regenerate the set at the head: copy each changed file into the set's directory, record the head and each copy's sha256 in its `manifest.json`, " +
-			"rewrite the set's table with `go test -run TestRuleTables -update` in `" + upstreamDir + "/episode`, and re-record the " + display(s.upstream) + " answers the set's tests hold. " +
-			"This issue closes once a refresh finds every donor file equal to the line's head.",
-	}
 }
 
 // setNoticeOf is s's notice of r; a head of "" names no compare window.
