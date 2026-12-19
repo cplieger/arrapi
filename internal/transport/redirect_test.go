@@ -90,9 +90,10 @@ func TestRedirectToKeyBearingHostRedacted(t *testing.T) {
 	}
 }
 
-// TestCallerPolicyRefusalToKeyBearingHostRedacted: a WithHTTPClient client under httpclient's
-// own policy gets the same typed, redacted refusal as the default client.
-func TestCallerPolicyRefusalToKeyBearingHostRedacted(t *testing.T) {
+// TestWithHTTPClientRedactsRefusedCrossOriginTarget: arrapi's own rules refuse the
+// cross-origin hop before the caller's policy runs, with the default client's typed,
+// redacted refusal.
+func TestWithHTTPClientRedactsRefusedCrossOriginTarget(t *testing.T) {
 	other := newFake(t, reply(200, v4, `[]`))
 	target := strings.Replace(other.srv.URL, "127.0.0.1", testKeyText+".localhost", 1)
 	f := newFake(t, nil)
@@ -418,7 +419,7 @@ func TestCallerPolicyClearingAURLIsRefused(t *testing.T) {
 	}
 }
 
-func TestCallerHTTPClientRefusalComesBackAsIs(t *testing.T) {
+func TestCallerHTTPClientRefusalRemainsReachable(t *testing.T) {
 	f := newFake(t, nil)
 	own := httpclient.RedirectPolicy(httpclient.WithSameOrigin(true), httpclient.WithSchemes("https"))
 	var returned atomic.Pointer[httpclient.RedirectRefusedError]

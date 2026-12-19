@@ -37,8 +37,8 @@ func (o *observation) begin() {
 	}
 }
 
-// end closes the open attempt with r's error, redacted, and the status, Retry-After
-// and cause the attempt met before any presentation.
+// end closes the open attempt with httpclient.LogSafeError(r.Err) and r's Status,
+// RetryAfter and Cause, which r.Err's presentation can lose.
 func (o *observation) end(r transport.Result) {
 	if !o.on {
 		return
@@ -60,9 +60,9 @@ func (o *observation) settle(wait time.Duration) {
 	}
 }
 
-// finish reports the call's outcome with err redacted and returns err unchanged, so
-// the loop can end with return o.finish(err). Attempts is the last attempt's number,
-// which is how many were reported.
+// finish reports the call's outcome with httpclient.LogSafeError(err) and returns err
+// unchanged, so the loop can end with return o.finish(err). Attempts is the last
+// attempt's number: every attempt begun counts, reported to an Attempt func or not.
 func (o *observation) finish(err error) error {
 	if o.on && o.obs.Outcome != nil {
 		o.obs.Outcome(httpclient.Outcome{

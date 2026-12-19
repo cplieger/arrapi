@@ -45,8 +45,8 @@ func is[T error](err error) bool {
 }
 
 // LogError is the value of a record's error attribute for err: its class, or with text
-// set its own text, which a transport cause can make quote bytes the server sent (key
-// redacted, single-line, as the error renders).
+// set httpclient.LogSafeError(err), whose text a transport cause can make quote bytes
+// the server sent.
 func LogError(err error, text bool) any {
 	if text {
 		return httpclient.LogSafeError(err)

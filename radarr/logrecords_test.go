@@ -108,11 +108,11 @@ func (b failingBody) RoundTrip(req *http.Request) (*http.Response, error) {
 	return resp, err
 }
 
-// TestCommandRecordCarriesNoServerText: an accepted command whose answer's read
+// TestCommandRecordIncludesServerTextOnlyInTextMode: an accepted command whose answer's read
 // fails with an error quoting server bytes, as an HTTP/2 GOAWAY's debug data does
 // (net/http/internal/http2 GoAwayError.Error), writes one record naming the app and
 // the path; the server's bytes reach it only when the client logs error text.
-func TestCommandRecordCarriesNoServerText(t *testing.T) {
+func TestCommandRecordIncludesServerTextOnlyInTextMode(t *testing.T) {
 	goAway := errors.New(`http2: server sent GOAWAY and closed the connection; LastStreamID=1, ErrCode=NO_ERROR, debug="` + serverMarker + `"`)
 	for mode, logged := range loggedErrorText {
 		t.Run(mode, func(t *testing.T) {

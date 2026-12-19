@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -313,22 +312,28 @@ func TestCheckNotArrAPI(t *testing.T) {
 }
 
 func TestCheckBodyReadFailure(t *testing.T) {
-	for _, probe := range []struct{ name, route string }{
-		{"API announcement", "GET /api"},
-		{"system status", "GET /api/v3/system/status"},
+	const wait = 7 * time.Second
+	for _, probe := range []struct {
+		name, route string
+		requests    []string
+	}{
+		{"API announcement", "GET /api", []string{"GET /api"}},
+		{"system status", "GET /api/v3/system/status", []string{"GET /api", "GET /api/v3/system/status"}},
 	} {
 		path := strings.TrimPrefix(probe.route, "GET ")
 		for _, tc := range []struct {
-			read       error
-			name, want string
+			read        error
+			name, shown string
+			retryAfter  time.Duration
 		}{
-			{io.ErrUnexpectedEOF, "cut", "arrapi: request " + path + ": unexpected EOF"},
-			{errors.New("read failed near " + testKeyText), "a read error that renders the key", "arrapi: request " + path + ": read failed near [redacted]"},
+			{io.ErrUnexpectedEOF, "unexpected EOF reading the body", "unexpected EOF", 0},
+			{hintedKeyErr{wait}, "a read error that renders the key and asks for a wait", "upstream refused key [redacted]", wait},
 		} {
 			t.Run(probe.name+" "+tc.name, func(t *testing.T) {
 				f := newFake().sonarr4(v4)
 				rt := failingBody{f: f, route: probe.route, err: tc.read}
-				_, err := Check(t.Context(), fakeBase, testKey, WithLogger(slog.New(slog.DiscardHandler)), WithHTTPClient(&http.Client{Transport: rt}))
+				w := &watcher{}
+				_, err := Check(t.Context(), fakeBase, testKey, WithLogger(slog.New(slog.DiscardHandler)), WithHTTPClient(&http.Client{Transport: rt}), WithObserver(w.observer()))
 				ce, ok := errors.AsType[*arrapi.CheckError](err)
 				if !ok {
 					t.Fatalf("err = %v, want *arrapi.CheckError", err)
@@ -339,38 +344,24 @@ func TestCheckBodyReadFailure(t *testing.T) {
 				if !errors.Is(err, tc.read) {
 					t.Errorf("errors.Is(err, the read error) = false: %v", err)
 				}
-				if err.Error() != tc.want {
-					t.Errorf("Error() = %q, want %q", err.Error(), tc.want)
+				if text := err.Error(); !strings.Contains(text, "request "+path+": ") || !strings.Contains(text, tc.shown) {
+					t.Errorf("Error() = %q, want the request path %s and %q", text, path, tc.shown)
 				}
-				if leak := chainText(err, testKeyText); leak != "" {
-					t.Errorf("an error in the chain renders the key: %q", leak)
+				for _, e := range errorTree(err) {
+					if strings.Contains(e.Error(), testKeyText) {
+						t.Errorf("an error in the tree renders the key: %q", e.Error())
+					}
 				}
-				wantRequests(t, f, detectV4[:slices.Index(detectV4, probe.route)+1]...)
+				wantRequests(t, f, probe.requests...)
+				if len(w.attempts) == 0 {
+					t.Fatal("no attempt was reported")
+				}
+				if a := w.attempts[len(w.attempts)-1]; a.RetryAfter != tc.retryAfter {
+					t.Errorf("the failed probe's Attempt.RetryAfter = %v, want %v", a.RetryAfter, tc.retryAfter)
+				}
 			})
 		}
 	}
-}
-
-// chainText is the text of the first error in err's tree, err itself included, that
-// holds s, or "".
-func chainText(err error, s string) string {
-	if err == nil {
-		return ""
-	}
-	if strings.Contains(err.Error(), s) {
-		return err.Error()
-	}
-	switch u := err.(type) {
-	case interface{ Unwrap() error }:
-		return chainText(u.Unwrap(), s)
-	case interface{ Unwrap() []error }:
-		for _, e := range u.Unwrap() {
-			if text := chainText(e, s); text != "" {
-				return text
-			}
-		}
-	}
-	return ""
 }
 
 // A media type is matched in ASCII only: mime.ParseMediaType would lowercase the
@@ -386,8 +377,8 @@ func TestCheckNotArrAPIForANonASCIIJSONMediaType(t *testing.T) {
 func TestCheckServer(t *testing.T) {
 	for _, tc := range []struct {
 		name, key, ct, body string
-		shownType           string // the DecodeError's ContentType
-		syntaxShown         bool   // whether its Err is the *json.SyntaxError
+		wantContentType     string
+		wantSyntaxError     bool
 	}{
 		{"cut JSON", testKeyText, "application/json; charset=utf-8", `{"appName":"Son`, "application/json", true},
 		{"cut problem JSON", testKeyText, "application/problem+json", `{"a`, "application/problem+json", true},
@@ -404,14 +395,25 @@ func TestCheckServer(t *testing.T) {
 			if !ok || !deOK || !ueOK {
 				t.Fatalf("err = %v, want a *CheckError holding an *UnsupportedAPIError and a *DecodeError", err)
 			}
-			if ce.Reason != arrapi.CheckServer || ue.Reason != arrapi.ReasonDamagedAnswer {
-				t.Errorf("Reason = %d and %d, want CheckServer (%d) and ReasonDamagedAnswer (%d)", ce.Reason, ue.Reason, arrapi.CheckServer, arrapi.ReasonDamagedAnswer)
+			if ce.Reason != arrapi.CheckServer {
+				t.Errorf("CheckError.Reason = %d, want CheckServer (%d)", ce.Reason, arrapi.CheckServer)
 			}
-			if de.ContentType != tc.shownType {
-				t.Errorf("DecodeError.ContentType = %q, want %q", de.ContentType, tc.shownType)
+			if ue.Reason != arrapi.ReasonDamagedAnswer {
+				t.Errorf("UnsupportedAPIError.Reason = %d, want ReasonDamagedAnswer (%d)", ue.Reason, arrapi.ReasonDamagedAnswer)
 			}
-			if _, syntax := de.Err.(*json.SyntaxError); syntax != tc.syntaxShown {
-				t.Errorf("DecodeError.Err = %#v, want a *json.SyntaxError: %v", de.Err, tc.syntaxShown)
+			if de.ContentType != tc.wantContentType {
+				t.Errorf("DecodeError.ContentType = %q, want %q", de.ContentType, tc.wantContentType)
+			}
+			switch _, syntax := de.Err.(*json.SyntaxError); {
+			case tc.wantSyntaxError && !syntax:
+				t.Errorf("DecodeError.Err = %#v, want the *json.SyntaxError", de.Err)
+			case !tc.wantSyntaxError && de.Err != nil:
+				t.Errorf("DecodeError.Err = %#v, want nil: its text renders the key", de.Err)
+			}
+			for _, e := range errorTree(err) {
+				if strings.Contains(e.Error(), tc.key) {
+					t.Errorf("an error in the tree renders the key %q: %q", tc.key, e.Error())
+				}
 			}
 			const want = "arrapi: /api/v3/system/status answered with JSON that is cut or malformed, not a whole Sonarr status: the server or a proxy in front of it failed"
 			if err.Error() != want {

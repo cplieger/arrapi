@@ -13,8 +13,7 @@ import (
 	"github.com/cplieger/go/httpclient/v2"
 )
 
-// httpclientPath is the module path whose exported error types must not be reachable
-// from an error arrapi returns.
+// httpclientPath is httpclient's module path, as an error type's PkgPath names it.
 const httpclientPath = "github.com/cplieger/go/httpclient/v2"
 
 // httpclientErrorType is err's own type name when it is an exported type httpclient
@@ -39,14 +38,12 @@ func holdsType[T error](err error) bool {
 	return ok
 }
 
-// TestErrorSurfaceReachesNoHTTPClientType: no error arrapi returns reaches an exported
-// httpclient type through errors.As (docs/request-behavior.md). The named checks cover
-// httpclient v2's error types, boxed causes included, which only errors.As finds; the
-// tree walk covers any other type in the printable chain, so a type a later release
-// adds and boxes needs a named check here and in radarr's copy. Out of scope:
-// httpclient's unexported marks, and a caller's own CheckRedirect error, handed back as
-// the caller's value (TestCallerPolicyStillRefusesMore).
-func TestErrorSurfaceReachesNoHTTPClientType(t *testing.T) {
+// TestSelectedFailuresUseArrapiErrorTypes pins that each failure below arrives in
+// arrapi's own type and reaches no httpclient error type. The named errors.As checks
+// find boxed types the Unwrap walk misses, so a type a later httpclient release boxes
+// needs a named check here and in radarr's copy. A proxy's *ProxyConnectError and a
+// caller's own errors stay reachable by design (docs/request-behavior.md).
+func TestSelectedFailuresUseArrapiErrorTypes(t *testing.T) {
 	for name, tc := range map[string]struct {
 		run  func(*testing.T) error
 		want func(error) bool
