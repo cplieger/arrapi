@@ -324,7 +324,7 @@ type ServerChangedError struct {
 	Origin string       // scheme://host[:port] of the configured base URL; the only location Error renders
 	Path   string       // the path arrapi built for the call or probe, never a redirect target's
 	From   string       // the X-Application-Version the request or the detection relied on
-	To     string       // the version that answered, set only when it differs from the version the request relied on, though the presented strings can still read alike; "" when no other version answered (an answer without one, or a detection that failed while its version was the latest answered)
+	To     string       // the version the evidence behind the error names, set only when it differs from From before presentation, so the presented strings can still read alike; "" when that evidence names no other version
 }
 
 // Error names Origin and the versions, never Path: a server change when To is set,

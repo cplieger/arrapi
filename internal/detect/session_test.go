@@ -41,6 +41,31 @@ func TestSessionReadReusesANewerAgreeingDetection(t *testing.T) {
 	wantRequests(t, f, "GET "+series, "GET /api", "GET /api/v3/system/status", "GET "+series)
 }
 
+func TestSessionReadRunsOnceItsReuseIsSpent(t *testing.T) {
+	const vB, vC = "4.0.21.1", "4.0.22.1"
+	f := newFake()
+	serveSonarr4(f, v4)
+	c := newClient(t, f, transport.Config{})
+	s := newSession(c)
+	installed(t, c, f, arrapi.AppSonarr)
+	upgrade := func(v string) func() {
+		return func() {
+			if _, err := s.Info(t.Context()); err != nil {
+				t.Errorf("Info at %s: %v", v, err)
+			}
+		}
+	}
+	f.on("GET /api", ans(200, vB, apiBodyNoDeprecated("v3")), ans(200, vC, apiBodyNoDeprecated("v3")))
+	f.on("GET /api/v3/system/status", ans(200, vB, statusBody("Sonarr", vB)), ans(200, vC, statusBody("Sonarr", vC)))
+	f.on("GET "+series, then(upgrade(vB), ans(200, vB, `[]`)), then(upgrade(vC), ans(200, vC, `[]`)), ans(200, vC, `[{"id":1}]`))
+	var out []any
+	if err := s.Read(t.Context(), readSeries(&out)); err != nil || len(out) != 1 {
+		t.Fatalf("Read = %v with %v, want the series of its own run", err, out)
+	}
+	wantRequests(t, f, "GET "+series, "GET /api", "GET /api/v3/system/status", "GET "+series, "GET /api", "GET /api/v3/system/status",
+		"GET /api", "GET /api/v3/system/status", "GET "+series)
+}
+
 func TestSessionCacheRunEvenWithADetectionInstalled(t *testing.T) {
 	f := newFake()
 	serveSonarr4(f, v4)

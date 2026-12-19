@@ -73,7 +73,7 @@ The first well-formed version header a detection run sees, one on a redirect inc
 - A successful answer without the header is refused: see [`ReasonNoVersionHeader`](https://pkg.go.dev/github.com/cplieger/arrapi/v4#ReasonNoVersionHeader).
 - An error answer without the header becomes an `*arrapi.StatusError`, and it ends the client's detection. [Retries](#retries) says which such answers the same call retries; a later call detects.
 
-A detection stays in use until an answer shows another version or no header, or until a detection that reached the server fails. A failed `Info` that got an answer makes the next call detect again, unless another call's answer had already ended the detection in use: a detection installed after that answer stays in use. A failed `Info` that reached nothing, such as a refused connection, changes nothing.
+A detection stays in use until an answer shows another version or no header, or until a detection that reached the server fails. A detection that fails after an answer ends only the server state it was judged against: the state its first answer naming a version found, or the state it started from when no answer named one. When that state has already changed, through any answer or another failed detection, the failure changes nothing, and a detection installed since stays in use. A detection that fails before any answer, such as on a refused connection, changes nothing.
 
 A different server that sends the identical version string cannot be told apart by any answer.
 

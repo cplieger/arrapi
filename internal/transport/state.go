@@ -95,6 +95,9 @@ func (c *Client) MarkUnknown(path string, at uint64) (epoch uint64, ok bool) {
 		if s.Epoch != at {
 			return 0, false
 		}
+		if c.afterCompare != nil {
+			c.afterCompare()
+		}
 		if c.state.CompareAndSwap(s, &State{Epoch: s.Epoch + 1, Path: path}) {
 			return s.Epoch + 1, true
 		}

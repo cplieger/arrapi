@@ -1,8 +1,5 @@
 // Package detect finds which API generation a server serves and keeps every call on
-// a detection that still names it. walkArms walks the detection arms; cache shares
-// lazy runs among concurrent callers; loop is the one attempt loop, retrying or moving
-// a call to another detection within one budget; Session is the only path from a
-// public method to an engine.
+// a detection that still names it.
 package detect
 
 import (
@@ -70,12 +67,11 @@ func (p *prober) probe(ctx context.Context, path, shown string, out any) *probeO
 	return o
 }
 
-// walkArms walks the detection arms for app and makes the end check. Each probe has
-// its own budget, the client's attempts or 1 when once. A run that fails after any
-// answer marks the client's server unknown while the epoch is still the one the run
-// judged against: its anchor, else the epoch it started at. through is the last epoch
-// the outcome holds for: the epoch that mark stored, else that judged epoch. walkArms
-// installs nothing.
+// walkArms walks the detection arms for app and makes the end check, each probe with
+// the client's attempts or 1 when once; it installs nothing. A failure after any answer
+// marks the server unknown only from the epoch the run judged against, its anchor or
+// else its start, since a later epoch holds newer evidence. through is the last epoch
+// the outcome holds for: the one its own mark stored, else that judged epoch.
 func walkArms(ctx context.Context, t *transport.Client, app string, once bool) (d *transport.Detection, through uint64, err error) {
 	through = t.State().Epoch
 	b := budgetOf(t, app)

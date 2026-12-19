@@ -7,28 +7,29 @@ import (
 	"github.com/cplieger/arrapi/v4/internal/transport"
 )
 
-// cache shares lazy detection runs among concurrent callers. It stores no result:
-// the client's State holds the installed detection, which lasts until an answer
+// cache shares detection runs among concurrent callers, lazy and forced. A void run
+// keeps a link to its replacement, whose outcome stays readable for the void run's
+// waiters; the installed detection lives in the client's State, until an answer
 // contradicts it.
 type cache struct {
 	t      *transport.Client
-	flight *flight // the listed run new claims join; guarded by mu, never held across I/O
+	flight *flight // the listed run; guarded by mu, never held across I/O
 	app    string
 	mu     sync.Mutex
 }
 
-// flight is one run on its leader's goroutine, published to its waiters when done
+// flight is one run on its leader's goroutine; its results are written before done
 // closes.
 type flight struct {
 	det      *transport.Detection
 	err      error
 	done     chan struct{}
-	next     *flight // the run this one's re-claiming waiters share; guarded by cache.mu
-	through  uint64  // the last epoch the outcome holds for (walkArms)
+	next     *flight // guarded by cache.mu
+	through  uint64  // walkArms' through
 	canceled bool    // the leader's context had ended
+	returned bool    // the run returned rather than panicked
 }
 
-// maxJoins is how many runs one acquisition joins before it leads its own.
 const maxJoins = 2
 
 // newCache returns the single-flight cache of client t expecting app.
@@ -46,9 +47,8 @@ func (c *cache) run(ctx context.Context) (*transport.Detection, error) {
 	return d, err
 }
 
-// acquire claims until an outcome applies to the caller; a run void for it sends it
-// to its next claim. It joins at most maxJoins runs, then leads one, and a run it
-// leads is its outcome.
+// acquire returns the first outcome that applies to the caller. It joins at most
+// maxJoins runs, then leads one, whose outcome is its own.
 func (c *cache) acquire(ctx context.Context, lazy bool) (*transport.Detection, bool, error) {
 	var prev *flight
 	for joins := 0; ; joins++ {
@@ -74,19 +74,19 @@ func (c *cache) acquire(ctx context.Context, lazy bool) (*transport.Detection, b
 	}
 }
 
-// claimed is one claim's decision.
 type claimed struct {
-	det  *transport.Detection // the installed detection, taken
-	f    *flight              // the run joined, or led when lead
-	err  error                // the caller's context had ended
-	at   uint64               // the epoch the join read
+	det  *transport.Detection
+	f    *flight
+	err  error
+	at   uint64 // the epoch the join read
 	lead bool
 }
 
-// claim decides one claim under mu: nothing once the caller's context has ended; for
-// a lazy caller the installed detection; while join allows, the run that replaced
-// prev, else the listed run, else a new listed run; once join is spent, a new run,
-// listed only into an empty slot. A run a re-claim joins or leads replaces prev.
+// claim is one claim, decided under mu: an ended context takes nothing; a lazy caller
+// takes the installed detection; while join allows, the caller joins prev's
+// replacement, else the listed run, else leads a new listed run, and the run it joins
+// or leads becomes prev's replacement; after that it leads a run of its own, listed
+// only into an empty slot.
 func (c *cache) claim(ctx context.Context, lazy bool, prev *flight, join bool) claimed {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -115,28 +115,31 @@ func (c *cache) claim(ctx context.Context, lazy bool, prev *flight, join bool) c
 	return claimed{f: f, lead: true}
 }
 
-// void reports whether done run f tells a waiter whose claim read epoch at nothing:
-// its outcome holds only through an earlier epoch, or it failed after its leader's
-// context ended.
+// void reports whether f's outcome tells nothing to a waiter whose claim read epoch at.
 func (f *flight) void(at uint64) bool {
-	return f.through < at || f.err != nil && f.canceled
+	return !f.returned || f.through < at || f.err != nil && f.canceled
 }
 
-// lead runs f on the leader's context. It installs a success before it clears the
-// slot, so a claim that finds the slot empty sees what the run installed.
+// lead tries to install a success before it clears the slot, so a lazy claim that
+// finds the slot empty takes what Install kept instead of running again. A run that
+// panics in a caller's transport, proxy, observer or logger still ends f, void, and
+// the panic goes on to the leader.
 func (c *cache) lead(ctx context.Context, f *flight) (*transport.Detection, error) {
+	defer func() {
+		c.mu.Lock()
+		if c.flight == f {
+			c.flight = nil
+		}
+		c.mu.Unlock()
+		close(f.done)
+	}()
 	d, through, err := walkArms(ctx, c.t, c.app, false)
 	if err == nil {
 		c.t.Install(d)
 	}
 	f.det, f.err, f.through = d, err, through
 	f.canceled = ctx.Err() != nil
-	c.mu.Lock()
-	if c.flight == f {
-		c.flight = nil
-	}
-	c.mu.Unlock()
-	close(f.done)
+	f.returned = true
 	return d, err
 }
 
