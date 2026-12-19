@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -18,10 +19,13 @@ func extract(src, symbol, kind string) (csSymbol, error) {
 	return extractSymbol([]byte(inType(src)), &symbolDecl{Symbol: symbol, Kind: kind, Owner: "P"})
 }
 
-// extractIn reads symbol of kind, a member of owner, from src.
-func extractIn(src, symbol, kind, owner string) (csSymbol, error) {
-	return extractSymbol([]byte(src), &symbolDecl{Symbol: symbol, Kind: kind, Owner: owner})
+// extractIn reads s's declaration from src.
+func extractIn(src string, s symbolDecl) (csSymbol, error) {
+	return extractSymbol([]byte(src), &s)
 }
+
+// regexIn is the regex symbol L of owner.
+func regexIn(owner string) symbolDecl { return symbolDecl{Symbol: "L", Kind: kindRegex, Owner: owner} }
 
 func TestExtractSymbol(t *testing.T) {
 	const src = `
@@ -200,7 +204,7 @@ func TestExtractSymbolRefusesConditionalCompilation(t *testing.T) {
 		{"a directive inside generic arguments", "private static readonly HashSet<\n#if X\nstring\n#endif\n> L = new() { \".mkv\" };"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			_, err := extractIn("class P\n{\n"+c.src+"}\n", "L", "regex", "P")
+			_, err := extractIn("class P\n{\n"+c.src+"}\n", regexIn("P"))
 			if err == nil || !strings.HasSuffix(err.Error(), ": conditional compilation is not read") || !strings.HasPrefix(err.Error(), "line ") {
 				t.Errorf("got %v, want a conditional compilation refusal", err)
 			}
@@ -260,7 +264,7 @@ func TestExtractSymbolReads(t *testing.T) {
 	})
 	t.Run("a type argument of the symbol's name in another field's initializer is no declaration", func(t *testing.T) {
 		src := "class L { }\nclass P\n{\n    static object Other = new Dictionary<string, global::L>();\n    static readonly Regex L = new(@\"x\");\n}\n"
-		s, err := extractIn(src, "L", "regex", "P")
+		s, err := extractIn(src, regexIn("P"))
 		if err != nil || s.pattern != "x" {
 			t.Errorf("got %+v, %v", s, err)
 		}
@@ -292,7 +296,7 @@ func TestExtractSymbolRefusesAliases(t *testing.T) {
 	for _, alias := range []string{"using RegexOptions = Other.Options;", "global using RegexOptions = Other.Options;", "global using unsafe RegexOptions = Other.Options;"} {
 		t.Run(alias, func(t *testing.T) {
 			src := alias + "\nclass P { static readonly Regex L = new(@\"x\", RegexOptions.IgnoreCase); }\n"
-			_, err := extractIn(src, "L", "regex", "P")
+			_, err := extractIn(src, regexIn("P"))
 			if want := "line 1: a using alias of a name the reader interprets"; err == nil || err.Error() != want {
 				t.Errorf("got %v, want %q", err, want)
 			}
@@ -312,16 +316,16 @@ func TestExtractSymbolReadsOnlyItsOwner(t *testing.T) {
 	}
 	for _, c := range []struct{ name, src, owner, want string }{
 		{"a visible nested helper beside the field", parser(helper + primary), "N.Parser", "primary"},
-		{"a file-scoped namespace", "namespace N;\nclass Parser\n{\n" + primary + "}\n", "N.Parser", "primary"},
-		{"a record before its name", "namespace N { record Parser(int X)\n{\n" + primary + "} }\n", "N.Parser", "primary"},
-		{"a constructor of a type named record", "class @record\n{\n    public record() { }\n" + primary + "}\n", "record", "primary"},
-		{"a type with type parameters", "class Parser<T>\n{\n" + primary + "}\n", "Parser`1", "primary"},
+		{"a file-scoped namespace", using + "namespace N;\nclass Parser\n{\n" + primary + "}\n", "N.Parser", "primary"},
+		{"a record before its name", using + "namespace N { record Parser(int X)\n{\n" + primary + "} }\n", "N.Parser", "primary"},
+		{"a constructor of a type named record", using + "class @record\n{\n    public record() { }\n" + primary + "}\n", "record", "primary"},
+		{"a type with type parameters", using + "class Parser<T>\n{\n" + primary + "}\n", "Parser`1", "primary"},
 		{"a block bodied == before the field", parser("        public static bool operator ==(Parser a, Parser b) { return true; }\n        public static bool operator !=(Parser a, Parser b) { return false; }\n" + primary + helper), "N.Parser", "primary"},
 		{"a block bodied >= before the field", parser("        public static bool operator >=(Parser a, Parser b) { return true; }\n        public static bool operator <=(Parser a, Parser b) { return false; }\n" + primary + helper), "N.Parser", "primary"},
 		{"a compound assignment operator before the field", parser("        public void operator +=(Parser b) { }\n" + primary + helper), "N.Parser", "primary"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			s, err := extractIn(c.src, "L", "regex", c.owner)
+			s, err := extractIn(c.src, regexIn(c.owner))
 			if err != nil || s.pattern != c.want {
 				t.Errorf("got %+v, %v; want %q", s, err, c.want)
 			}
@@ -329,33 +333,73 @@ func TestExtractSymbolReadsOnlyItsOwner(t *testing.T) {
 	}
 	for _, c := range []struct{ name, src string }{
 		{"a sole nested helper", parser(helper)},
-		{"another top-level type", "namespace N\n{\n    class Parser { }\n    class Other\n    {\n" + primary + "    }\n}\n"},
+		{"another top-level type", using + "namespace N\n{\n    class Parser { }\n    class Other\n    {\n" + primary + "    }\n}\n"},
 		{"a field moved to another file, its name left on an enum member and a helper", parser("        enum Rule { L }\n" + helper)},
 		{"the owner's namespace without its type", "namespace N\n{\n    class Other { }\n}\n"},
 		{"a file-local type of the owner's name (C# 11), the real type in another file", using + "namespace N;\nfile static class Parser\n{\n" + primary + "}\n"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if s, err := extractIn(c.src, "L", "regex", "N.Parser"); !errors.Is(err, errRenamed) {
+			if s, err := extractIn(c.src, regexIn("N.Parser")); !errors.Is(err, errRenamed) {
 				t.Errorf("got %+v, %v; want renamed or removed", s, err)
 			}
 		})
 	}
-	t.Run("an enum in the global namespace", func(t *testing.T) {
-		s, err := extractIn("public enum QualitySource { Unknown, Online }\n", "QualitySource", "enum", globalOwner)
-		if err != nil || len(s.members) != 2 {
-			t.Errorf("got %+v, %v", s, err)
-		}
-	})
-	t.Run("an enum at namespace scope", func(t *testing.T) {
-		s, err := extractIn("namespace N.Q\n{\n    public enum QualitySource { Unknown, Online }\n}\n", "QualitySource", "enum", "N.Q")
-		if err != nil || len(s.members) != 2 {
-			t.Errorf("got %+v, %v", s, err)
-		}
-	})
 	t.Run("a top-level statement", func(t *testing.T) {
-		_, err := extractIn("System.Console.WriteLine(\"setup\");\nclass P\n{\n"+primary+"}\n", "L", "regex", "P")
+		_, err := extractIn("System.Console.WriteLine(\"setup\");\n"+using+"class P\n{\n"+primary+"}\n", regexIn("P"))
 		if want := "line 1: a statement or member outside a type"; err == nil || err.Error() != want {
 			t.Errorf("got %v, want %q", err, want)
 		}
 	})
+}
+
+// TestExtractSymbolReadsAnEnumOnlyFromItsOwner: an enum's owner is its
+// namespace (global:: for none); a file-local enum of its name, or the same
+// enum in another namespace, is never read in its place.
+func TestExtractSymbolReadsAnEnumOnlyFromItsOwner(t *testing.T) {
+	enum := func(owner string) symbolDecl {
+		return symbolDecl{Symbol: "QualitySource", Kind: kindEnum, Owner: owner}
+	}
+	for _, c := range []struct {
+		name, src, owner string
+		want             int // members read, 0 for renamed or removed
+	}{
+		{"in its namespace", "namespace N.Q\n{\n    public enum QualitySource { Unknown, Online }\n}\n", "N.Q", 2},
+		{"in the global namespace", "public enum QualitySource { Unknown, Online }\n", globalOwner, 2},
+		{"in another namespace for a global target", "namespace N.Q\n{\n    public enum QualitySource { Unknown, Online }\n}\n", globalOwner, 0},
+		{"file-local in its namespace, the real one in another file", "namespace N.Q;\nfile enum QualitySource { Unknown, Online = 9 }\n", "N.Q", 0},
+		{"file-local in the global namespace, the real one in another file", "file enum QualitySource { Unknown, Online = 9 }\n", globalOwner, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s, err := extractIn(c.src, enum(c.owner))
+			switch {
+			case c.want == 0 && !errors.Is(err, errRenamed):
+				t.Errorf("got %+v, %v; want renamed or removed", s, err)
+			case c.want > 0 && (err != nil || len(s.members) != c.want):
+				t.Errorf("got %+v, %v; want %d members", s, err, c.want)
+			}
+		})
+	}
+}
+
+// TestManifestOwners: every symbol names its owner, global:: for the global
+// namespace, and a refusal names the symbol with it as C# writes it.
+func TestManifestOwners(t *testing.T) {
+	m := &manifest{Upstreams: map[string]upstreamDecl{"sonarr": {}}}
+	for _, c := range []struct{ name, owner, want string }{
+		{"a namespace and type", "N.Parser", ""},
+		{"the global namespace", globalOwner, ""},
+		{"none", "", "e: no owner"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			err := m.validateSymbol(&symbolDecl{ID: "e", Upstream: "sonarr", Path: "src/E.cs", Owner: c.owner, Symbol: "E", Kind: kindEnum}, map[string]bool{})
+			if got := fmt.Sprint(err); c.want == "" && err != nil || c.want != "" && got != c.want {
+				t.Errorf("validateSymbol = %v, want %q", err, c.want)
+			}
+		})
+	}
+	for owner, want := range map[string]string{"N.Parser": "N.Parser.E", globalOwner: "global::E"} {
+		if got := (&symbolDecl{Owner: owner, Symbol: "E"}).qualified(); got != want {
+			t.Errorf("qualified(%q) = %q, want %q", owner, got, want)
+		}
+	}
 }

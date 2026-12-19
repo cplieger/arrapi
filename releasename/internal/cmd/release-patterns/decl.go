@@ -101,12 +101,10 @@ type decl struct {
 // would give the name another meaning.
 var aliased = []string{"Regex", "RegexReplace", "RegexOptions", "HashSet", "Dictionary", "StringComparer"}
 
-// findDecl finds s's one declaration: a member whose owner path is s.Owner
-// (global:: for the global namespace) and whose head names s.Symbol before
-// its first assignment. None is "renamed or removed", so a same-named member
-// of any other path is never read in its place. The one must have a type of
-// s.Kind right after its modifiers and a form the readers read: a field
-// initializer's = (an enum: its body).
+// findDecl finds s's one declaration among its candidates. None is "renamed
+// or removed", so a same-named member anywhere else is never read in its
+// place. The one must have a type of s.Kind right after its modifiers and a
+// form the readers read: a field initializer's = (an enum: its body).
 func findDecl(toks []cslex.Token, s *symbolDecl) (decl, error) {
 	found, err := candidates(toks, s)
 	switch {
@@ -157,9 +155,10 @@ func aliasHead(head []cslex.Token) bool {
 	return len(head) > 1 && slices.ContainsFunc(aliased, func(n string) bool { return head[0].Is(cslex.Ident, n) }) && cslex.Assignment(head, 1)
 }
 
-// candidates are the mentions of s.Symbol in the heads of s.Owner's members
-// before their first assignment; a using alias of a name the grammar reads
-// is refused anywhere in the file.
+// candidates are the mentions of s.Symbol, before the first assignment, in
+// the heads of the members whose owner path is s.Owner (global:: for the
+// global namespace) and that are not file-local; a using alias of a name the
+// grammar reads is refused anywhere in the file.
 func candidates(toks []cslex.Token, s *symbolDecl) ([]decl, error) {
 	members, err := cslex.Members(toks)
 	if err != nil {
@@ -175,7 +174,7 @@ func candidates(toks []cslex.Token, s *symbolDecl) ([]decl, error) {
 		if aliasHead(head) {
 			return nil, fail(head[0], "a using alias of a name the reader interprets")
 		}
-		if m.Owner != owner {
+		if m.Owner != owner || fileLocal(head) {
 			continue
 		}
 		for i, t := range head[:assignAt(head, toks[m.Head:])] {
@@ -185,6 +184,19 @@ func candidates(toks []cslex.Token, s *symbolDecl) ([]decl, error) {
 		}
 	}
 	return found, nil
+}
+
+// fileLocal reports whether head's modifiers make its type file-local.
+func fileLocal(head []cslex.Token) bool {
+	for _, t := range head {
+		switch {
+		case t.Keyword("file"):
+			return true
+		case !cslex.Modifier(t):
+			return false
+		}
+	}
+	return false
 }
 
 func matchType(toks []cslex.Token, at int, words []string) (string, bool) {

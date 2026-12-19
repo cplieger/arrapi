@@ -9,6 +9,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/cplieger/arrapi/v4/releasename/internal/cslex"
 )
@@ -243,14 +245,16 @@ func (f *fixtureReader) resolve() error {
 // row, whose arguments an element new object[] { ... } holds; any other
 // element is the row's one argument, and a nested new in an element is
 // refused. The rows are the literal initializer's, so a source the file
-// uses in code is refused. A trailing comma is read at both levels.
+// names anywhere but in its declaration and attribute lists is refused, a
+// same-named field of another type included. A trailing comma is read at
+// both levels.
 func (f *fixtureReader) sourceRows(src source) ([][]json.RawMessage, error) {
 	at := f.fields[field{name: src.name.Text, scope: src.scope}]
 	if len(at) != 1 {
 		return nil, fail(src.name, "a test case source that is not one static object[] field of its type")
 	}
-	if f.used(src.name.Text) {
-		return nil, fail(src.name, "a test case source used outside its initializer")
+	if f.mentions(src.name.Text) != 1 {
+		return nil, fail(src.name, "a test case source named outside its declaration and attributes")
 	}
 	f.pos = at[0] + 1
 	body, err := f.until("}")
@@ -286,25 +290,46 @@ func constructs(toks []cslex.Token) bool {
 	return slices.ContainsFunc(toks, func(t cslex.Token) bool { return t.Keyword("new") })
 }
 
-// used reports whether the file names name anywhere but in attribute lists
-// and in the declaration parts of member heads (before their first
-// assignment): in an initializer or a body, where code could change a
-// source's rows.
-func (f *fixtureReader) used(name string) bool {
-	declared := make([]bool, len(f.toks))
+// mentions counts the file's mentions of name outside attribute lists: each
+// identifier name, and each interpolated string that holds it, since a hole
+// is code the tokens do not show.
+func (f *fixtureReader) mentions(name string) int {
+	inAttrs := make([]bool, len(f.toks))
 	for _, m := range f.members {
-		end := m.Head + assignAt(f.toks[m.Head:m.End], f.toks[m.Head:])
-		for i := m.Attrs; i < end; i++ {
-			declared[i] = true
+		for i := m.Attrs; i < m.Head; i++ {
+			inAttrs[i] = true
 		}
 	}
+	n := 0
 	for i, t := range f.toks {
-		if t.Is(cslex.Ident, name) && !declared[i] {
+		if !inAttrs[i] && (t.Is(cslex.Ident, name) || t.Kind == cslex.Interp && holdsWord(t.Text, name)) {
+			n++
+		}
+	}
+	return n
+}
+
+// holdsWord reports whether text holds word with no identifier character on
+// either side.
+func holdsWord(text, word string) bool {
+	for i := strings.Index(text, word); i >= 0; i = nextIndex(text, word, i) {
+		before, _ := utf8.DecodeLastRuneInString(text[:i])
+		after, _ := utf8.DecodeRuneInString(text[i+len(word):])
+		if !identRune(before) && !identRune(after) {
 			return true
 		}
 	}
 	return false
 }
+
+func nextIndex(text, word string, i int) int {
+	if j := strings.Index(text[i+1:], word); j >= 0 {
+		return i + 1 + j
+	}
+	return -1
+}
+
+func identRune(r rune) bool { return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r) }
 
 // initializer is a collection initializer's elements: an optional comma
 // after the last is no element.

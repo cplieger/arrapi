@@ -48,8 +48,8 @@ type walk struct {
 }
 
 // Members reads code's members in source order. It refuses a block that does
-// not close, a } that closes none, a member that runs to a } or to the end
-// of the file, and anything outside every type but a using directive, a
+// not close, a } that closes none, a head that runs to a } or to the end of
+// the file, and anything outside every type but a using directive, a
 // namespace, a type, an enum or a delegate. A file-scoped namespace owns
 // every member after it; the ; that may follow a type's body is part of it.
 func Members(code []Token) ([]Member, error) {
@@ -143,7 +143,8 @@ func (w *walk) check(m Member) error {
 }
 
 // directive reports whether head is a using directive: [global] using
-// [static | unsafe] then a name or an alias.
+// [static | unsafe], then an alias (a name and an assignment) or one
+// qualified name with optional type arguments that ends the head.
 func directive(head []Token) bool {
 	i := 0
 	if len(head) > 0 && head[0].Keyword("global") {
@@ -152,11 +153,25 @@ func directive(head []Token) bool {
 	if i >= len(head) || !head[i].Keyword("using") {
 		return false
 	}
-	if i++; i < len(head) && (head[i].Keyword("static") || head[i].Keyword("unsafe")) {
+	i++
+	if i < len(head) && (head[i].Keyword("static") || head[i].Keyword("unsafe")) {
 		i++
 	}
-	return i+1 < len(head) && head[i].Kind == Ident && (head[i+1].Is(Punct, ".") || head[i+1].Is(Punct, ":") || Assignment(head, i+1)) ||
-		i+1 == len(head) && i < len(head) && head[i].Kind == Ident
+	if i+1 < len(head) && head[i].Kind == Ident && Assignment(head, i+1) {
+		return true
+	}
+	for i < len(head) && head[i].Kind == Ident {
+		i++
+		switch {
+		case i+1 < len(head) && head[i].Is(Punct, ".") && head[i+1].Kind == Ident:
+			i++
+		case i+2 < len(head) && head[i].Is(Punct, ":") && head[i+1].Is(Punct, ":") && head[i+2].Kind == Ident:
+			i += 2
+		default:
+			return i == len(head) || head[i].Is(Punct, "<") && head[len(head)-1].Is(Punct, ">")
+		}
+	}
+	return false
 }
 
 // leading reports whether head opens with word after its modifiers.
@@ -188,7 +203,7 @@ func (w *walk) after(m *Member) error {
 		}
 		w.frames = append(w.frames, inner)
 	default:
-		if err := w.rest(m.End, assigns(head, w.code[m.Head:]), leading(head, "enum")); err != nil {
+		if err := w.rest(m); err != nil {
 			return err
 		}
 	}
@@ -203,23 +218,24 @@ func qualify(owner, name string) string {
 	return owner + "." + name
 }
 
-// rest moves past what follows a head that ends at end: its ;, its block (an
-// initializer's to its ;, an accessor block's through an initializer after
-// it, an enum's through an optional ;), or its => expression to its ;.
-func (w *walk) rest(end int, initializer, enum bool) error {
-	w.pos = end + 1
-	switch t := w.code[end]; {
+// rest moves past what follows m's head: its ;, its block (an initializer's
+// to its ;, an accessor block's through an initializer after it, an enum's
+// through an optional ;), or its => expression to its ;.
+func (w *walk) rest(m *Member) error {
+	head := w.code[m.Head:m.End]
+	w.pos = m.End + 1
+	switch t := w.code[m.End]; {
 	case t.Is(Punct, "{"):
 		if err := w.skip("}"); err != nil {
 			return err
 		}
 		switch {
-		case initializer || Assignment(w.code, w.pos):
+		case assigns(head, w.code[m.Head:]) || Assignment(w.code, w.pos):
 			return w.skip(";")
-		case enum && w.pos < len(w.code) && w.code[w.pos].Is(Punct, ";"):
+		case leading(head, "enum") && w.pos < len(w.code) && w.code[w.pos].Is(Punct, ";"):
 			w.pos++
 		}
-	case w.arrow(end):
+	case w.arrow(m.End):
 		w.pos++
 		return w.skip(";")
 	}

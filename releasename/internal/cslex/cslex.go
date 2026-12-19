@@ -1,6 +1,6 @@
-// Package cslex splits the C# source of arrapi's donor files into tokens and
-// members (Members). It reads the C# 12 lexical grammar and refuses, with a
-// line and fixed words, every construct it does not read.
+// Package cslex splits the C# source of arrapi's donor files into tokens
+// (Lex) and members (Members). Every refusal is an *Error: a line and fixed
+// words, never the source's text.
 package cslex
 
 import (

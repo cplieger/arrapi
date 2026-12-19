@@ -177,7 +177,7 @@ func (g *generator) symbol(ctx context.Context, s *symbolDecl) {
 	}
 	cs, err := extractSymbol(src, s)
 	if err != nil {
-		g.refuse(&refusal{id: s.ID, reason: fmt.Sprintf("%s %s.%s: %v", s.Path, s.Owner, s.Symbol, err)})
+		g.refuse(&refusal{id: s.ID, reason: fmt.Sprintf("%s %s: %v", s.Path, s.qualified(), err)})
 		return
 	}
 	gs := genSymbol{decl: s}

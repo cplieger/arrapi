@@ -171,11 +171,6 @@ func TestExtractFixtureSources(t *testing.T) {
     public void trailing(string title, [NotNull] Quality quality) { Parse(title); }
 
     private static readonly string[] Kept = Keep(["title"]);
-
-    public class Other
-    {
-        public static object[] Pairs = { new object[] { "other" } };
-    }
 }
 `
 	methods, err := extractFixture([]byte(src))
@@ -212,11 +207,6 @@ func TestExtractFixtureTypes(t *testing.T) {
 public partial class F
 {
     static object[] Cases = { "a" };
-}
-
-public class F<T>
-{
-    static object[] Cases = { "other arity" };
 }
 `
 	methods, err := extractFixture([]byte(src))
@@ -285,10 +275,15 @@ func TestExtractFixtureRefuses(t *testing.T) {
 		{"a Values parameter after a tuple return", method(`[Test]`, `public (int, int) m([Values(1, 2)] int a)`), "line 4: an attribute that makes test cases the reader cannot see"},
 		{"a top-level statement", "System.Console.WriteLine(\"setup\");\n" + method(`[TestCase("a")]`, void), "line 1: a statement or member outside a type"},
 		{"a test method outside every type", "using NUnit.Framework;\n[TestCase(\"a\")]\nvoid m(string a) { }\n", "line 3: a statement or member outside a type"},
-		{"a source a static constructor assigns", "public class F\n{\n    static object[] Cases = { \"old\" };\n    static F() { Cases = new object[] { \"old\", \"new\" }; }\n    [TestCaseSource(nameof(Cases))]\n    public void m(string a) { }\n}\n", "line 5: a test case source used outside its initializer"},
-		{"a source a nested helper assigns", "public class F\n{\n    private static object[] Cases = { \"old\" };\n    static F() { Setup.AddCases(); }\n    private static class Setup\n    {\n        internal static void AddCases() { Cases = new object[] { \"old\", \"new\" }; }\n    }\n    [TestCaseSource(nameof(Cases))]\n    public void m(string a) { }\n}\n", "line 9: a test case source used outside its initializer"},
-		{"a source whose element is written", "public class F\n{\n    static object[] Cases = { \"old\" };\n    static F() { Cases[0] = \"new\"; }\n    [TestCaseSource(nameof(Cases))]\n    public void m(string a) { }\n}\n", "line 5: a test case source used outside its initializer"},
-		{"a nested new in a row's arguments", "public class F\n{\n    static object[] Cases = { new object[] { new int[] { 1 } } };\n    [TestCaseSource(nameof(Cases))]\n    public void m(int[] a) { }\n}\n", "line 3: a test case source element that is not read"},
+		{"a source a static constructor assigns", "using NUnit.Framework;\npublic class F\n{\n    static object[] Cases = { \"old\" };\n    static F() { Cases = new object[] { \"old\", \"new\" }; }\n    [TestCaseSource(nameof(Cases))]\n    public void m(string a) { }\n}\n", "line 6: a test case source named outside its declaration and attributes"},
+		{"a source a nested helper assigns", "using NUnit.Framework;\npublic class F\n{\n    private static object[] Cases = { \"old\" };\n    static F() { Setup.AddCases(); }\n    private static class Setup\n    {\n        internal static void AddCases() { Cases = new object[] { \"old\", \"new\" }; }\n    }\n    [TestCaseSource(nameof(Cases))]\n    public void m(string a) { }\n}\n", "line 10: a test case source named outside its declaration and attributes"},
+		{"a source whose element is written", "using NUnit.Framework;\npublic class F\n{\n    static object[] Cases = { \"old\" };\n    static F() { Cases[0] = \"new\"; }\n    [TestCaseSource(nameof(Cases))]\n    public void m(string a) { }\n}\n", "line 6: a test case source named outside its declaration and attributes"},
+		{"a source a constructor initializer assigns", "using NUnit.Framework;\npublic class F\n{\n    static object[] Cases = { \"old\" };\n    static F() { _ = new F(); }\n    public F() : this(Cases = new object[] { \"old\", \"new\" }) { }\n    private F(object[] rows) { }\n    [TestCaseSource(nameof(Cases))]\n    public void m(string a) { }\n}\n", "line 8: a test case source named outside its declaration and attributes"},
+		{"a source an interpolation hole assigns", "using NUnit.Framework;\npublic class F\n{\n    static object[] Cases = { \"old\" };\n    static string S = $\"{Cases = new object[] { \"old\", \"new\" }}\";\n    [TestCaseSource(nameof(Cases))]\n    public void m(string a) { }\n}\n", "line 6: a test case source named outside its declaration and attributes"},
+		{"a source read in code", "using NUnit.Framework;\npublic class F\n{\n    static object[] Cases = { \"old\" };\n    static int Count = Cases.Length;\n    [TestCaseSource(nameof(Cases))]\n    public void m(string a) { }\n}\n", "line 6: a test case source named outside its declaration and attributes"},
+		{"a same-named field of another type", "using NUnit.Framework;\npublic class F\n{\n    static object[] Cases = { \"a\" };\n    [TestCaseSource(nameof(Cases))]\n    public void m(string a) { }\n    public class Other { static object[] Cases = { \"other\" }; }\n}\n", "line 5: a test case source named outside its declaration and attributes"},
+		{"a same-named field of a type with type parameters", "using NUnit.Framework;\npublic class F\n{\n    static object[] Cases = { \"a\" };\n    [TestCaseSource(nameof(Cases))]\n    public void m(string a) { }\n}\npublic class F<T> { static object[] Cases = { \"other arity\" }; }\n", "line 5: a test case source named outside its declaration and attributes"},
+		{"a nested new in a row's arguments", "using NUnit.Framework;\npublic class F\n{\n    static object[] Cases = { new object[] { new int[] { 1 } } };\n    [TestCaseSource(nameof(Cases))]\n    public void m(int[] a) { }\n}\n", "line 4: a test case source element that is not read"},
 		{"a source element that is not one literal", "public class F\n{\n    static object[] Cases = { new object[] { \"a\" + \"b\" } };\n    [TestCaseSource(\"Cases\")]\n    public void m(string a) { }\n}\n", "line 3: a test case argument is not one literal"},
 	}
 	for _, c := range cases {
@@ -313,10 +308,10 @@ func TestExtractFixtureReadsPastOperators(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			src := "using NUnit.Framework;\npublic class F\n{\n    " + operators + `
     [TestCase("a")]
-    public void first(string a) { Parser.Parse(a); }
+    public void first(string a) { Assert.That(a, Is.Not.Null); }
     private static int counter;
     [TestCase("b")]
-    public void second(string b) { Parser.Parse(b); }
+    public void second(string b) { Assert.That(b, Is.Not.Null); }
 }`
 			methods, err := extractFixture([]byte(src))
 			if err != nil {

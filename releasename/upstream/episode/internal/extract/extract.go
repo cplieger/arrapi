@@ -73,7 +73,7 @@ func Parse(src []byte) (map[string]Decl, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := refuseForms(toks); err != nil {
+	if err = refuseForms(toks); err != nil {
 		return nil, err
 	}
 	members, err := cslex.Members(toks)

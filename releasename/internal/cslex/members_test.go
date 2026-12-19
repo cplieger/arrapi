@@ -85,9 +85,14 @@ func TestMembers(t *testing.T) {
 		{"attribute lists stay out of the head", "using NUnit.Framework;\n[assembly: Parallelizable]\nnamespace N { [TestFixture] class C { [Test, Category(\"a\")] void M() { } } }", []member{
 			{"", "using NUnit . Framework", 0}, {"", "namespace N", 0}, {"N", "class C", 0}, {"N.C", "void M ( )", 1},
 		}},
-		{"using directives and a delegate outside every type", "using System;\nusing static System.Math;\nusing R = System.Text.RegularExpressions.Regex;\nglobal using global::System.Text;\ndelegate int D(int x);\nclass C { }", []member{
-			{"", "using System", 0}, {"", "using static System . Math", 0}, {"", "using R = System . Text . RegularExpressions . Regex", 0},
-			{"", "global using global : : System . Text", 0}, {"", "delegate int D ( int x )", 0}, {"", "class C", 0},
+		{"using directives and a delegate outside every type", "global using global::System.Text;\nusing System;\nusing static System.Math;\nusing static G<int>;\nusing R = System.Text.RegularExpressions.Regex;\ndelegate int D(int x);\nclass G<T> { }", []member{
+			{"", "global using global : : System . Text", 0},
+			{"", "using System", 0},
+			{"", "using static System . Math", 0},
+			{"", "using static G < int >", 0},
+			{"", "using R = System . Text . RegularExpressions . Regex", 0},
+			{"", "delegate int D ( int x )", 0},
+			{"", "class G < T >", 0},
 		}},
 		{"the semicolon after a type or enum body is part of it", "class C { };\nenum E { A };\nclass D { }\n", []member{
 			{"", "class C", 0}, {"", "enum E", 0}, {"", "class D", 0},
@@ -145,6 +150,8 @@ func TestMembersRefuses(t *testing.T) {
 		{"a lone semicolon outside every type", ";\nclass C { }", "line 1: a statement or member outside a type"},
 		{"a using statement", "using (var s = new System.IO.MemoryStream()) { }\nclass C { }", "line 1: a statement or member outside a type"},
 		{"a using declaration", "using var s = new System.IO.MemoryStream();\nclass C { }", "line 1: a statement or member outside a type"},
+		{"a using declaration of a qualified type", "using System.IO.MemoryStream stream = new();\nclass C { }", "line 1: a statement or member outside a type"},
+		{"a using declaration of a global-qualified type", "using global::System.IO.MemoryStream stream = new();\nclass C { }", "line 1: a statement or member outside a type"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			_, err := Members(codeOf(t, c.src))
@@ -210,8 +217,10 @@ func TestModifier(t *testing.T) {
 		})
 	}
 	for _, w := range []string{"class", "enum", "void", "record", "operator"} {
-		if code := codeOf(t, w); Modifier(code[0]) {
-			t.Errorf("%s read as a modifier", w)
-		}
+		t.Run("not "+w, func(t *testing.T) {
+			if code := codeOf(t, w); Modifier(code[0]) {
+				t.Errorf("%s read as a modifier", w)
+			}
+		})
 	}
 }

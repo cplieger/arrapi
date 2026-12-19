@@ -357,6 +357,14 @@ func (c *classDecl) validate() error {
 	return nil
 }
 
+// qualified is the symbol with its owner path, as C# writes it.
+func (s *symbolDecl) qualified() string {
+	if s.Owner == globalOwner {
+		return globalOwner + s.Symbol
+	}
+	return s.Owner + "." + s.Symbol
+}
+
 func (m *manifest) validateSymbol(s *symbolDecl, seen map[string]bool) error {
 	if seen[s.ID] {
 		return fmt.Errorf("duplicate id %s", s.ID)
