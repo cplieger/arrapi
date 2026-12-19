@@ -57,12 +57,11 @@ func wantErrorAttr(t *testing.T, rec map[string]any, class, want string, logged 
 
 var loggedErrorText = map[string]bool{"by default": false, "WithLoggedErrorText": true}
 
-// logMode passes no option for the default mode, so that mode runs on the real default.
 func logMode(logged bool) Option {
 	if logged {
 		return WithLoggedErrorText(true)
 	}
-	return func(*options) {}
+	return nil
 }
 
 // TestReadRecordsCarryNoServerText: a read answered 503 twice writes a retry record

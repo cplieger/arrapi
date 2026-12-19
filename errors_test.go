@@ -163,13 +163,13 @@ func TestUnsupportedAPIErrorNamesTheFix(t *testing.T) {
 		absent []string
 	}{
 		{
-			"Sonarr v5 (API v5) reachable only over the /api/v3 refusal path",
+			"Sonarr v5 (API v5) reachable only over the fallback v3",
 			&arrapi.UnsupportedAPIError{Reason: arrapi.ReasonV5Unreachable, App: "Sonarr", Version: "5.0.0.2635", Want: "Sonarr", Path: "/api/v3/system/status"},
 			[]string{"/api/v5/system/status answers 404 while /api/v3 answers as Sonarr 5 or later", "arrapi reads Sonarr 5 and later only over /api/v5", "let /api/v5 through the reverse proxy"},
 			[]string{"5.0.0.2635"},
 		},
 		{
-			"Sonarr v5 (API v5) announced, /api/v5 answers 404",
+			"Sonarr v5 (API v5) announced, its v5 status answers 404",
 			&arrapi.UnsupportedAPIError{Reason: arrapi.ReasonV5Unreachable, Current: "v5", Deprecated: []string{"v3"}, Want: "Sonarr", Path: "/api/v5/system/status"},
 			[]string{"the server announces API v5 but /api/v5/system/status answers 404", "let /api/v5 through the reverse proxy"},
 			[]string{"v3"},

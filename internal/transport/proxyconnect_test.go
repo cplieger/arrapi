@@ -62,7 +62,7 @@ func TestRefusedTunnelIsTyped(t *testing.T) {
 	}
 	for _, key := range []string{testKeyText, "proxy"} {
 		for _, tc := range tests {
-			t.Run(fmt.Sprintf("%s/%d", key, tc.code), func(t *testing.T) {
+			t.Run(fmt.Sprintf("%s %d", key, tc.code), func(t *testing.T) {
 				proxy := refusingProxy(t, tc.code)
 				var out any
 				res := proxiedClient(t, key, proxy).GetJSON(t.Context(), &transport.Detection{}, "/api/v3/series", transport.MaxListBytes, &out)

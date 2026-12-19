@@ -977,8 +977,11 @@ func TestRecordSonarrRefusesAnswersItsDTOsCannotDecode(t *testing.T) {
 // A file left in testdata/sonarr that the recording does not write, such as a second
 // Sonarr v5 (API v5) answer read over the /api/v3 refusal path, stops the recording.
 func TestRecordSonarrRefusesStaleFixtures(t *testing.T) {
-	for _, name := range []string{"sonarr/v5-api-v3-refusal/series.json", "sonarr/v5-api-v3/series.json"} {
-		t.Run(name, func(t *testing.T) {
+	for label, name := range map[string]string{
+		"the refusal fixture": "sonarr/v5-api-v3-refusal/series.json",
+		"the v3 fixture":      "sonarr/v5-api-v3/series.json",
+	} {
+		t.Run(label, func(t *testing.T) {
 			root := t.TempDir()
 			stale := filepath.Join(root, filepath.FromSlash(name))
 			if err := os.MkdirAll(filepath.Dir(stale), 0o755); err != nil {

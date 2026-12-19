@@ -201,8 +201,8 @@ func TestCheckURL(t *testing.T) {
 			t.Errorf("Error() = %q, want it to hold %q", err.Error(), want)
 		}
 	})
-	for _, base := range []string{"ftp://x", "http://x/?q"} {
-		t.Run("New refuses "+base, func(t *testing.T) {
+	for name, base := range map[string]string{"another scheme": "ftp://x", "a query": "http://x/?q"} {
+		t.Run("New refuses "+name, func(t *testing.T) {
 			f := newFake().sonarr4(v4)
 			_, err := checkVia(t, f, base, testKey)
 			wantCheck(t, err, arrapi.CheckURL)
@@ -243,19 +243,33 @@ func TestCheckUnsupported(t *testing.T) {
 	noHeader := everywhere(newFake(), ans(404, "", ""))
 	noHeader.on("GET /api", ans(200, "", apiBody("v3")))
 	noHeader.on("GET /api/v3/system/status", ans(200, "", statusBody("Sonarr", v4)))
+	announcing := func(v, current string, deprecated ...string) *fake {
+		f := newFake()
+		f.reset(v)
+		f.on("GET /api", ans(200, v, apiBody(current, deprecated...)))
+		f.on("GET /api/"+current+"/system/status", ans(200, v, statusBody("Sonarr", v)))
+		return f
+	}
+	v6Status := []string{"GET /api", "GET /api/v6/system/status"}
 	for _, tc := range []struct {
-		f      *fake
-		name   string
-		reason arrapi.UnsupportedReason
+		f        *fake
+		name     string
+		reason   arrapi.UnsupportedReason
+		requests []string
 	}{
-		{sonarr3, "Sonarr 3", arrapi.ReasonUnsupportedVersion},
-		{unreachable, "a Sonarr 5 whose /api/v5 answers 404", arrapi.ReasonV5Unreachable},
-		{noHeader, "no version header", arrapi.ReasonNoVersionHeader},
+		{sonarr3, "Sonarr 3", arrapi.ReasonUnsupportedVersion, detectV4},
+		{unreachable, "a Sonarr 5 whose v5 status answers 404", arrapi.ReasonV5Unreachable, detectV5},
+		{noHeader, "no version header", arrapi.ReasonNoVersionHeader, detectV4},
+		{announcing("3.0.10.1567", "v5", "v3"), "a Sonarr 3 announcing API v5", arrapi.ReasonUnsupportedVersion, detectV5},
+		{announcing(v4, "v5", "v3"), "a Sonarr 4 announcing API v5", arrapi.ReasonUnsupportedVersion, detectV5},
+		{announcing("3.0.10.1567", "v6", "v5"), "a Sonarr 3 announcing v6 and deprecating v5", arrapi.ReasonUnsupportedVersion, v6Status},
+		{announcing(v4, "v6", "v5"), "a Sonarr 4 announcing v6 and deprecating v5", arrapi.ReasonUnsupportedVersion, v6Status},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := checkVia(t, tc.f, fakeBase, testKey)
 			wantCheck(t, err, arrapi.CheckUnsupported)
 			wantUnsupported(t, err, tc.reason)
+			wantRequests(t, tc.f, tc.requests...)
 		})
 	}
 }
@@ -545,8 +559,8 @@ func TestCheckEndedContext(t *testing.T) {
 	cancel()
 	srv := httptest.NewServer(newFake().sonarr4(v4))
 	t.Cleanup(srv.Close)
-	for _, base := range []string{srv.URL, "ftp://x"} {
-		t.Run(base, func(t *testing.T) {
+	for name, base := range map[string]string{"a server": srv.URL, "a URL New refuses": "ftp://x"} {
+		t.Run(name, func(t *testing.T) {
 			_, err := Check(ctx, base, testKey)
 			if !errors.Is(err, context.Canceled) {
 				t.Errorf("err = %v, want context.Canceled", err)

@@ -266,8 +266,8 @@ func TestCommandRedirectIsStatusAndNeverFollowed(t *testing.T) {
 		for name, cmd := range commands {
 			t.Run(clientName+" "+name, func(t *testing.T) {
 				for _, code := range []int{301, 302, 303, 307, 308} {
-					for _, location := range []string{"/target", "http://[::1"} {
-						t.Run(strconv.Itoa(code)+" to "+location, func(t *testing.T) {
+					for name, location := range map[string]string{"a path": "/target", "a broken URL": "http://[::1"} {
+						t.Run(strconv.Itoa(code)+" to "+name, func(t *testing.T) {
 							f := newFake().sonarr4(v4)
 							c := newC(t, f)
 							f.on(cmd.route(sonarrV4Prefix), redirectCode(code, v4, location))

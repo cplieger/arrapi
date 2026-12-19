@@ -45,7 +45,7 @@ var failedDetections = map[string]struct {
 	serve func(*fake)
 	check func(*testing.T, error)
 }{
-	"arm F: a Sonarr v5 (API v5) reached only over the /api/v3 refusal path": {
+	"arm F: a Sonarr v5 (API v5) reached only over the fallback v3": {
 		serve: func(f *fake) {
 			const v = "5.0.0.1"
 			f.reset(v)

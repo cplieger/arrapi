@@ -125,8 +125,8 @@ func (p *prober) announced(ctx context.Context, ev evidence) (*transport.Detecti
 	var st StatusDoc
 	o := p.probe(ctx, path, shown, &st)
 	if o.is404() {
-		ev.v5Missing = p.app == arrapi.AppSonarr && ev.current == string(arrapi.APIv5)
-		if ev.v5Unreachable(0) {
+		ev.missing = ev.current
+		if ev.v5Unreachable(p.app, nil) {
 			return nil, &arrapi.UnsupportedAPIError{
 				Reason: arrapi.ReasonV5Unreachable, Want: p.app, Path: shown,
 				Current: present(p.t, ev.current), Deprecated: presentAll(p.t, ev.deprecated),
@@ -139,12 +139,14 @@ func (p *prober) announced(ctx context.Context, ev evidence) (*transport.Detecti
 
 // hidden is arms B and C: /api is not readable, so the status paths decide.
 func (p *prober) hidden(ctx context.Context) (*transport.Detection, error) {
+	ev := evidence{current: "v3"}
 	if p.app == arrapi.AppSonarr {
 		var st StatusDoc
 		o := p.probe(ctx, pathV5Status, pathV5Status, &st)
 		if !o.is404() {
 			return p.status(o, st, pathV5Status, evidence{current: "v5"})
 		}
+		ev.missing = "v5"
 	}
 	// On a Sonarr 5 behind a proxy that blocks /api/v5 this reaches its deprecated
 	// /api/v3; only appName and version are read, so the answer can be refused (arm F).
@@ -153,7 +155,7 @@ func (p *prober) hidden(ctx context.Context) (*transport.Detection, error) {
 	if o.is404() {
 		return nil, o.err
 	}
-	return p.status(o, st, pathV3Status, evidence{current: "v3", v5Missing: p.app == arrapi.AppSonarr})
+	return p.status(o, st, pathV3Status, ev)
 }
 
 func (p *prober) status(o *probeOutcome, st StatusDoc, shown string, ev evidence) (*transport.Detection, error) {

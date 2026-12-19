@@ -186,22 +186,100 @@ func TestDetectV5UnreachableClaimsFromThePath(t *testing.T) {
 	})
 }
 
-// TestDetectAnnouncedGenerationAboveV5Answering404: v5 is listed, but ReasonV5Unreachable
-// needs a v5 probe, and none ran.
-func TestDetectAnnouncedGenerationAboveV5Answering404(t *testing.T) {
-	f := newFake()
-	serveSonarr5(f, v5)
-	f.on("GET /api", ans(200, v5, apiBody("v6", "v5")))
-	f.on("GET /api/v6/system/status", ans(404, "", "blocked"))
-	_, err := run(t, newClient(t, f, transport.Config{}), arrapi.AppSonarr)
-	se, ok := err.(*arrapi.StatusError)
-	if !ok || se.Code != http.StatusNotFound || se.Path != "/api/{current}/system/status" {
-		t.Fatalf("err = %v (%T), want the probe's own 404 *StatusError at /api/{current}/system/status", err, err)
+func TestDetectStatus404Variants(t *testing.T) {
+	const masked = "/api/{current}/system/status"
+	for _, tc := range []struct {
+		name, app, status string
+		api, answer       step
+		path              string // the error's Path
+		changed           bool   // a *arrapi.ServerChangedError, else the probe's 404 *arrapi.StatusError
+		nested            bool   // the ServerChangedError carries the 404 as Status
+	}{
+		{
+			name: "Sonarr announcing v6 and listing v5, a 404 without the header", app: arrapi.AppSonarr,
+			api: ans(200, v5, apiBody("v6", "v5")), status: "GET /api/v6/system/status", answer: ans(404, "", "blocked"), path: masked,
+		},
+		{
+			name: "Sonarr announcing only v6, a 404 without the header", app: arrapi.AppSonarr,
+			api: ans(200, v5, apiBodyNoDeprecated("v6")), status: "GET /api/v6/system/status", answer: ans(404, "", "blocked"), path: masked,
+		},
+		{
+			name: "Sonarr announcing v6 and listing v5, a 404 of the run's version", app: arrapi.AppSonarr,
+			api: ans(200, v5, apiBody("v6", "v5")), status: "GET /api/v6/system/status", answer: ans(404, v5, "blocked"), path: masked,
+		},
+		{
+			name: "Sonarr announcing only v42, a 404 of the run's version", app: arrapi.AppSonarr,
+			api: ans(200, v5, apiBodyNoDeprecated("v42")), status: "GET /api/v42/system/status", answer: ans(404, v5, "blocked"), path: masked,
+		},
+		{
+			name: "Sonarr announcing v6 and listing v5, a 404 of another version", app: arrapi.AppSonarr,
+			api: ans(200, v5, apiBody("v6", "v5")), status: "GET /api/v6/system/status", answer: ans(404, "6.0.0.1", "blocked"),
+			path: masked, changed: true, nested: true,
+		},
+		{
+			name: "Sonarr announcing only v6, a 404 of another version", app: arrapi.AppSonarr,
+			api: ans(200, v5, apiBodyNoDeprecated("v6")), status: "GET /api/v6/system/status", answer: ans(404, "6.0.0.1", "blocked"),
+			path: masked, changed: true, nested: true,
+		},
+		{
+			name: "Sonarr announcing v3, a 404 without the header", app: arrapi.AppSonarr,
+			api: ans(200, v4, apiBodyNoDeprecated("v3")), status: "GET /api/v3/system/status", answer: ans(404, "", "blocked"), path: pathV3Status,
+		},
+		{
+			name: "Sonarr announcing v3, a 404 of another version", app: arrapi.AppSonarr,
+			api: ans(200, v4, apiBodyNoDeprecated("v3")), status: "GET /api/v3/system/status", answer: ans(404, v5, "blocked"),
+			path: pathV3Status, changed: true, nested: true,
+		},
+		{
+			name: "Radarr announcing v5, a 404 without the header", app: arrapi.AppRadarr,
+			api: ans(200, vR, apiBody("v5", "v3")), status: "GET /api/v5/system/status", answer: ans(404, "", "blocked"), path: pathV5Status,
+		},
+		{
+			name: "Radarr announcing v5, a 404 of the run's version", app: arrapi.AppRadarr,
+			api: ans(200, vR, apiBody("v5", "v3")), status: "GET /api/v5/system/status", answer: ans(404, vR, "blocked"), path: pathV5Status,
+		},
+		{
+			name: "Radarr announcing v5, a 404 of another version", app: arrapi.AppRadarr,
+			api: ans(200, vR, apiBody("v5", "v3")), status: "GET /api/v5/system/status", answer: ans(404, v5, "blocked"),
+			path: pathV5Status, changed: true, nested: true,
+		},
+		{
+			name: "Radarr announcing v6, a 404 without the header", app: arrapi.AppRadarr,
+			api: ans(200, vR, apiBody("v6", "v3")), status: "GET /api/v6/system/status", answer: ans(404, "", "blocked"), path: masked,
+		},
+		{
+			name: "Sonarr with the API root hidden by a 404 of its version, then a v5 404 without the header", app: arrapi.AppSonarr,
+			api: ans(404, v5, ""), status: "GET /api/v5/system/status", answer: ans(404, "", "blocked"), path: pathV5Status, changed: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFake()
+			f.on("GET /api", tc.api)
+			f.on(tc.status, tc.answer)
+			_, err := run(t, newClient(t, f, transport.Config{}), tc.app)
+			check := arrapi.CheckBasePath
+			if tc.changed {
+				check = arrapi.CheckServer
+				ce, ok := err.(*arrapi.ServerChangedError)
+				switch {
+				case !ok:
+					t.Errorf("err = %v (%T), want a *arrapi.ServerChangedError", err, err)
+				case ce.Path != tc.path:
+					t.Errorf("ServerChangedError.Path = %q, want %q", ce.Path, tc.path)
+				case tc.nested && (ce.Status == nil || ce.Status.Code != http.StatusNotFound || ce.Status.Path != tc.path):
+					t.Errorf("ServerChangedError.Status = %+v, want the 404 at %s", ce.Status, tc.path)
+				case !tc.nested && ce.Status != nil:
+					t.Errorf("ServerChangedError.Status = %+v, want none: no answer was sent", ce.Status)
+				}
+			} else if se, ok := err.(*arrapi.StatusError); !ok || se.Code != http.StatusNotFound || se.Path != tc.path {
+				t.Errorf("err = %v (%T), want the probe's own 404 *StatusError at %s", err, err, tc.path)
+			}
+			if ce, ok := errors.AsType[*arrapi.CheckError](CheckFailure(t.Context(), err)); !ok || ce.Reason != check {
+				t.Errorf("CheckFailure = %v, want %v", ce, check)
+			}
+			wantRequests(t, f, "GET /api", tc.status)
+		})
 	}
-	if ce, ok := errors.AsType[*arrapi.CheckError](CheckFailure(t.Context(), err)); !ok || ce.Reason != arrapi.CheckBasePath {
-		t.Errorf("CheckFailure = %v, want CheckBasePath", ce)
-	}
-	wantRequests(t, f, "GET /api", "GET /api/v6/system/status")
 }
 
 func TestDetectProxyHidesAPI(t *testing.T) {
@@ -344,7 +422,7 @@ func TestDetectWrongApp(t *testing.T) {
 		_, err := run(t, newClient(t, f, transport.Config{}), arrapi.AppSonarr)
 		wantUnsupported(t, err, arrapi.ReasonWrongApp)
 	})
-	t.Run("the Radarr client against Sonarr v5 (API v5) reads no /api/v3 path", func(t *testing.T) {
+	t.Run("the Radarr client against Sonarr v5 (API v5) reads no v3 status", func(t *testing.T) {
 		f := newFake()
 		serveSonarr5(f, v5)
 		_, err := run(t, newClient(t, f, transport.Config{}), arrapi.AppRadarr)
@@ -487,7 +565,7 @@ func TestDetectDamagedAnswer(t *testing.T) {
 	}{
 		{"cut JSON", testKeyText, "application/json; charset=utf-8", `{"appName":"Son`, false, arrapi.ReasonDamagedAnswer},
 		{"cut problem JSON", testKeyText, "application/problem+json", `{"a`, false, arrapi.ReasonDamagedAnswer},
-		{"cut JSON behind a hidden /api", testKeyText, "application/json", `{"appName":"Son`, true, arrapi.ReasonDamagedAnswer},
+		{"cut JSON with the API root hidden", testKeyText, "application/json", `{"appName":"Son`, true, arrapi.ReasonDamagedAnswer},
 		{"cut JSON, a key the media type holds", "json", "application/json", `{"appName":"Son`, false, arrapi.ReasonDamagedAnswer},
 		{"cut JSON, a key the syntax error holds", "end", "application/json", `{"appName":"Son`, false, arrapi.ReasonDamagedAnswer},
 		{"cut JSON, a media type over the shown cap", testKeyText, long, `{"a`, false, arrapi.ReasonDamagedAnswer},
@@ -832,11 +910,11 @@ func TestFailedDetectionAfterAnswerMarksUnknown(t *testing.T) {
 		serve func(f *fakeServer)
 		name  string
 	}{
-		{name: "A' Sonarr v5 (API v5) announced, /api/v5 blocked", serve: func(f *fakeServer) {
+		{name: "A' Sonarr v5 (API v5) announced, its v5 status blocked", serve: func(f *fakeServer) {
 			serveSonarr5(f, v5)
 			f.on("GET /api/v5/system/status", ans(404, "", ""))
 		}},
-		{name: "F Sonarr v5 (API v5) over the /api/v3 refusal path", serve: func(f *fakeServer) {
+		{name: "F Sonarr v5 (API v5) over the fallback v3", serve: func(f *fakeServer) {
 			serveSonarr5(f, "5.0.0.1")
 			f.on("GET /api", ans(404, "", ""))
 			f.on("GET /api/v5/system/status", ans(404, "", ""))
