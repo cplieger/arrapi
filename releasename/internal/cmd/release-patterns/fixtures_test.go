@@ -341,7 +341,7 @@ func TestExtractFixtureRefusesFiles(t *testing.T) {
 	src := inlineFile("")
 	checkRefusals(t, []refusalCase{
 		{"a second type", src + "public class G { }\n", "line 9: " + another},
-		{"a nested type", inlineFile("public class G { public void n() { } }"), "line 5: " + another},
+		{"a nested type", inlineFile("public class G { private int count; }"), "line 5: " + another},
 		{"an enum beside the class", inlineFile("enum E { A }"), "line 5: " + another},
 		{"a delegate beside the class", inlineFile("delegate void D();"), "line 5: " + another},
 		{"a using static directive", "using static System.Math;\n" + src, "line 1: a fixture file with a using static directive"},
@@ -353,7 +353,8 @@ func TestExtractFixtureRefusesFiles(t *testing.T) {
 		{"a fixture source", strings.Replace(src, "[TestFixture]", "[TestFixtureSource(\"Args\")]", 1), "line 2: " + unmodeled},
 		{"a parameter attribute", inlineFile("private void Helper([NotNull] string a) { }"), "line 5: " + unmodeled},
 		{"a verbatim modeled name without its suffix", inlineFile("[@Test]\n    public void n() { }"), "line 5: " + unmodeled},
-		{"a modeled name outside NUnit", inlineFile("[Vendor.Test]\n    public void n() { }"), "line 5: " + unmodeled},
+		{"a modeled name outside NUnit", inlineFile("[Vendor.Testing.Test]\n    public void n() { }"), "line 5: " + unmodeled},
+		{"a modeled name under part of NUnit's path", inlineFile("[Framework.Test]\n    public void n() { }"), "line 5: " + unmodeled},
 		{"an attribute on a static object[] field", inlineFile("[ThreadStatic]\n    static object[] Cases = { new object[] { \"b\" } };"), "line 5: " + unmodeled},
 		{"a TestFixture with arguments", strings.Replace(src, "[TestFixture]", "[TestFixture(1)]", 1), "line 2: a fixture, test or setup attribute with arguments is not read"},
 		{"a TestFixture with a named Ignore", strings.Replace(src, "[TestFixture]", "[TestFixture(Ignore = \"x\")]", 1), "line 2: a fixture, test or setup attribute with arguments is not read"},
