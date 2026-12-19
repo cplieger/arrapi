@@ -3,7 +3,10 @@ package main
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
+
+	"github.com/cplieger/arrapi/v4/releasename/internal/netregex"
 )
 
 func TestExtractSymbol(t *testing.T) {
@@ -117,28 +120,38 @@ public enum Source { UNKNOWN = 0, CAM, DVD = 5, TV }
 }
 
 // TestExtractSymbolRefusesWhatItDoesNotRead: a declaration in a shape the
-// reader does not model is refused, never read in part.
+// reader does not model is refused, never read in part, with a line and
+// fixed words.
 func TestExtractSymbolRefusesWhatItDoesNotRead(t *testing.T) {
 	for _, c := range []struct{ name, kind, src, want string }{
-		{"an entry that is a name", "list", `HashSet<string> L = new() { ".mkv", Other };`, `entry "Other" is not one string literal`},
-		{"a concatenated entry", "list", `HashSet<string> L = new() { ".m" + "kv" };`, `"+" after entry ".m" is not read`},
-		{"a collection argument", "list", `HashSet<string> L = new(Other) { ".mkv" };`, `constructor argument "Other" is not read`},
-		{"an upper-case entry", "list", `HashSet<string> L = new() { ".MKV" };`, `entry ".MKV" is not lower case`},
-		{"a dictionary entry that is no pair", "list", `Dictionary<string, Quality> L = new() { ".mkv" };`, `entry ".mkv" is not { key, value }`},
-		{"a dictionary value that is no name", "list", `Dictionary<string, Quality> L = new() { { ".mkv", "x" } };`, `the value of entry ".mkv" is "x", not a name`},
-		{"a dictionary value that is an expression", "list", `Dictionary<string, Quality> L = new() { { ".mkv", new Quality() } };`, `expected "}", got "Quality"`},
-		{"another constructed type", "list", `HashSet<string> L = new List<string>() { ".mkv" };`, "constructs List<string>, not the declared HashSet<string>"},
-		{"another constructed regex", "regex", `Regex L = new Other(@"x");`, "constructs Other, not the declared Regex"},
-		{"a symbol declared twice", "list", `HashSet<string> L = new() { ".mkv" }; HashSet<string> L = new() { ".avi" };`, "declared more than once"},
-		{"a call after the initializer", "list", `HashSet<string> L = new() { ".mkv" }.Concat(Other).ToHashSet();`, `expected ";", got ".Concat"`},
-		{"a culture comparer", "list", `HashSet<string> L = new(StringComparer.CurrentCulture) { ".mkv" };`, `constructor argument "StringComparer.CurrentCulture" is not read`},
-		{"a call after the constructor", "regex", `Regex L = new(@"x", RegexOptions.IgnoreCase).Something;`, `expected ";", got ".Something"`},
-		{"options as two arguments", "regex", `Regex L = new(@"x", RegexOptions.IgnoreCase, RegexOptions.Compiled);`, `argument "," is not read`},
-		{"an interpolated pattern", "regex", `Regex L = new($"x{y}");`, "the pattern is not one string literal"},
-		{"half of a character", "regex", `Regex L = new("\uD83D");`, `escape \uD83D is half of a character`},
-		{"conditional compilation", "list", "#if DEBUG\nHashSet<string> L = new() { \".mkv\" };\n#endif\n", "conditional compilation is not read"},
-		{"an enum value that is a string", "enum", `enum L { A = "1", B }`, `enum value "1" is not a number`},
-		{"enum members with no comma", "enum", `enum L { A B }`, `"B" after enum member "A" is not read`},
+		{"an entry that is a name", "list", `HashSet<string> L = new() { ".mkv", Other };`, "line 1: an entry is not one string literal"},
+		{"a concatenated entry", "list", `HashSet<string> L = new() { ".m" + "kv" };`, "line 1: the text after an entry is not read"},
+		{"a collection argument", "list", `HashSet<string> L = new(Other) { ".mkv" };`, "line 1: a constructor argument is not read"},
+		{"an upper-case entry", "list", `HashSet<string> L = new() { ".MKV" };`, "line 1: an entry is not lower case"},
+		{"a dictionary entry that is no pair", "list", `Dictionary<string, Quality> L = new() { ".mkv" };`, "line 1: an entry is not { key, value }"},
+		{"a dictionary value that is no name", "list", `Dictionary<string, Quality> L = new() { { ".mkv", "x" } };`, "line 1: the value of an entry is not a name"},
+		{"a dictionary value that is an expression", "list", `Dictionary<string, Quality> L = new() { { ".mkv", new Quality() } };`, `line 1: expected "}"`},
+		{"another constructed type", "list", `HashSet<string> L = new List<string>() { ".mkv" };`, "line 1: constructs another type than the declared one"},
+		{"another constructed dictionary", "list", `Dictionary<string, Quality> L = new Dictionary<string, Other>() { };`, "line 1: constructs another type than the declared one"},
+		{"another constructed regex", "regex", `Regex L = new Other(@"x");`, "line 1: constructs another type than the declared one"},
+		{"a symbol declared twice", "list", "HashSet<string> L = new() { \".mkv\" };\nHashSet<string> L = new() { \".avi\" };", "declared more than once"},
+		{"a call after the initializer", "list", `HashSet<string> L = new() { ".mkv" }.Concat(Other).ToHashSet();`, `line 1: expected ";"`},
+		{"a culture comparer", "list", `HashSet<string> L = new(StringComparer.CurrentCulture) { ".mkv" };`, "line 1: a constructor argument is not read"},
+		{"a call after the constructor", "regex", `Regex L = new(@"x", RegexOptions.IgnoreCase).Something;`, `line 1: expected ";"`},
+		{"options as two arguments", "regex", `Regex L = new(@"x", RegexOptions.IgnoreCase, RegexOptions.Compiled);`, "line 1: the options are not RegexOptions members joined by |"},
+		{"a dangling option bar", "regex", `Regex L = new(@"x", RegexOptions.IgnoreCase | );`, "line 1: the options are not RegexOptions members joined by |"},
+		{"an interpolated pattern", "regex", `Regex L = new($"x{y}");`, "line 1: the pattern is not one string literal"},
+		{"half of a character", "regex", `Regex L = new("\uD83D");`, "line 1: a string holds a lone surrogate"},
+		{"a UTF-8 pattern", "regex", `Regex L = new("x"u8);`, "line 1: UTF-8 string literals are not read"},
+		{"a UTF-8 verbatim pattern", "regex", `Regex L = new(@"x"U8);`, "line 1: UTF-8 string literals are not read"},
+		{"an enum value that is a string", "enum", `enum L { A = "1", B }`, "line 1: an enum value is not a number"},
+		{"an enum value that is a hex sum", "enum", `enum L { A = 0xE+1 }`, "line 1: an enum value is not a number"},
+		{"enum members with no comma", "enum", "enum L\n{\n    A\n    B\n}", "line 4: the text after an enum member is not read"},
+		{"an enum with a base type", "enum", `enum L : int { A }`, "line 1: declared in a form that is not read"},
+		{"an auto-property", "regex", `private static Regex L { get; } = new(@"x");`, "line 1: declared in a form that is not read"},
+		{"a field with no initializer", "regex", `private static readonly Regex L;`, "line 1: declared in a form that is not read"},
+		{"an auto-property beside a same-named helper field", "regex", "private static Regex L { get; } = new(@\"x\");\nclass Helper { private static readonly Regex L = new(@\"y\"); }", "declared more than once"},
+		{"a verbatim string.Empty", "replace", `RegexReplace L = new(@"x", @string.Empty);`, "line 1: the replacement is not a literal"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s, err := extractSymbol([]byte(c.src), "L", c.kind)
@@ -147,4 +160,77 @@ func TestExtractSymbolRefusesWhatItDoesNotRead(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestExtractSymbolRefusesConditionalCompilation: a conditional directive
+// anywhere in the file refuses it, since a branch can change the declaration,
+// its class or the type a using alias binds.
+func TestExtractSymbolRefusesConditionalCompilation(t *testing.T) {
+	const decl = "private static readonly Regex L = new(@\"x\");\n"
+	for _, c := range []struct{ name, src string }{
+		{"an unrelated helper", decl + "#if DEBUG\nstatic void Log() { }\n#endif\n"},
+		{"a conditional class header", "#if V5\npublic static class Parser\n#else\npublic static class ParserV4\n#endif\n{\n" + decl + "}\n"},
+		{"a conditional using alias", "#if X\nusing Regex = Other.Regex;\n#endif\n" + decl},
+		{"an #endif a comment hides", "#if FALSE\n/*\n#endif\n" + decl + "// */\n"},
+		{"a form feed after the #", "#\fif X\n" + decl + "#endif\n"},
+		{"a directive inside generic arguments", "private static readonly HashSet<\n#if X\nstring\n#endif\n> L = new() { \".mkv\" };"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := extractSymbol([]byte(c.src), "L", "regex")
+			if err == nil || !strings.HasSuffix(err.Error(), ": conditional compilation is not read") || !strings.HasPrefix(err.Error(), "line ") {
+				t.Errorf("got %v, want a conditional compilation refusal", err)
+			}
+		})
+	}
+}
+
+// TestExtractSymbolReads covers the token forms the reader joins itself:
+// a constructed generic type, verbatim names, a directive between a type's
+// tokens, and RegexOptions.None.
+func TestExtractSymbolReads(t *testing.T) {
+	t.Run("a constructed HashSet", func(t *testing.T) {
+		s, err := extractSymbol([]byte(`HashSet<string> L = new HashSet<string>() { ".mkv" };`), "L", "list")
+		if err != nil || !slices.Equal(s.values, []string{".mkv"}) {
+			t.Errorf("got %+v, %v", s, err)
+		}
+	})
+	t.Run("a constructed Dictionary of the declared value type", func(t *testing.T) {
+		s, err := extractSymbol([]byte(`Dictionary<string, Quality> L = new Dictionary<string, Quality>(StringComparer.Ordinal) { { ".mkv", Quality.Unknown } };`), "L", "list")
+		if err != nil || !slices.Equal(s.values, []string{".mkv"}) {
+			t.Errorf("got %+v, %v", s, err)
+		}
+	})
+	t.Run("a verbatim symbol name", func(t *testing.T) {
+		s, err := extractSymbol([]byte(`Regex @L = new(@"x");`), "L", "regex")
+		if err != nil || s.pattern != "x" {
+			t.Errorf("got %+v, %v", s, err)
+		}
+	})
+	t.Run("a region between a type's tokens", func(t *testing.T) {
+		s, err := extractSymbol([]byte("HashSet<\n#region R\nstring\n#endregion\n> L = new() { \".mkv\" };"), "L", "list")
+		if err != nil || !slices.Equal(s.values, []string{".mkv"}) {
+			t.Errorf("got %+v, %v", s, err)
+		}
+	})
+	t.Run("RegexOptions.None alone is no option", func(t *testing.T) {
+		s, err := extractSymbol([]byte(`Regex L = new(@"x", RegexOptions.None);`), "L", "regex")
+		if err != nil || !slices.Equal(s.options, []string{"None"}) {
+			t.Fatalf("got %+v, %v", s, err)
+		}
+		if opts, r := checkOptions("x", nil, s.options); r != nil || opts != (netregex.Options{}) {
+			t.Errorf("options %+v, %+v; want none", opts, r)
+		}
+	})
+	t.Run("a qualified type is another type", func(t *testing.T) {
+		if _, err := extractSymbol([]byte(`Other.Regex L = new(@"x");`), "L", "regex"); !errors.Is(err, errRenamed) {
+			t.Errorf("got %v, want renamed or removed", err)
+		}
+	})
+	t.Run("a long generic run and deep nesting", func(t *testing.T) {
+		long := strings.Repeat("a < ", 1<<16) + strings.Repeat("(", 1<<16) + strings.Repeat(")", 1<<16) + "\nRegex L = new(@\"x\");"
+		s, err := extractSymbol([]byte(long), "L", "regex")
+		if err != nil || s.pattern != "x" {
+			t.Errorf("got %+v, %v", s, err)
+		}
+	})
 }

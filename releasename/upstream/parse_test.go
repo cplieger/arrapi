@@ -164,6 +164,9 @@ func corpusNames(t *testing.T) []string {
 	}
 	for _, f := range readFixtures(t) {
 		for _, m := range f.Methods {
+			if slices.Contains(formatted, m.Name) {
+				continue
+			}
 			for _, c := range m.Cases {
 				if n, ok := c.str(0); ok {
 					names[n] = true
@@ -176,11 +179,13 @@ func corpusNames(t *testing.T) []string {
 
 type fixtureFile struct {
 	Upstream string
-	Methods  []struct {
-		Name  string
-		Body  []string
-		Cases []fixtureCase
-	}
+	Methods  []fixtureMethod
+}
+
+type fixtureMethod struct {
+	Name  string
+	Body  []string
+	Cases []fixtureCase
 }
 
 // fixtureCase is one [TestCase] row: each argument a JSON string, null or
@@ -193,6 +198,16 @@ func (c fixtureCase) str(i int) (string, bool) {
 		return "", false
 	}
 	return s, true
+}
+
+// label is the label a group or edition case asserts, its second argument:
+// a string, or none when it is null or absent; ok is false for any other
+// value, which the case cannot mean as a label.
+func (c fixtureCase) label() (string, bool) {
+	if len(c) < 2 || string(c[1]) == "null" {
+		return "", true
+	}
+	return c.str(1)
 }
 
 func readFixtures(t *testing.T) map[string]fixtureFile {
@@ -263,6 +278,33 @@ func qualityAssertion(args []string) ([]releasename.Source, string, bool) {
 // revision and version numbers.
 var unasserted = []string{"should_be_able_to_parse_repack", "should_be_able_to_parse_anime_version"}
 
+// formatted are the upstream methods whose body builds each release name
+// from its case's arguments with string.Format, so no argument is a name the
+// corpus or the assertions read; checkFormatted holds every entry to that.
+var formatted = []string{"parsing_our_own_quality_enum_name", "should_parse_quality_from_other_source"}
+
+// checkFormatted refuses a formatted entry that names no fixture method, or
+// a method of that name whose body does not call string.Format.
+func checkFormatted(files map[string]fixtureFile) error {
+	for _, name := range formatted {
+		found := false
+		for _, id := range slices.Sorted(maps.Keys(files)) {
+			for _, m := range files[id].Methods {
+				if m.Name != name {
+					continue
+				}
+				if found = true; !slices.Contains(m.Body, "string.Format") {
+					return fmt.Errorf("%s %s is listed as formatted, but its body does not call string.Format", id, name)
+				}
+			}
+		}
+		if !found {
+			return fmt.Errorf("%s is listed as formatted, but no fixture holds it", name)
+		}
+	}
+	return nil
+}
+
 // fixtureExceptions is testdata/fixture_exceptions.json: per fixture id,
 // the case names Parse answers differently on purpose, each with the label
 // it gives instead and why.
@@ -280,8 +322,16 @@ type assertion struct {
 // a method it cannot read fails the test, so a new upstream method is
 // classified before it counts.
 func assertions(t *testing.T, id, name string, body []string, c fixtureCase) (assertion, bool) {
-	expected := func() string { s, _ := c.str(1); return s }
+	expected := func() string {
+		s, ok := c.label()
+		if !ok {
+			t.Errorf("%s %s: a case whose label is not a string: %s", id, name, c[1])
+		}
+		return s
+	}
 	switch {
+	case slices.Contains(formatted, name):
+		return assertion{}, false
 	case slices.Contains(body, "ParseAndVerifyQuality"):
 		srcs, what, known := qualityAssertion(body[slices.Index(body, "ParseAndVerifyQuality")+1:])
 		if !known {
@@ -309,6 +359,55 @@ func assertions(t *testing.T, id, name string, body []string, c fixtureCase) (as
 	return assertion{}, false
 }
 
+func TestCheckFormatted(t *testing.T) {
+	format := fixtureMethod{Name: formatted[1], Body: []string{"var", "title", "string.Format"}}
+	for _, c := range []struct {
+		files map[string]fixtureFile
+		name  string
+		want  string
+	}{
+		{name: "every listed method formats its names", files: map[string]fixtureFile{
+			"quality/episode": {Methods: []fixtureMethod{{Name: formatted[0], Body: []string{"string.Format"}}}},
+			"quality/movie":   {Methods: []fixtureMethod{format}},
+		}},
+		{name: "a listed method that is gone", files: map[string]fixtureFile{
+			"quality/movie": {Methods: []fixtureMethod{format}},
+		}, want: formatted[0] + " is listed as formatted, but no fixture holds it"},
+		{name: "a listed method without string.Format", files: map[string]fixtureFile{
+			"quality/episode": {Methods: []fixtureMethod{{Name: formatted[0], Body: []string{"ParseAndVerifyQuality", "title"}}}},
+			"quality/movie":   {Methods: []fixtureMethod{format}},
+		}, want: "quality/episode " + formatted[0] + " is listed as formatted, but its body does not call string.Format"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			err := checkFormatted(c.files)
+			if c.want == "" && err != nil || c.want != "" && fmt.Sprint(err) != c.want {
+				t.Errorf("checkFormatted = %v, want %q", err, c.want)
+			}
+		})
+	}
+}
+
+func TestFixtureCaseLabel(t *testing.T) {
+	for row, want := range map[string]struct {
+		label string
+		ok    bool
+	}{
+		`["a","g"]`:            {"g", true},
+		`["a",null]`:           {"", true},
+		`["a"]`:                {"", true},
+		`["a",{"code":"'x'"}]`: {"", false},
+		`["a",7]`:              {"", false},
+	} {
+		var c fixtureCase
+		if err := json.Unmarshal([]byte(row), &c); err != nil {
+			t.Fatal(err)
+		}
+		if label, ok := c.label(); label != want.label || ok != want.ok {
+			t.Errorf("%s: label %q, %v; want %q, %v", row, label, ok, want.label, want.ok)
+		}
+	}
+}
+
 // TestFixtureAssertions checks Parse against the labels the arrs' own tests
 // assert, so re-recording labels.json cannot hide a regression.
 func TestFixtureAssertions(t *testing.T) {
@@ -316,6 +415,9 @@ func TestFixtureAssertions(t *testing.T) {
 	readJSON(t, "testdata/fixture_exceptions.json", &except)
 	used := map[string]bool{}
 	files := readFixtures(t)
+	if err := checkFormatted(files); err != nil {
+		t.Error(err)
+	}
 	for _, id := range slices.Sorted(maps.Keys(files)) {
 		f := files[id]
 		kind := releasename.Episode

@@ -700,6 +700,40 @@
       ["Series.Title.S01E01.webm",{"code":"false"}],
       ["Series.Title.S01E01.The.Web.MT-dd",{"code":"false"}]
     ]},
+    {"name": "parsing_our_own_quality_enum_name", "body": ["var","fileName","string.Format","quality.Name","var","result","QualityParser.ParseQuality","fileName","result.Quality.Should",".Be","quality"], "cases": [
+      [{"code":"Quality.SDTV"}],
+      [{"code":"Quality.DVD"}],
+      [{"code":"Quality.WEBDL480p"}],
+      [{"code":"Quality.Bluray480p"}],
+      [{"code":"Quality.Bluray576p"}],
+      [{"code":"Quality.HDTV720p"}],
+      [{"code":"Quality.HDTV1080p"}],
+      [{"code":"Quality.HDTV2160p"}],
+      [{"code":"Quality.WEBDL720p"}],
+      [{"code":"Quality.WEBDL1080p"}],
+      [{"code":"Quality.WEBDL2160p"}],
+      [{"code":"Quality.Bluray720p"}],
+      [{"code":"Quality.Bluray1080p"}],
+      [{"code":"Quality.Bluray2160p"}],
+      [{"code":"Quality.Bluray1080pRemux"}],
+      [{"code":"Quality.Bluray2160pRemux"}]
+    ]},
+    {"name": "should_parse_quality_from_other_source", "body": ["foreach","var","c","in","new","char","var","title","string.Format","qualityString.Replace","c","ParseAndVerifyQuality","title","quality","false"], "cases": [
+      ["SD TV",{"code":"Quality.SDTV"}],
+      ["SD DVD",{"code":"Quality.DVD"}],
+      ["480p WEB-DL",{"code":"Quality.WEBDL480p"}],
+      ["HD TV",{"code":"Quality.HDTV720p"}],
+      ["1080p HD TV",{"code":"Quality.HDTV1080p"}],
+      ["2160p HD TV",{"code":"Quality.HDTV2160p"}],
+      ["720p WEB-DL",{"code":"Quality.WEBDL720p"}],
+      ["1080p WEB-DL",{"code":"Quality.WEBDL1080p"}],
+      ["2160p WEB-DL",{"code":"Quality.WEBDL2160p"}],
+      ["720p BluRay",{"code":"Quality.Bluray720p"}],
+      ["1080p BluRay",{"code":"Quality.Bluray1080p"}],
+      ["2160p BluRay",{"code":"Quality.Bluray2160p"}],
+      ["1080p Remux",{"code":"Quality.Bluray1080pRemux"}],
+      ["2160p Remux",{"code":"Quality.Bluray2160pRemux"}]
+    ]},
     {"name": "should_parse_full_quality_from_name", "body": ["var","result","QualityParser.ParseQuality","title","result.SourceDetectionSource.Should",".Be","QualityDetectionSource.Name","result.ResolutionDetectionSource.Should",".Be","QualityDetectionSource.Name"], "cases": [
       ["Series - S01E01 - Title [HDTV-1080p]"],
       ["Series.Title.S10E09.Episode.Title.1080i.UPSCALE.HDTV.DD5.1.MPEG2-zebra"],
@@ -1053,6 +1087,22 @@
       ["Movie Name - 11x11 - Quickie",{"code":"false"}],
       ["Movie.Name.S01E01.webm",{"code":"false"}],
       ["Movie.Title.S01E01.The.Web.MT-dd",{"code":"false"}]
+    ]},
+    {"name": "should_parse_quality_from_other_source", "body": ["foreach","var","c","in","new","char","var","title","string.Format","qualityString.Replace","c","ParseAndVerifyQuality","title","source","false","resolution","modifier"], "cases": [
+      ["SD TV",{"code":"QualitySource.TV"},{"code":"Resolution.R480p"},{"code":"Modifier.NONE"}],
+      ["SD DVD",{"code":"QualitySource.DVD"},{"code":"Resolution.Unknown"},{"code":"Modifier.NONE"}],
+      ["480p WEB-DL",{"code":"QualitySource.WEBDL"},{"code":"Resolution.R480p"},{"code":"Modifier.NONE"}],
+      ["HD TV",{"code":"QualitySource.TV"},{"code":"Resolution.R720p"},{"code":"Modifier.NONE"}],
+      ["1080p HD TV",{"code":"QualitySource.TV"},{"code":"Resolution.R1080p"},{"code":"Modifier.NONE"}],
+      ["2160p HD TV",{"code":"QualitySource.TV"},{"code":"Resolution.R2160p"},{"code":"Modifier.NONE"}],
+      ["720p WEB-DL",{"code":"QualitySource.WEBDL"},{"code":"Resolution.R720p"},{"code":"Modifier.NONE"}],
+      ["1080p WEB-DL",{"code":"QualitySource.WEBDL"},{"code":"Resolution.R1080p"},{"code":"Modifier.NONE"}],
+      ["2160p WEB-DL",{"code":"QualitySource.WEBDL"},{"code":"Resolution.R2160p"},{"code":"Modifier.NONE"}],
+      ["720p BluRay",{"code":"QualitySource.BLURAY"},{"code":"Resolution.R720p"},{"code":"Modifier.NONE"}],
+      ["1080p BluRay",{"code":"QualitySource.BLURAY"},{"code":"Resolution.R1080p"},{"code":"Modifier.NONE"}],
+      ["2160p BluRay",{"code":"QualitySource.BLURAY"},{"code":"Resolution.R2160p"},{"code":"Modifier.NONE"}],
+      ["1080p Remux",{"code":"QualitySource.BLURAY"},{"code":"Resolution.R1080p"},{"code":"Modifier.REMUX"}],
+      ["2160p Remux",{"code":"QualitySource.BLURAY"},{"code":"Resolution.R2160p"},{"code":"Modifier.REMUX"}]
     ]},
     {"name": "should_parse_full_quality_from_name", "body": ["var","result","QualityParser.ParseQuality","title","result.SourceDetectionSource.Should",".Be","QualityDetectionSource.Name","result.ResolutionDetectionSource.Should",".Be","QualityDetectionSource.Name"], "cases": [
       ["Movie - 2018 [HDTV-1080p]"],

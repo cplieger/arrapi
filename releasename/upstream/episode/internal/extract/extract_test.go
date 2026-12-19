@@ -130,6 +130,41 @@ func TestParseRefuses(t *testing.T) {
 	}
 }
 
+// TestParseRefusesWithAReason: the separator, argument and option rules,
+// nested arrays and a conditional directive anywhere are refused at their
+// line, with fixed words.
+func TestParseRefusesWithAReason(t *testing.T) {
+	for _, c := range []struct{ name, src, want string }{
+		{"dictionary entries with no comma", "static readonly Dictionary<string, int> R = new()\n{\n    { \"a\", 1 }\n    { \"b\", 2 }\n};", "line 4: want , or } after a dictionary entry"},
+		{"a dangling option bar", `static readonly Regex R = new Regex(@"x", RegexOptions.None |);`, "line 1: the options are not RegexOptions members joined by |"},
+		{"an options operator that is not |", `static readonly Regex R = new Regex("x", RegexOptions.None & RegexOptions.IgnoreCase);`, "line 1: an options expression that is not read"},
+		{"a comma after the last argument", `static readonly Regex R = new Regex("x",);`, "line 1: an empty argument"},
+		{"two commas", `static readonly Regex R = new Regex("x",, RegexOptions.None);`, "line 1: an empty argument"},
+		{"a nested array", `static readonly Regex[] R = new[] { new[] { new Regex("x") } };`, "line 1: an unsupported array item"},
+		{"a dictionary in an array", `static readonly Regex[] R = new[] { new Dictionary<string, int>() };`, "line 1: an unsupported array item"},
+		{"a conditional directive far from any declaration", "static readonly Regex R = new Regex(@\"x\");\nvoid M()\n{\n#if DEBUG\n    Log();\n#endif\n}\n", "line 4: conditional compilation is not read"},
+		{"a name declared twice", "static readonly Regex R = new Regex(@\"x\");\nstatic readonly Regex R = new Regex(@\"y\");", "line 2: a name declared twice"},
+		{"an unsupported constructor", "\nstatic readonly Regex R = new Other(@\"x\");", "line 2: an unsupported constructor"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := Parse([]byte(c.src))
+			if err == nil || err.Error() != c.want {
+				t.Errorf("Parse = %v, want %q", err, c.want)
+			}
+		})
+	}
+}
+
+// TestParseReadsPastHoles: a } or a quote in a character literal inside an
+// interpolation hole neither ends the hole nor hides a declaration after it.
+func TestParseReadsPastHoles(t *testing.T) {
+	src := "string A() => $\"{'}'}\";\nstring B() => $\"{'\"'}\";\nstatic readonly Regex R = new Regex(@\"x\");\n"
+	got, err := Parse([]byte(src))
+	if err != nil || got["R"].Line != 3 || len(got["R"].Regexes) != 1 || got["R"].Regexes[0].Pattern != "x" {
+		t.Errorf("Parse = %+v, %v", got, err)
+	}
+}
+
 // TestRenderRefuses: Render writes only the options and template forms the
 // reader runs.
 func TestRenderRefuses(t *testing.T) {

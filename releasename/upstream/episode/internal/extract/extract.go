@@ -22,6 +22,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/cplieger/arrapi/v4/releasename/internal/cslex"
 )
 
 // Regex is one constructor call: a Regex, or a RegexReplace when Replacement
@@ -52,11 +54,21 @@ const (
 	typeDictionary   = "Dictionary"
 )
 
-var readTypes = []string{typeRegex, typeRegexReplace, typeString, typeDictionary}
+// readType reports whether t names a read type: string is a keyword, the
+// others are names.
+func readType(t cslex.Token) bool {
+	return t.Keyword(typeString) || t.Is(cslex.Ident, typeRegex) || t.Is(cslex.Ident, typeRegexReplace) || t.Is(cslex.Ident, typeDictionary)
+}
 
-// Parse returns every declaration of a read type in src, by name.
+// Parse returns every declaration of a read type in src, by name. A file
+// with a conditional directive is refused. Every refusal is a line and fixed
+// words.
 func Parse(src []byte) (map[string]Decl, error) {
-	toks, err := tokenize(src)
+	s, err := cslex.Lex(src)
+	if err != nil {
+		return nil, err
+	}
+	toks, err := s.Code()
 	if err != nil {
 		return nil, err
 	}
@@ -75,51 +87,63 @@ func Parse(src []byte) (map[string]Decl, error) {
 			err = p.end(provides)
 		}
 		if err != nil {
-			return nil, fmt.Errorf("line %d, %s: %w", name.line, name.text, err)
+			return nil, atLine(err, name)
 		}
-		if _, dup := out[name.text]; dup {
-			return nil, fmt.Errorf("line %d: %s declared twice", name.line, name.text)
+		if _, dup := out[name.Text]; dup {
+			return nil, failAt(name, "a name declared twice")
 		}
-		d.Name, d.Line = name.text, name.line
+		d.Name, d.Line = name.Text, name.Line
 		out[d.Name] = d
 		i = p.pos
 	}
 	return out, nil
 }
 
+// failAt is a refusal at t's line.
+func failAt(t cslex.Token, what string) error { return &cslex.Error{Line: t.Line, What: what} }
+
+// atLine gives err, a refusal in the declaration named by t, a line: its own
+// when it has one, else the declaration's.
+func atLine(err error, t cslex.Token) error {
+	if ce, ok := errors.AsType[*cslex.Error](err); ok {
+		return ce
+	}
+	return failAt(t, err.Error())
+}
+
 // opening reads what toks[i] opens: a read declaration or a provider, with
 // the name token and the initializer's first index; init is 0 for neither. A
 // Provide call or declaration of any other form than providerForm is an
 // error.
-func opening(toks []token, i int) (name token, init int, provides bool, err error) {
+func opening(toks []cslex.Token, i int) (name cslex.Token, init int, provides bool, err error) {
 	if name, init, ok := declaration(toks, i); ok {
 		return name, init, false, nil
 	}
-	if !toks[i].is(kindIdent, "Provide") || !toks[i+1].is(kindPunct, "(") {
-		return token{}, 0, false, nil
+	if !toks[i].Is(cslex.Ident, "Provide") || !toks[i+1].Is(cslex.Punct, "(") {
+		return cslex.Token{}, 0, false, nil
 	}
 	if init, ok := provider(toks, i); ok {
 		return toks[i], init, true, nil
 	}
-	return token{}, 0, false, fmt.Errorf("line %d: a Provide that is not `%s ... }`", toks[i].line, providerForm)
+	return cslex.Token{}, 0, false, failAt(toks[i], "a Provide that is not `"+providerForm+" ... }`")
 }
 
 // declaration reports whether toks[i:] opens `static readonly <type> <name> =`
 // of a read type, with the name token and the initializer's first index.
-func declaration(toks []token, i int) (token, int, bool) {
-	if !toks[i].is(kindIdent, "static") || !toks[i+1].is(kindIdent, "readonly") {
-		return token{}, 0, false
+func declaration(toks []cslex.Token, i int) (cslex.Token, int, bool) {
+	if !toks[i].Keyword("static") || !toks[i+1].Keyword("readonly") {
+		return cslex.Token{}, 0, false
 	}
 	j := i + 2
-	for j < len(toks) && !toks[j].is(kindPunct, "=") && !toks[j].is(kindPunct, ";") {
+	for j < len(toks) && !toks[j].Is(cslex.Punct, "=") && !toks[j].Is(cslex.Punct, ";") {
 		j++
 	}
-	if j >= len(toks) || !toks[j].is(kindPunct, "=") || j-i < 4 {
-		return token{}, 0, false
+	if j >= len(toks) || !toks[j].Is(cslex.Punct, "=") || j-i < 4 {
+		return cslex.Token{}, 0, false
 	}
 	name := toks[j-1]
-	if name.kind != kindIdent || !slices.Contains(readTypes, toks[i+2].text) {
-		return token{}, 0, false
+	if name.Kind != cslex.Ident || !readType(toks[i+2]) {
+		return cslex.Token{}, 0, false
 	}
 	return name, j + 1, true
 }
@@ -127,33 +151,48 @@ func declaration(toks []token, i int) (token, int, bool) {
 // providerForm is the one Provide the table reads, up to its initializer.
 const providerForm = "public IDictionary<char, string> Provide() { return"
 
+// word is one token of a fixed form; a keyword is an identifier not written
+// verbatim.
+type word struct {
+	text    string
+	kind    cslex.Kind
+	keyword bool
+}
+
+func (w word) matches(t cslex.Token) bool {
+	if w.keyword {
+		return t.Keyword(w.text)
+	}
+	return t.Is(w.kind, w.text)
+}
+
 // providerOpen is providerForm's tokens; Provide is at providerName.
-var providerOpen = []token{
-	{kind: kindIdent, text: "public"},
-	{kind: kindIdent, text: "IDictionary"},
-	{kind: kindPunct, text: "<"},
-	{kind: kindIdent, text: "char"},
-	{kind: kindPunct, text: ","},
-	{kind: kindIdent, text: typeString},
-	{kind: kindPunct, text: ">"},
-	{kind: kindIdent, text: "Provide"},
-	{kind: kindPunct, text: "("},
-	{kind: kindPunct, text: ")"},
-	{kind: kindPunct, text: "{"},
-	{kind: kindIdent, text: "return"},
+var providerOpen = []word{
+	{kind: cslex.Ident, text: "public", keyword: true},
+	{kind: cslex.Ident, text: "IDictionary"},
+	{kind: cslex.Punct, text: "<"},
+	{kind: cslex.Ident, text: "char", keyword: true},
+	{kind: cslex.Punct, text: ","},
+	{kind: cslex.Ident, text: typeString, keyword: true},
+	{kind: cslex.Punct, text: ">"},
+	{kind: cslex.Ident, text: "Provide"},
+	{kind: cslex.Punct, text: "("},
+	{kind: cslex.Punct, text: ")"},
+	{kind: cslex.Punct, text: "{"},
+	{kind: cslex.Ident, text: "return", keyword: true},
 }
 
 const providerName = 7
 
 // provider reports whether the Provide at toks[i] opens providerForm, with
 // the initializer's first index.
-func provider(toks []token, i int) (int, bool) {
+func provider(toks []cslex.Token, i int) (int, bool) {
 	start := i - providerName
 	if start < 0 || start+len(providerOpen) > len(toks) {
 		return 0, false
 	}
-	for k, t := range providerOpen {
-		if !toks[start+k].is(t.kind, t.text) {
+	for k, w := range providerOpen {
+		if !w.matches(toks[start+k]) {
 			return 0, false
 		}
 	}
@@ -161,22 +200,37 @@ func provider(toks []token, i int) (int, bool) {
 }
 
 type parser struct {
-	toks []token
+	toks []cslex.Token
 	pos  int
 }
 
-func (p *parser) peek() token {
+// peek returns the next token; past the last one it returns a token of no
+// kind on the last line.
+func (p *parser) peek() cslex.Token {
 	if p.pos < len(p.toks) {
 		return p.toks[p.pos]
 	}
-	return token{kind: kindEOF}
+	var end cslex.Token
+	if len(p.toks) > 0 {
+		end.Line = p.toks[len(p.toks)-1].Line
+	}
+	return end
 }
 
-func (p *parser) at(k kind, text string) bool { return p.peek().is(k, text) }
+func (p *parser) at(k cslex.Kind, text string) bool { return p.peek().Is(k, text) }
 
-func (p *parser) expect(k kind, text string) error {
+func (p *parser) expect(k cslex.Kind, text string) error {
 	if !p.at(k, text) {
-		return fmt.Errorf("line %d: want %q, got %q", p.peek().line, text, p.peek().text)
+		return failAt(p.peek(), "want "+strconv.Quote(text))
+	}
+	p.pos++
+	return nil
+}
+
+// expectKeyword moves past the keyword word.
+func (p *parser) expectKeyword(word string) error {
+	if !p.peek().Keyword(word) {
+		return failAt(p.peek(), "want "+strconv.Quote(word))
 	}
 	p.pos++
 	return nil
@@ -185,52 +239,58 @@ func (p *parser) expect(k kind, text string) error {
 // end checks what follows an initializer: its ;, and for a provider the }
 // closing its method right after it.
 func (p *parser) end(provides bool) error {
-	if !p.at(kindPunct, ";") {
-		return fmt.Errorf("want ; after the initializer, got %q", p.peek().text)
+	if !p.at(cslex.Punct, ";") {
+		return failAt(p.peek(), "want ; after the initializer")
 	}
-	if provides && (p.pos+1 >= len(p.toks) || !p.toks[p.pos+1].is(kindPunct, "}")) {
-		return errors.New("the provider does more than return its dictionary")
+	if provides && (p.pos+1 >= len(p.toks) || !p.toks[p.pos+1].Is(cslex.Punct, "}")) {
+		return failAt(p.peek(), "the provider does more than return its dictionary")
 	}
 	return nil
 }
 
 // initializer reads `new ...` up to, not including, the closing ;.
 func (p *parser) initializer() (Decl, error) {
-	if err := p.expect(kindIdent, "new"); err != nil {
+	if err := p.expectKeyword("new"); err != nil {
 		return Decl{}, err
 	}
-	typ := ""
-	if p.peek().kind == kindIdent {
-		typ = p.peek().text
-		p.pos++
-	}
-	if p.at(kindPunct, "[") { // new[] { ... } or new T[] { ... }
+	typ := p.constructed()
+	switch {
+	case p.at(cslex.Punct, "["): // new[] { ... } or new T[] { ... }
 		return p.array(typ)
-	}
-	if typ == typeDictionary {
+	case typ == typeDictionary:
 		return p.charDictionary()
-	}
-	if typ != "" && typ != typeRegex && typ != typeRegexReplace {
-		return Decl{}, fmt.Errorf("unsupported constructor %s", typ)
+	case typ != "" && typ != typeRegex && typ != typeRegexReplace:
+		return Decl{}, failAt(p.peek(), "an unsupported constructor")
 	}
 	args, err := p.args()
 	if err != nil {
 		return Decl{}, err
 	}
-	if typ == "" && p.at(kindPunct, "{") { // a target-typed dictionary
+	if typ == "" && p.at(cslex.Punct, "{") { // a target-typed dictionary
 		return p.dictionary(args)
 	}
-	r, err := regexFromArgs(args)
-	if err == nil && typ != "" && (r.Replacement != nil) != (typ == typeRegexReplace) {
-		err = fmt.Errorf("%s with %d arguments", typ, len(args))
-	}
+	r, err := regexCall(typ, args)
 	return Decl{Regexes: []Regex{r}}, err
+}
+
+// constructed reads the type a new names: "" for a target-typed new, a read
+// type's name, or "?" for any other identifier.
+func (p *parser) constructed() string {
+	t := p.peek()
+	if t.Kind != cslex.Ident {
+		return ""
+	}
+	p.pos++
+	if readType(t) {
+		return t.Text
+	}
+	return "?"
 }
 
 // array reads [] { ... } after new or new T, checking T against the items.
 func (p *parser) array(typ string) (Decl, error) {
 	p.pos++
-	if err := p.expect(kindPunct, "]"); err != nil {
+	if err := p.expect(cslex.Punct, "]"); err != nil {
 		return Decl{}, err
 	}
 	d, err := p.arrayBody()
@@ -247,7 +307,7 @@ func (p *parser) dictionary(args []arg) (Decl, error) {
 	if len(args) > 0 && !fold {
 		return Decl{}, errors.New("a dictionary takes no argument or only " + ordinalIgnoreCase)
 	}
-	keys, values, err := p.dictionaryBody(kindString, false)
+	keys, values, err := p.dictionaryBody(cslex.String, false)
 	if err == nil {
 		err = distinctKeys(keys, fold)
 	}
@@ -257,12 +317,13 @@ func (p *parser) dictionary(args []arg) (Decl, error) {
 // charDictionary reads `<char, string> { { 'c', "s" }, ... }` after
 // `new Dictionary`.
 func (p *parser) charDictionary() (Decl, error) {
-	for _, t := range []token{{kind: kindPunct, text: "<"}, {kind: kindIdent, text: "char"}, {kind: kindPunct, text: ","}, {kind: kindIdent, text: typeString}, {kind: kindPunct, text: ">"}} {
-		if err := p.expect(t.kind, t.text); err != nil {
-			return Decl{}, err
+	for _, w := range []word{{kind: cslex.Punct, text: "<"}, {kind: cslex.Ident, text: "char", keyword: true}, {kind: cslex.Punct, text: ","}, {kind: cslex.Ident, text: typeString, keyword: true}, {kind: cslex.Punct, text: ">"}} {
+		if !w.matches(p.peek()) {
+			return Decl{}, failAt(p.peek(), "want "+strconv.Quote(w.text))
 		}
+		p.pos++
 	}
-	keys, values, err := p.dictionaryBody(kindChar, true)
+	keys, values, err := p.dictionaryBody(cslex.Char, true)
 	if err == nil {
 		err = distinctKeys(keys, false)
 	}
@@ -278,7 +339,7 @@ func distinctKeys(keys []string, fold bool) error {
 			k = strings.ToUpper(k)
 		}
 		if seen[k] {
-			return fmt.Errorf("dictionary key %q added twice", k)
+			return errors.New("a dictionary key added twice")
 		}
 		seen[k] = true
 	}
@@ -289,60 +350,70 @@ func distinctKeys(keys []string, fold bool) error {
 // every item is a string literal.
 func (p *parser) arrayBody() (Decl, error) {
 	var d Decl
-	if err := p.expect(kindPunct, "{"); err != nil {
+	if err := p.expect(cslex.Punct, "{"); err != nil {
 		return d, err
 	}
-	for !p.at(kindPunct, "}") {
+	for !p.at(cslex.Punct, "}") {
 		if err := p.arrayItem(&d); err != nil {
 			return d, err
 		}
-		if p.at(kindPunct, ",") {
+		if p.at(cslex.Punct, ",") {
 			p.pos++
-		} else if !p.at(kindPunct, "}") {
-			return d, fmt.Errorf("line %d: want , or } in an array, got %q", p.peek().line, p.peek().text)
+		} else if !p.at(cslex.Punct, "}") {
+			return d, failAt(p.peek(), "want , or } in an array")
 		}
 	}
 	p.pos++
 	return d, nil
 }
 
+// arrayItem reads one item: a string literal, or a Regex or RegexReplace
+// constructor call, never another array or dictionary.
 func (p *parser) arrayItem(d *Decl) error {
+	t := p.peek()
 	switch {
-	case p.peek().kind == kindString && d.Regexes == nil:
-		d.Strings = append(d.Strings, p.peek().text)
+	case t.Kind == cslex.String && d.Regexes == nil:
+		d.Strings = append(d.Strings, t.Text)
 		p.pos++
 		return nil
-	case p.at(kindIdent, "new") && d.Strings == nil:
-		item, err := p.initializer()
+	case t.Keyword("new") && d.Strings == nil:
+		p.pos++
+		typ := p.constructed()
+		if typ != "" && typ != typeRegex && typ != typeRegexReplace || !p.at(cslex.Punct, "(") {
+			return failAt(t, "an unsupported array item")
+		}
+		args, err := p.args()
 		if err != nil {
 			return err
 		}
-		if len(item.Regexes) != 1 {
-			return errors.New("array item is not one constructor")
+		r, err := regexCall(typ, args)
+		if err != nil {
+			return atLine(err, t)
 		}
-		d.Regexes = append(d.Regexes, item.Regexes[0])
+		d.Regexes = append(d.Regexes, r)
 		return nil
 	}
-	return fmt.Errorf("line %d: unsupported array item %q", p.peek().line, p.peek().text)
+	return failAt(t, "an unsupported array item")
 }
 
 // dictionaryBody reads { { key, value }, ... }: each key one literal of the
 // key kind, each value one string literal when literal is set, else its
-// tokens as written (entryValue).
-func (p *parser) dictionaryBody(key kind, literal bool) (keys, values []string, err error) {
-	if err := p.expect(kindPunct, "{"); err != nil {
+// tokens as written (entryValue); entries are separated by commas, with an
+// optional one after the last.
+func (p *parser) dictionaryBody(key cslex.Kind, literal bool) (keys, values []string, err error) {
+	if err := p.expect(cslex.Punct, "{"); err != nil {
 		return nil, nil, err
 	}
-	for !p.at(kindPunct, "}") {
-		if err := p.expect(kindPunct, "{"); err != nil {
+	for !p.at(cslex.Punct, "}") {
+		if err := p.expect(cslex.Punct, "{"); err != nil {
 			return nil, nil, err
 		}
-		if p.peek().kind != key {
-			return nil, nil, fmt.Errorf("line %d: dictionary key %q is not the literal its type takes", p.peek().line, p.peek().text)
+		if p.peek().Kind != key {
+			return nil, nil, failAt(p.peek(), "a dictionary key is not the literal its type takes")
 		}
-		keys = append(keys, p.peek().text)
+		keys = append(keys, p.peek().Text)
 		p.pos++
-		if err := p.expect(kindPunct, ","); err != nil {
+		if err := p.expect(cslex.Punct, ","); err != nil {
 			return nil, nil, err
 		}
 		value, err := p.entryValue(literal)
@@ -351,8 +422,11 @@ func (p *parser) dictionaryBody(key kind, literal bool) (keys, values []string, 
 		}
 		values = append(values, value)
 		p.pos++
-		if p.at(kindPunct, ",") {
+		switch {
+		case p.at(cslex.Punct, ","):
 			p.pos++
+		case !p.at(cslex.Punct, "}"):
+			return nil, nil, failAt(p.peek(), "want , or } after a dictionary entry")
 		}
 	}
 	p.pos++
@@ -365,34 +439,33 @@ func (p *parser) dictionaryBody(key kind, literal bool) (keys, values []string, 
 func (p *parser) entryValue(literal bool) (string, error) {
 	if literal {
 		v := p.peek()
-		if v.kind != kindString {
-			return "", fmt.Errorf("line %d: dictionary value %q is not a string literal", v.line, v.text)
+		if v.Kind != cslex.String {
+			return "", failAt(v, "a dictionary value is not a string literal")
 		}
 		p.pos++
-		if !p.at(kindPunct, "}") {
-			return "", fmt.Errorf("line %d: want } after the value, got %q", p.peek().line, p.peek().text)
+		if !p.at(cslex.Punct, "}") {
+			return "", failAt(p.peek(), "want } after the value")
 		}
-		return v.text, nil
+		return v.Text, nil
 	}
 	var value strings.Builder
-	for !p.at(kindPunct, "}") {
-		if p.peek().kind == kindEOF {
-			return "", errors.New("unterminated dictionary entry")
-		}
-		switch t := p.peek(); t.kind {
-		case kindString:
-			value.WriteString(strconv.Quote(t.text))
-		case kindChar:
-			value.WriteString("'" + t.text + "'")
+	for !p.at(cslex.Punct, "}") {
+		switch t := p.peek(); t.Kind {
+		case 0:
+			return "", failAt(t, "an unterminated dictionary entry")
+		case cslex.String:
+			value.WriteString(strconv.Quote(t.Text))
+		case cslex.Char:
+			value.WriteString("'" + t.Text + "'")
 		default:
-			value.WriteString(t.text)
+			value.WriteString(t.Text)
 		}
 		p.pos++
 	}
 	return value.String(), nil
 }
 
-type arg []token
+type arg []cslex.Token
 
 // ordinalIgnoreCase is the one dictionary comparer the table can express:
 // its keys are read lower-cased.
@@ -401,7 +474,7 @@ const ordinalIgnoreCase = "StringComparer.OrdinalIgnoreCase"
 func argText(a arg) string {
 	var b strings.Builder
 	for _, t := range a {
-		b.WriteString(t.text)
+		b.WriteString(t.Text)
 	}
 	return b.String()
 }
@@ -414,14 +487,15 @@ func arrayType(typ string, d *Decl) error {
 	case typ == typeRegex && d.Strings == nil && !slices.ContainsFunc(d.Regexes, func(r Regex) bool { return r.Replacement != nil }):
 	case typ == typeRegexReplace && d.Strings == nil && !slices.ContainsFunc(d.Regexes, func(r Regex) bool { return r.Replacement == nil }):
 	default:
-		return fmt.Errorf("unsupported array of %s", typ)
+		return errors.New("an array of an unsupported type")
 	}
 	return nil
 }
 
-// args reads a parenthesised, comma-separated argument list.
+// args reads a parenthesised argument list, one argument between every two
+// commas.
 func (p *parser) args() ([]arg, error) {
-	if err := p.expect(kindPunct, "("); err != nil {
+	if err := p.expect(cslex.Punct, "("); err != nil {
 		return nil, err
 	}
 	var out []arg
@@ -429,36 +503,52 @@ func (p *parser) args() ([]arg, error) {
 	for depth := 0; ; p.pos++ {
 		t := p.peek()
 		switch {
-		case t.kind == kindEOF:
-			return nil, errors.New("unterminated argument list")
-		case t.is(kindPunct, ")") && depth == 0:
+		case t.Kind == 0:
+			return nil, failAt(t, "an unterminated argument list")
+		case t.Is(cslex.Punct, ")") && depth == 0:
 			p.pos++
-			if len(cur) > 0 {
+			switch {
+			case len(cur) > 0:
 				out = append(out, cur)
+			case len(out) > 0:
+				return nil, failAt(t, "an empty argument")
 			}
 			return out, nil
-		case t.is(kindPunct, ",") && depth == 0:
+		case t.Is(cslex.Punct, ",") && depth == 0:
+			if len(cur) == 0 {
+				return nil, failAt(t, "an empty argument")
+			}
 			out, cur = append(out, cur), nil
 			continue
-		case t.is(kindPunct, "("):
+		case t.Is(cslex.Punct, "("):
 			depth++
-		case t.is(kindPunct, ")"):
+		case t.Is(cslex.Punct, ")"):
 			depth--
 		}
 		cur = append(cur, t)
 	}
 }
 
+// regexCall reads a Regex or RegexReplace constructor's arguments; typ is ""
+// for a target-typed new, whose arguments decide which it is.
+func regexCall(typ string, args []arg) (Regex, error) {
+	r, err := regexFromArgs(args)
+	if err == nil && typ != "" && (r.Replacement != nil) != (typ == typeRegexReplace) {
+		err = fmt.Errorf("a %s with %d arguments", typ, len(args))
+	}
+	return r, err
+}
+
 func regexFromArgs(args []arg) (Regex, error) {
 	var r Regex
 	if len(args) == 0 || len(args) > 3 {
-		return r, fmt.Errorf("constructor with %d arguments", len(args))
+		return r, fmt.Errorf("a constructor with %d arguments", len(args))
 	}
 	pat := args[0]
-	if len(pat) != 1 || pat[0].kind != kindString {
-		return r, errors.New("pattern is not one string literal")
+	if len(pat) != 1 || pat[0].Kind != cslex.String {
+		return r, errors.New("the pattern is not one string literal")
 	}
-	r.Line, r.Pattern = pat[0].line, pat[0].text
+	r.Line, r.Pattern = pat[0].Line, pat[0].Text
 	rest := args[1:]
 	if len(rest) == 2 {
 		repl, err := replacement(rest[0])
@@ -480,25 +570,28 @@ func regexFromArgs(args []arg) (Regex, error) {
 
 func replacement(a arg) (string, error) {
 	switch {
-	case len(a) == 1 && a[0].kind == kindString:
-		return a[0].text, nil
-	case len(a) == 3 && a[0].is(kindIdent, typeString) && a[1].is(kindPunct, ".") && a[2].is(kindIdent, "Empty"):
+	case len(a) == 1 && a[0].Kind == cslex.String:
+		return a[0].Text, nil
+	case len(a) == 3 && a[0].Keyword(typeString) && a[1].Is(cslex.Punct, ".") && a[2].Is(cslex.Ident, "Empty"):
 		return "", nil
 	}
-	return "", errors.New("replacement is neither a string literal nor string.Empty")
+	return "", errors.New("the replacement is neither a string literal nor string.Empty")
 }
 
-// options reads RegexOptions members joined by |.
+// options reads RegexOptions members joined by |: at least one, and a member
+// after every |.
 func options(a arg) ([]string, error) {
 	var out []string
-	for i := 0; i < len(a); i += 4 {
-		if i+2 >= len(a) || !a[i].is(kindIdent, "RegexOptions") || !a[i+1].is(kindPunct, ".") || a[i+2].kind != kindIdent {
-			return nil, errors.New("options are not RegexOptions members joined by |")
+	for i := 0; ; i += 4 {
+		if i+2 >= len(a) || !a[i].Is(cslex.Ident, "RegexOptions") || !a[i+1].Is(cslex.Punct, ".") || a[i+2].Kind != cslex.Ident {
+			return nil, errors.New("the options are not RegexOptions members joined by |")
 		}
-		if i+3 < len(a) && !a[i+3].is(kindPunct, "|") {
-			return nil, fmt.Errorf("line %d: unsupported options expression %q", a[i+3].line, a[i+3].text)
+		out = append(out, a[i+2].Text)
+		switch {
+		case i+3 == len(a):
+			return out, nil
+		case !a[i+3].Is(cslex.Punct, "|"):
+			return nil, failAt(a[i+3], "an options expression that is not read")
 		}
-		out = append(out, a[i+2].text)
 	}
-	return out, nil
 }

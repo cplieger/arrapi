@@ -57,18 +57,177 @@ func TestExtractFixture(t *testing.T) {
 	}
 }
 
+// rows renders a method's cases as JSON, one string a case.
+func rows(t *testing.T, m fixtureMethod) []string {
+	t.Helper()
+	var out []string
+	for _, c := range m.Cases {
+		b, err := json.Marshal(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, string(b))
+	}
+	return out
+}
+
+// TestExtractFixtureMembers: each attribute spelling NUnit reads as its test
+// case attribute marks the member right after it, whatever its modifiers,
+// and the rows of one method never reach the next.
+func TestExtractFixtureMembers(t *testing.T) {
+	const src = `namespace Arr.Test;
+
+using NUnit.Framework;
+
+[TestFixture]
+public class F : CoreTest<Parser>
+{
+    private static readonly int[] Unused = { 1, 2 };
+
+    [TestCase("a", new int[] { 1, 2 })]
+    [TestCaseAttribute("b", 'x')]
+    [NUnit.Framework.TestCase("c", -1)]
+    [global::NUnit.Framework.TestCaseAttribute("d", null)]
+    [method: TestCase("e", Quality.Bluray720p), Category("parser")]
+    [@TestCaseAttribute("f", true)]
+    [Test]
+    [Description("rows")]
+    public async Task first(string title, object expected)
+    {
+        await Parser.Parse(title).Should().BeAsync(expected);
+    }
+
+    public void second()
+    {
+        Parser.Other();
+    }
+
+    public class Nested
+    {
+        [TestCase("g")]
+        public static void third(string title) => throw null;
+    }
+}
+`
+	_, err := extractFixture([]byte(src))
+	if err == nil || err.Error() != "line 31: test cases on a member that is not a method of the form read" {
+		t.Errorf("an expression-bodied test method: %v", err)
+	}
+	methods, err := extractFixture([]byte(strings.Replace(src, "=> throw null;", "{ Parser.Third(title); }", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(methods) != 2 || methods[0].Name != "first" || methods[1].Name != "third" {
+		t.Fatalf("methods = %+v, want first and third", methods)
+	}
+	want := []string{
+		`["a",{"code":"new int[] { 1, 2 }"}]`,
+		`["b",{"code":"'x'"}]`,
+		`["c",{"code":"-1"}]`,
+		`["d",null]`,
+		`["e",{"code":"Quality.Bluray720p"}]`,
+		`["f",{"code":"true"}]`,
+	}
+	if got := rows(t, methods[0]); !slices.Equal(got, want) {
+		t.Errorf("first's cases = %q, want %q", got, want)
+	}
+	if got := rows(t, methods[1]); !slices.Equal(got, []string{`["g"]`}) {
+		t.Errorf("third's cases = %q", got)
+	}
+	if want := []string{"await", "Parser.Parse", "title", ".Should", ".BeAsync", "expected"}; !slices.Equal(methods[0].Body, want) {
+		t.Errorf("first's body = %q, want %q", methods[0].Body, want)
+	}
+}
+
+// TestExtractFixtureSources: a TestCaseSource names a static object[] field
+// of the file, before or after the method, and each of its elements is one
+// row: new object[] { ... } holds the arguments, any other element is the
+// one argument.
+func TestExtractFixtureSources(t *testing.T) {
+	const src = `public class F
+{
+    public static object[] Pairs =
+    {
+        new object[] { "SD TV", Quality.SDTV },
+        new object[] { "480p WEB-DL",  Quality.WEBDL480p },
+    };
+
+    [Test]
+    [TestCaseSource(nameof(Pairs))]
+    [TestCase("x", Quality.DVD)]
+    public void pairs(string title, Quality quality)
+    {
+        var name = string.Format("My series {0}", title);
+    }
+
+    [TestCaseSource("Singles")]
+    public void singles(Quality quality) { Parse(quality); }
+
+    private static readonly object[] Singles = new object[] { Quality.SDTV, "a", null, };
+}
+`
+	methods, err := extractFixture([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(methods) != 2 || methods[0].Name != "pairs" || methods[1].Name != "singles" {
+		t.Fatalf("methods = %+v", methods)
+	}
+	if got, want := rows(t, methods[0]), []string{`["x",{"code":"Quality.DVD"}]`, `["SD TV",{"code":"Quality.SDTV"}]`, `["480p WEB-DL",{"code":"Quality.WEBDL480p"}]`}; !slices.Equal(got, want) {
+		t.Errorf("pairs' cases = %q, want %q", got, want)
+	}
+	if got, want := rows(t, methods[1]), []string{`[{"code":"Quality.SDTV"}]`, `["a"]`, `[null]`}; !slices.Equal(got, want) {
+		t.Errorf("singles' cases = %q, want %q", got, want)
+	}
+}
+
+// TestExtractFixtureRefuses: a file whose test cases the reader cannot read
+// whole, or that holds a producer of cases it cannot see, is refused with a
+// line and fixed words.
 func TestExtractFixtureRefuses(t *testing.T) {
+	method := func(attrs, head string) string {
+		return "public class F\n{\n    " + attrs + "\n    " + head + "\n    {\n        Parser.Parse(a);\n    }\n}\n"
+	}
+	const void = "public void m(string a)"
 	cases := []struct{ name, src, want string }{
-		{"rows with no method", `[TestCase("a")] }`, "no method after them"},
-		{"concatenated argument", `[TestCase("a" + "b")] public void m() {}`, "is not one literal"},
-		{"unterminated attribute", `[TestCase("a"`, "unterminated [TestCase]"},
-		{"unterminated body", `[TestCase("a")] public void m() { x`, "unterminated method body"},
+		{"rows with no method", "public class F\n{\n    [TestCase(\"a\")]\n}\n", "line 4: test cases with no method after them"},
+		{"rows at the end of the file", `[TestCase("a")]`, "line 1: test cases with no method after them"},
+		{"concatenated argument", method(`[TestCase("a" + "b")]`, void), "line 3: a test case argument is not one literal"},
+		{"a named string argument", method(`[TestCase("a", Description = "b")]`, void), "line 3: a test case argument is not one literal"},
+		{"an interpolated argument", method(`[TestCase($"a{b}")]`, void), "line 3: a test case argument is not one literal"},
+		{"a generic argument", method(`[TestCase(typeof(List<int>))]`, void), "line 3: a test case argument holding < is not read"},
+		{"an empty argument", method(`[TestCase("a",)]`, void), "line 3: an empty test case argument"},
+		{"unterminated attribute", `[TestCase("a"`, "line 1: an unterminated argument list"},
+		{"unterminated body", `[TestCase("a")] public void m() { x`, "line 1: an unterminated block"},
+		{"a verbatim TestCase", method(`[@TestCase("a")]`, void), "line 3: an attribute that names TestCase in a form that is not read"},
+		{"a verbatim TestCaseSource", method(`[@TestCaseSource(nameof(Cases))]`, void), "line 3: an attribute that names TestCase in a form that is not read"},
+		{"a qualification NUnit does not use", method(`[Framework.TestCase("a")]`, void), "line 3: an attribute that names TestCase in a form that is not read"},
+		{"an alias", "using TC = NUnit.Framework.TestCaseAttribute;\n" + method(`[TC("a")]`, void), "line 1: a using alias in a fixture file is not read"},
+		{"Theory", method(`[Theory]`, void), "line 3: an attribute that makes test cases the reader cannot see"},
+		{"Combinatorial with a test case", method(`[TestCase("a")] [Combinatorial]`, void), "line 3: an attribute that makes test cases the reader cannot see"},
+		{"a Values parameter", method(`[Test]`, `public void m([Values("a", "b")] string a)`), "line 4: an attribute that makes test cases the reader cannot see"},
+		{"a Values parameter beside a test case", method(`[TestCase("a")]`, `public void m(string a, [ValuesAttribute(1, 2)] int b)`), "line 4: an attribute that makes test cases the reader cannot see"},
+		{"a Random parameter on a helper", method(``, `private void m([Random(1, 9, 3)] int a)`), "line 4: an attribute that makes test cases the reader cannot see"},
+		{"another attribute on a test case method", method(`[TestCase("a")] [SetCulture("en-US")]`, void), "line 3: an attribute on a test case method is not read"},
+		{"a tuple return", method(`[TestCase("a")]`, "public (int, int) m(string a)"), "line 4: test cases on a member that is not a method of the form read"},
+		{"a generic method", method(`[TestCase("a")]`, "public void m<T>(string a)"), "line 4: test cases on a member that is not a method of the form read"},
+		{"a constraint after the parameters", method(`[TestCase("a")]`, "public void m(string a) where T : class"), "line 4: test cases on a member that is not a method of the form read"},
+		{"a test case on a property", method(`[TestCase("a")]`, "public int P"), "line 4: test cases on a member that is not a method of the form read"},
+		{"a test case on a parameter", method(``, `public void m([TestCase("a")] string a)`), "line 4: a test case attribute on a parameter is not read"},
+		{"conditional compilation", "#if DEBUG\nstatic void Log() { }\n#endif\n" + method(`[TestCase("a")]`, void), "line 1: conditional compilation is not read"},
+		{"a } that closes nothing", "}", "line 1: a } that closes no block"},
+		{"a source the file does not declare", method(`[TestCaseSource(nameof(Cases))]`, void), "line 3: a test case source that is not one static object[] field in the file"},
+		{"a source that is not static", "public class F\n{\n    public object[] Cases = { \"a\" };\n    [TestCaseSource(\"Cases\")]\n    public void m(string a) { }\n}\n", "line 4: a test case source that is not one static object[] field in the file"},
+		{"a source declared twice", "public class F\n{\n    static object[] Cases = { \"a\" };\n    class G { static object[] Cases = { \"b\" }; }\n    [TestCaseSource(\"Cases\")]\n    public void m(string a) { }\n}\n", "line 5: a test case source that is not one static object[] field in the file"},
+		{"a source in another type", method(`[TestCaseSource(typeof(Sources), nameof(Sources.Cases))]`, void), "line 3: a test case source that is not read"},
+		{"a source with a qualified name", method(`[TestCaseSource(nameof(Other.Cases))]`, void), "line 3: a test case source that is not read"},
+		{"a source element that is not one literal", "public class F\n{\n    static object[] Cases = { new object[] { \"a\" + \"b\" } };\n    [TestCaseSource(\"Cases\")]\n    public void m(string a) { }\n}\n", "line 3: a test case argument is not one literal"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			_, err := extractFixture([]byte(c.src))
-			if err == nil || !strings.Contains(err.Error(), c.want) {
-				t.Errorf("err = %v, want one naming %q", err, c.want)
+			if err == nil || err.Error() != c.want {
+				t.Errorf("err = %v, want %q", err, c.want)
 			}
 		})
 	}
