@@ -8,15 +8,18 @@ import (
 )
 
 func TestExtractFixture(t *testing.T) {
-	const src = `public class F
+	const src = `using FluentAssertions;
+using NUnit.Framework;
+
+public class F
 {
     [TestCase("Movie (2020) [Group]", "Group")]
     [TestCase(@"C:\Movies\Movie ""Cut"".mkv",
               null)]
-    [TestCase("Movie \u00EB", -1)]
+    [TestCase("Movie \u00EB", "\u00EB")]
     [TestCase(")", ",")]
     [Test]
-    public void should_parse_group(string title, object expected)
+    public void should_parse_group(string title, string expected)
     {
         Parser.ParseReleaseGroup(title).Should().Be(expected);
     }
@@ -49,7 +52,7 @@ func TestExtractFixture(t *testing.T) {
 	want := []string{
 		`["Movie (2020) [Group]","Group"]`,
 		`["C:\\Movies\\Movie \"Cut\".mkv",null]`,
-		`["Movie ë",{"code":"-1"}]`,
+		`["Movie ë","ë"]`,
 		`[")",","]`,
 	}
 	if !slices.Equal(got, want) {
@@ -147,6 +150,7 @@ func TestExtractFixtureSources(t *testing.T) {
 	const src = `using NUnit.Framework;
 
 [TestFixture]
+[Parallelizable]
 public class F
 {
     public static object[] Pairs =
@@ -160,6 +164,9 @@ public class F
     public static object[] Defaults = { new object[] { "x", Quality.SDTV, Modifier.NONE } };
 
     private readonly string _prefix = "My series";
+
+    [SetUp]
+    public void Setup() { }
 
     [Test]
     [TestCaseSource(nameof(Pairs))]
@@ -192,8 +199,12 @@ public class F
 		"singles":     {`[{"code":"Quality.SDTV"}]`, `[{"code":"Quality.DVD"}]`},
 		"defaults":    {`["x",{"code":"Quality.SDTV"},{"code":"Modifier.NONE"}]`},
 	}
-	if len(methods) != len(want) {
-		t.Fatalf("methods = %+v", methods)
+	var names []string
+	for _, m := range methods {
+		names = append(names, m.Name)
+	}
+	if !slices.Equal(names, []string{"pairs", "pairs_again", "singles", "defaults"}) {
+		t.Fatalf("methods %q, want pairs, pairs_again, singles and defaults", names)
 	}
 	for _, m := range methods {
 		if got := rows(t, m); !slices.Equal(got, want[m.Name]) {
@@ -203,9 +214,11 @@ public class F
 }
 
 // TestExtractFixtureTypes: an index after a field's initializer is no
-// member, and a comparison in an argument is code.
+// member, and a comparison or a negative number in an argument is code.
 func TestExtractFixtureTypes(t *testing.T) {
-	const src = `public class F
+	const src = `using NUnit.Framework;
+
+public class F
 {
     private const int Max = 3;
 
@@ -214,6 +227,9 @@ func TestExtractFixtureTypes(t *testing.T) {
     [TestCase("b", Max == 3)]
     public void m(string a, bool b) { Parse(a); }
 
+    [TestCase("c", -1)]
+    public void n(string a, int b) { Parse(a); }
+
     private void Parse(string s) { }
 }
 `
@@ -221,11 +237,11 @@ func TestExtractFixtureTypes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(methods) != 1 {
+	if len(methods) != 2 {
 		t.Fatalf("methods = %+v", methods)
 	}
-	if got, want := rows(t, methods[0]), []string{`["b",{"code":"Max == 3"}]`}; !slices.Equal(got, want) {
-		t.Errorf("cases = %q, want %q", got, want)
+	if got := [][]string{rows(t, methods[0]), rows(t, methods[1])}; !slices.Equal(got[0], []string{`["b",{"code":"Max == 3"}]`}) || !slices.Equal(got[1], []string{`["c",{"code":"-1"}]`}) {
+		t.Errorf("cases = %q", got)
 	}
 }
 
@@ -259,6 +275,9 @@ func TestExtractFixtureRefuses(t *testing.T) {
 		{"a Random parameter on a helper", method(``, `private void m([Random(1, 9, 3)] int a)`), "line 4: an attribute that makes test cases the reader cannot see"},
 		{"another attribute on a test case method", method(`[TestCase("a")] [SetCulture("en-US")]`, void), "line 3: an attribute on a test case method is not read"},
 		{"a tuple return", method(`[TestCase("a")]`, "public (int, int) m(string a)"), "line 4: test cases on a member that is not a method of the form read"},
+		{"a test case method that returns a value", method(`[TestCase("a")]`, "public int m(string a)"), "line 4: test cases on a method that returns a value or is async void"},
+		{"an async void test case method", method(`[TestCase("a")]`, "public async void m(string a)"), "line 4: test cases on a method that returns a value or is async void"},
+		{"a test case method that returns a Task of a value", method(`[TestCase("a")]`, "public async Task<int> m(string a)"), "line 4: test cases on a method that returns a value or is async void"},
 		{"a generic method", method(`[TestCase("a")]`, "public void m<T>(string a)"), "line 4: test cases on a member that is not a method of the form read"},
 		{"a constraint after the parameters", method(`[TestCase("a")]`, "public void m(string a) where T : class"), "line 4: test cases on a member that is not a method of the form read"},
 		{"a test case on a property", method(`[TestCase("a")]`, "public int P"), "line 4: test cases on a member that is not a method of the form read"},
@@ -303,6 +322,7 @@ func TestExtractFixtureRefusesSources(t *testing.T) {
 	const element = "a test case source element that is not new object[] { ... }"
 	const argument = "a test case source argument that is not a constant of its parameter's type"
 	const param = "a test case source method parameter that is not read"
+	const unmodeled = "a test case source in a file with an attribute the reader does not model"
 	for _, c := range []struct{ name, src, want string }{
 		{"a source the file does not declare", sourceFile(`private void Parse() { }`, "string a"), "line 6: a test case source that is not one static object[] field of its type"},
 		{"a source that is not static", sourceFile(`public object[] Cases = { new object[] { "a" } };`, "string a"), "line 6: a test case source that is not one static object[] field of its type"},
@@ -316,16 +336,24 @@ func TestExtractFixtureRefusesSources(t *testing.T) {
 		{"a source beside a delegate type", sourceFile("delegate void D();\n    "+cases, "string a"), "line 5: a test case source in a file that declares another type"},
 		{"a source in a file with a using static directive", "using static System.Math;\n" + sourceFile(cases, "string a"), "line 1: a test case source in a file with a using static directive"},
 		{"a source in a file with a global using static directive", "global using static System.Math;\n" + sourceFile(cases, "string a"), "line 1: a test case source in a file with a using static directive"},
-		{"a source whose type carries another attribute", strings.Replace(sourceFile(cases, "string a"), "[TestFixture]", "[TestFixture, Parallelizable]", 1), "line 2: a test case source whose type carries an attribute other than TestFixture"},
+		{"a source whose type carries an attribute the reader does not model", strings.Replace(sourceFile(cases, "string a"), "[TestFixture]", "[TestFixture, TestFixtureSource(\"Args\")]", 1), "line 2: " + unmodeled},
+		{"a source beside an indexer", sourceFile(cases2(`public string this[int i] => "";`), "string a"), "line 6: a test case source beside an indexer"},
+		{"a source beside a type with no body", sourceFile(cases, "string a") + "public class TestCaseSourceAttribute(string name) : System.Attribute;\n", "line 9: a test case source in a file that declares another type"},
+		{"a static test method", sourceFile(cases2("[TestCase(\"b\")]\n    public static void n(string b) { }"), "string a"), "line 7: " + otherStatic},
+		{"a source method that returns a value", strings.Replace(sourceFile(cases, "string a"), "public void m(", "public int m(", 1), "line 7: test cases on a method that returns a value or is async void"},
+		{"an async void source method", strings.Replace(sourceFile(cases, "string a"), "public void m(", "public async void m(", 1), "line 7: test cases on a method that returns a value or is async void"},
+		{"a method group argument", sourceFile(`static object[] Cases = { new object[] { object.ReferenceEquals } };`, "object a"), "line 5: " + argument},
+		{"the Type.Missing sentinel", sourceFile(`static object[] Cases = { new object[] { "a", Type.Missing } };`, "string a, Type b = null"), "line 5: " + argument},
 		{"a static constructor", sourceFile(cases2("static F() { }"), "string a"), "line 6: " + otherStatic},
 		{"a static method", sourceFile(cases2("static void Helper() { }"), "string a"), "line 6: " + otherStatic},
 		{"a static field with no initializer", sourceFile(cases2("static int counter;"), "string a"), "line 6: " + otherStatic},
 		{"a static auto-property with an initializer", sourceFile(cases2("static int P { get; } = 1;"), "string a"), "line 6: " + otherStatic},
 		{"a static event with an initializer", sourceFile(cases2("static event System.Action E = () => { };"), "string a"), "line 6: " + otherStatic},
 		{"a constant", sourceFile(cases2("const int Max = 3;"), "string a"), "line 6: " + otherStatic},
-		{"a module initializer", sourceFile(cases2("[System.Runtime.CompilerServices.ModuleInitializer]\n    internal static void Init() { }"), "string a"), "line 7: " + otherStatic},
+		{"a module initializer", sourceFile(cases2("[System.Runtime.CompilerServices.ModuleInitializer]\n    internal static void Init() { }"), "string a"), "line 6: " + unmodeled},
 		{"a static object[] field no source names", sourceFile(cases2(`static object[] Unused = { new object[] { "b" } };`), "string a"), "line 6: " + otherStatic},
-		{"an attribute on the source field", sourceFile("[ThreadStatic]\n    "+cases, "string a"), "line 5: a test case source field with an attribute"},
+		{"an attribute on the source field", sourceFile("[ThreadStatic]\n    "+cases, "string a"), "line 5: " + unmodeled},
+		{"an attribute on the assembly", "[assembly: LevelOfParallelism(2)]\n" + sourceFile(cases, "string a"), "line 1: " + unmodeled},
 		{"a static constructor that calls another file (audit)", "using NUnit.Framework;\npublic class Fixture\n{\n    public static readonly object[] Cases = { new object[] { \"old\" } };\n    static Fixture() { Outer.Prepare(); }\n    [TestCaseSource(nameof(Cases))]\n    public void M(string title) { }\n}\n", "line 5: " + otherStatic},
 		{"reflection in a static constructor (audit)", "using NUnit.Framework;\npublic class Fixture\n{\n    public static readonly object[] Cases = { new object[] { \"old\" } };\n    static Fixture()\n    {\n        ((object[])typeof(Fixture).GetField(\"Cases\").GetValue(null))[0] = new object[] { \"new\" };\n    }\n    [TestCaseSource(nameof(Cases))]\n    public void M(string title) { }\n}\n", "line 5: " + otherStatic},
 		{"a scalar element", sourceFile(`static object[] Cases = { "a" };`, "string a"), "line 5: " + element},
@@ -357,7 +385,8 @@ func TestExtractFixtureRefusesSources(t *testing.T) {
 		{"a source an interpolation hole assigns", sourceFile(cases2(`string S = $"{Cases = new object[] { "old", "new" }}";`), "string a"), "line 7: " + mention},
 		{"a source read in code", sourceFile(cases2(`int Count => Cases.Length;`), "string a"), "line 7: " + mention},
 		{"a parameter named like the source", sourceFile(cases, "string Cases"), "line 6: " + mention},
-		{"a source named in a string", sourceFile(cases2("[System.Runtime.CompilerServices.IndexerName(\"Cases\")]\n    public string this[int i] => \"\";"), "string a"), "line 8: " + mention},
+		{"a source named in a string", sourceFile(cases2(`public object Field() => typeof(F).GetField("Cases");`), "string a"), "line 7: " + mention},
+		{"a source beside an interpolated string", sourceFile(cases2(`public string Name() => $"{"\u0043ases"}";`), "string a"), "line 7: " + mention},
 		{"a source named in another attribute", sourceFile(cases2("[Description(nameof(Cases))]\n    public void n() { }"), "string a"), "line 8: " + mention},
 		{"a Unicode escape in a hole", sourceFile(cases2(`string S = $"{C\u0061ses[0]}";`), "string a"), "line 6: a Unicode escape in an identifier is not read"},
 		{"a formatting character in a hole (audit)", sourceFile(cases2("string S = $\"{Ca\u200dses[0] = \"new\"}\";"), "string a"), "line 6: a formatting character in code is not read"},

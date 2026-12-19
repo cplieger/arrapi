@@ -12,12 +12,12 @@ import (
 
 // donor holds each shape a Sonarr donor file uses, with values as the C#
 // specification defines them, beside text Parse must skip.
-const donor = "using System;\n" + // line 1
+const donor = "using System; using System.Collections.Generic; using System.Text.RegularExpressions; using NzbDrone.Common;\n" + // line 1
 	"// static readonly Regex InLineComment = new Regex(@\"no\");\n" +
 	"/* static readonly Regex InBlock = new Regex(@\"no\"); */\n" +
 	"public class Parser\n" +
 	"{\n" + // line 5
-	"    void M() { var s = $\"a {F(\"}\")} \\\"b\\\"\"; var v = $@\"c \"\"{x}\"\"\"; }\n" +
+	"    void M(Func<string, string> F, string x) { var s = $\"a {F(\"}\")} \\\"b\\\"\"; var v = $@\"c \"\"{x}\"\"\"; } const int Two = 2;\n" +
 	"    private static readonly Regex Verbatim = new Regex(@\"a\"\"b\\d+\", RegexOptions.IgnoreCase | RegexOptions.Compiled);\n" +
 	"    private static readonly Regex Regular = new Regex(\"t\\t\\\"q\\\"\\u00e0\\\\d\");\n" +
 	"    private static readonly RegexReplace Replace = new RegexReplace(@\"x(?<n>\\d)\", \"${n}-$1$$\", RegexOptions.None);\n" +
@@ -372,8 +372,6 @@ func TestParseKeysByOwner(t *testing.T) {
 	}
 }
 
-// TestParseKeepsTheTypeBoundary: a class N holding a class Parser is not the
-// namespace N's Parser, so its field is never read under that owner.
 func TestParseKeepsTheTypeBoundary(t *testing.T) {
 	src := "using System.Text.RegularExpressions;\nclass N\n{\n    public class Parser\n    {\n        private static readonly Regex R = new Regex(@\"nested\");\n    }\n}\n"
 	got, err := Parse([]byte(src))
@@ -389,8 +387,6 @@ func TestParseKeepsTheTypeBoundary(t *testing.T) {
 	}
 }
 
-// TestParseReadsModifiersInAnyOrder: C# modifiers are a set, so static and
-// readonly are read in any order; a field missing either is not read.
 func TestParseReadsModifiersInAnyOrder(t *testing.T) {
 	src := "using System.Text.RegularExpressions;\nnamespace N;\npublic class Parser\n{\n" +
 		"    private readonly static Regex A = new Regex(@\"a\");\n" +

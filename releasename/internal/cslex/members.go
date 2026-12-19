@@ -214,9 +214,25 @@ func leading(head []Token, word string) bool {
 	return i < len(head) && head[i].Keyword(word)
 }
 
-// delegateDecl reports whether head, ended by end, declares a delegate type:
-// delegate after the modifiers, not a function pointer's delegate*, and a ;
-// that ends it.
+// DeclaresType reports whether head declares a type, with a body or none: a
+// class, struct, interface, record or enum after the modifiers and before a
+// name, or a delegate type.
+func DeclaresType(head []Token) bool {
+	i := 0
+	for i < len(head) && Modifier(head[i]) {
+		i++
+	}
+	if i+1 >= len(head) {
+		return false
+	}
+	if head[i].Keyword("delegate") {
+		return !head[i+1].Is(Punct, "*")
+	}
+	return (slices.ContainsFunc(scopeKeywords, head[i].Keyword) && !head[i].Keyword("namespace") || head[i].Keyword("enum")) && head[i+1].Kind == Ident
+}
+
+// delegateDecl reports whether head, ended by end, declares a delegate type
+// (not a delegate* function pointer).
 func delegateDecl(head []Token, end Token) bool {
 	i := 0
 	for i < len(head) && Modifier(head[i]) {

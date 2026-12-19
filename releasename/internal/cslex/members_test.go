@@ -104,6 +104,9 @@ func TestMembers(t *testing.T) {
 		{"a type nested in a type joins with + and a namespace with a dot", "namespace N { class Parser { static int R = 1; } }\nclass M { class Parser { static int R = 2; } }\n", []member{
 			{"", "namespace N", 0}, {"N", "class Parser", 0}, {"N.Parser", "static int R = 1", 1}, {"", "class M", 0}, {"M", "class Parser", 1}, {"M+Parser", "static int R = 2", 2},
 		}},
+		{"an object initializer before a later variable is part of the field", "class C { static Regex Other = new Regex(P) { }, L = new(Q); int F = 1; }", []member{
+			{"", "class C", 0}, {"C", "static Regex Other = new Regex ( P )", 1}, {"C", "int F = 1", 1},
+		}},
 		{"a file-local type is its own owner", "namespace N;\nfile static class Parser { static int F = 1; }\n", []member{
 			{"", "namespace N", 0}, {"N", "file static class Parser", 0}, {"N.file:Parser", "static int F = 1", 1},
 		}},
@@ -151,6 +154,7 @@ func TestMembersRefuses(t *testing.T) {
 		{"a top-level local function with a test attribute", "[TestCase(\"a\")]\nvoid M(string s) { }\n", "line 2: a statement or member outside a type"},
 		{"a field outside every type", "namespace N { int F = 1; }", "line 1: a statement or member outside a type"},
 		{"a top-level local function that returns a function pointer", "static unsafe delegate*<void> GetPointer() { return null; }\nclass C { }", "line 1: a statement or member outside a type"},
+		{"a top-level function pointer variable", "delegate*<void> Pointer;\nclass C { }", "line 1: a statement or member outside a type"},
 		{"a delegate with a body outside every type", "delegate void D() { }\nclass C { }", "line 1: a statement or member outside a type"},
 		{"a top-level constant of a type named record", "const record value = null;\nclass @record { }", "line 1: a statement or member outside a type"},
 		{"a member with no terminator", "class C\n{\n    int F\n}", "line 3: a member with no end"},
@@ -172,6 +176,34 @@ func TestMembersRefuses(t *testing.T) {
 			_, err := Members(codeOf(t, c.src))
 			if err == nil || err.Error() != c.want {
 				t.Errorf("Members = %v, want %q", err, c.want)
+			}
+		})
+	}
+}
+
+// TestDeclaresType: a type head, bodied or not, is a type declaration after
+// any modifiers; a namespace, a member, a function pointer and a member-only
+// head are not.
+func TestDeclaresType(t *testing.T) {
+	for src, want := range map[string]bool{
+		"public class C":               true,
+		"static class C":               true,
+		"readonly struct S":            true,
+		"interface I":                  true,
+		"record R":                     true,
+		"public enum E":                true,
+		"delegate void D ( )":          true,
+		"public class C ( int x ) : B": true,
+		"namespace N":                  false,
+		"int F":                        false,
+		"delegate * < void > P":        false,
+		"static void M ( )":            false,
+		"class":                        false,
+		"record . Result M ( )":        false,
+	} {
+		t.Run(src, func(t *testing.T) {
+			if got := DeclaresType(codeOf(t, src)); got != want {
+				t.Errorf("DeclaresType(%q) = %v, want %v", src, got, want)
 			}
 		})
 	}

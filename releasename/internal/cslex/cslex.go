@@ -225,7 +225,6 @@ func (l *lexer) token(rest string, r rune, w int) error {
 	return nil
 }
 
-// punct emits the punctuation rune r of width w at pos.
 func (l *lexer) punct(rest string, r rune, w int) error {
 	if what := hidden(rest, r); what != "" {
 		return l.fail(l.pos, what)
@@ -234,9 +233,9 @@ func (l *lexer) punct(rest string, r rune, w int) error {
 	return nil
 }
 
-// hidden refuses, at r in code or in a hole's code, a Unicode escape and a
-// formatting character: either could hide an identifier from a reader that
-// matches names; "" for any other rune.
+// hidden is the refusal of r at the start of rest in code, a hole's code
+// included: a Unicode escape or a formatting character could hide an
+// identifier from a reader that matches names. It is "" for any other rune.
 func hidden(rest string, r rune) string {
 	switch {
 	case r == '\\' && len(rest) > 1 && (rest[1] == 'u' || rest[1] == 'U'):

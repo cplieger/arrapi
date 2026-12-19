@@ -258,7 +258,7 @@ func TestExtractSymbolReads(t *testing.T) {
 		})
 	}
 	t.Run("a method whose return type is qualified through record keeps its body closed", func(t *testing.T) {
-		s, err := extract("static readonly Regex L = new(@\"x\");\nstatic record.Result M() { Regex L = new(@\"y\"); return null; }\nclass @record { public class Result { } }", "L", "regex")
+		s, err := extractIn("using System.Text.RegularExpressions;\n"+inType("static readonly Regex L = new(@\"x\");\nstatic record.Result M() { Regex L = new(@\"y\"); return null; }\nclass @record { public class Result { } }"), regexIn("P"))
 		if err != nil || s.pattern != "x" {
 			t.Errorf("got %+v, %v", s, err)
 		}
