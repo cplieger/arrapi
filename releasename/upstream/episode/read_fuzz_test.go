@@ -74,7 +74,7 @@ func FuzzRead_spans(f *testing.F) {
 				} else {
 					check("title", rd.Title.Span, rd.Title.Value, title)
 				}
-				if key, err := TitleKey(set, rd.Title.Value); err == nil && key != rd.TitleKey {
+				if key, err := TitleKey(t.Context(), set, rd.Title.Value); err == nil && key != rd.TitleKey {
 					t.Fatalf("%v rule %d: key %q, TitleKey of %q is %q", set, rd.Rule, rd.TitleKey, rd.Title.Value, key)
 				}
 				check("subgroup", rd.Info.Subgroup.Span, rd.Info.Subgroup.Value, brackets)

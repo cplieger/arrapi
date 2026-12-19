@@ -103,6 +103,122 @@
       ]
     },
     {
+      "id": "resolution/episode",
+      "upstream": "sonarr",
+      "path": "src/NzbDrone.Core/Parser/QualityParser.cs",
+      "owner": "NzbDrone.Core.Parser.QualityParser",
+      "symbol": "ResolutionRegex",
+      "kind": "regex",
+      "options": [
+        "IgnoreCase"
+      ],
+      "captures": [
+        "R360p",
+        "R480p",
+        "R540p",
+        "R576p",
+        "R720p",
+        "R1080p",
+        "R2160p"
+      ]
+    },
+    {
+      "id": "resolution-alt/episode",
+      "upstream": "sonarr",
+      "path": "src/NzbDrone.Core/Parser/QualityParser.cs",
+      "owner": "NzbDrone.Core.Parser.QualityParser",
+      "symbol": "AlternativeResolutionRegex",
+      "kind": "regex",
+      "options": [
+        "IgnoreCase"
+      ],
+      "captures": [
+        "R2160p"
+      ]
+    },
+    {
+      "id": "codec/episode",
+      "upstream": "sonarr",
+      "path": "src/NzbDrone.Core/Parser/QualityParser.cs",
+      "owner": "NzbDrone.Core.Parser.QualityParser",
+      "symbol": "CodecRegex",
+      "kind": "regex",
+      "options": [
+        "IgnoreCase"
+      ],
+      "captures": [
+        "x264",
+        "h264",
+        "xvidhd",
+        "xvid",
+        "divx"
+      ]
+    },
+    {
+      "id": "mpeg2/episode",
+      "upstream": "sonarr",
+      "path": "src/NzbDrone.Core/Parser/QualityParser.cs",
+      "owner": "NzbDrone.Core.Parser.QualityParser",
+      "symbol": "MPEG2Regex",
+      "kind": "regex",
+      "captures": [
+        "mpeg2"
+      ]
+    },
+    {
+      "id": "version/episode",
+      "upstream": "sonarr",
+      "path": "src/NzbDrone.Core/Parser/QualityParser.cs",
+      "owner": "NzbDrone.Core.Parser.QualityParser",
+      "symbol": "VersionRegex",
+      "kind": "regex",
+      "options": [
+        "IgnoreCase"
+      ],
+      "captures": [
+        "version"
+      ]
+    },
+    {
+      "id": "proper/episode",
+      "upstream": "sonarr",
+      "path": "src/NzbDrone.Core/Parser/QualityParser.cs",
+      "owner": "NzbDrone.Core.Parser.QualityParser",
+      "symbol": "ProperRegex",
+      "kind": "regex",
+      "options": [
+        "IgnoreCase"
+      ],
+      "captures": [
+        "proper"
+      ]
+    },
+    {
+      "id": "repack/episode",
+      "upstream": "sonarr",
+      "path": "src/NzbDrone.Core/Parser/QualityParser.cs",
+      "owner": "NzbDrone.Core.Parser.QualityParser",
+      "symbol": "RepackRegex",
+      "kind": "regex",
+      "options": [
+        "IgnoreCase"
+      ],
+      "captures": [
+        "repack"
+      ]
+    },
+    {
+      "id": "real/episode",
+      "upstream": "sonarr",
+      "path": "src/NzbDrone.Core/Parser/QualityParser.cs",
+      "owner": "NzbDrone.Core.Parser.QualityParser",
+      "symbol": "RealRegex",
+      "kind": "regex",
+      "captures": [
+        "real"
+      ]
+    },
+    {
       "id": "group/release/episode",
       "upstream": "sonarr",
       "path": "src/NzbDrone.Core/Parser/ReleaseGroupParser.cs",
@@ -257,14 +373,8 @@
         "DVD": [
           "DVDSource"
         ],
-        "Bluray": [
-          "BluRay",
-          "BDRip",
-          "BRRip"
-        ],
-        "BlurayRaw": [
-          "Remux"
-        ]
+        "Bluray": [],
+        "BlurayRaw": []
       }
     },
     {
@@ -356,6 +466,122 @@
       "kind": "regex",
       "options": [
         "IgnoreCase"
+      ]
+    },
+    {
+      "id": "resolution/movie",
+      "upstream": "radarr",
+      "path": "src/NzbDrone.Core/Parser/QualityParser.cs",
+      "owner": "NzbDrone.Core.Parser.QualityParser",
+      "symbol": "ResolutionRegex",
+      "kind": "regex",
+      "options": [
+        "IgnoreCase"
+      ],
+      "captures": [
+        "R360p",
+        "R480p",
+        "R540p",
+        "R576p",
+        "R720p",
+        "R1080p",
+        "R2160p"
+      ]
+    },
+    {
+      "id": "resolution-alt/movie",
+      "upstream": "radarr",
+      "path": "src/NzbDrone.Core/Parser/QualityParser.cs",
+      "owner": "NzbDrone.Core.Parser.QualityParser",
+      "symbol": "AlternativeResolutionRegex",
+      "kind": "regex",
+      "options": [
+        "IgnoreCase"
+      ],
+      "captures": [
+        "R2160p"
+      ]
+    },
+    {
+      "id": "codec/movie",
+      "upstream": "radarr",
+      "path": "src/NzbDrone.Core/Parser/QualityParser.cs",
+      "owner": "NzbDrone.Core.Parser.QualityParser",
+      "symbol": "CodecRegex",
+      "kind": "regex",
+      "options": [
+        "IgnoreCase"
+      ],
+      "captures": [
+        "x264",
+        "h264",
+        "xvidhd",
+        "xvid",
+        "divx"
+      ]
+    },
+    {
+      "id": "mpeg2/movie",
+      "upstream": "radarr",
+      "path": "src/NzbDrone.Core/Parser/QualityParser.cs",
+      "owner": "NzbDrone.Core.Parser.QualityParser",
+      "symbol": "MPEG2Regex",
+      "kind": "regex",
+      "captures": [
+        "mpeg2"
+      ]
+    },
+    {
+      "id": "version/movie",
+      "upstream": "radarr",
+      "path": "src/NzbDrone.Core/Parser/QualityParser.cs",
+      "owner": "NzbDrone.Core.Parser.QualityParser",
+      "symbol": "VersionRegex",
+      "kind": "regex",
+      "options": [
+        "IgnoreCase"
+      ],
+      "captures": [
+        "version"
+      ]
+    },
+    {
+      "id": "proper/movie",
+      "upstream": "radarr",
+      "path": "src/NzbDrone.Core/Parser/QualityParser.cs",
+      "owner": "NzbDrone.Core.Parser.QualityParser",
+      "symbol": "ProperRegex",
+      "kind": "regex",
+      "options": [
+        "IgnoreCase"
+      ],
+      "captures": [
+        "proper"
+      ]
+    },
+    {
+      "id": "repack/movie",
+      "upstream": "radarr",
+      "path": "src/NzbDrone.Core/Parser/QualityParser.cs",
+      "owner": "NzbDrone.Core.Parser.QualityParser",
+      "symbol": "RepackRegex",
+      "kind": "regex",
+      "options": [
+        "IgnoreCase"
+      ],
+      "captures": [
+        "repack"
+      ]
+    },
+    {
+      "id": "real/movie",
+      "upstream": "radarr",
+      "path": "src/NzbDrone.Core/Parser/QualityParser.cs",
+      "owner": "NzbDrone.Core.Parser.QualityParser",
+      "symbol": "RealRegex",
+      "kind": "regex",
+      "captures": [
+        "real"
       ]
     },
     {
@@ -542,7 +768,6 @@
         ],
         "BLURAY": [
           "BluRay",
-          "Remux",
           "BDRip",
           "BRRip"
         ]
@@ -550,6 +775,186 @@
     }
   ],
   "custom_formats": [
+    {
+      "id": "codec/h264",
+      "codec": "CodecH264",
+      "files": {
+        "sonarr": {
+          "path": "docs/json/sonarr/cf/x264.json",
+          "trash_id": "cddfb4e32db826151d97352b8e37c648",
+          "specs": [
+            "Not Remux",
+            "x|h264"
+          ],
+          "family": "x|h264",
+          "policy": [
+            {
+              "spec": "Not Remux",
+              "implementation": "SourceSpecification",
+              "negate": true
+            }
+          ]
+        },
+        "radarr": {
+          "path": "docs/json/radarr/cf/x264.json",
+          "trash_id": "2899d84dc9372de3408e6d8cc18e9666",
+          "specs": [
+            "Remux",
+            "x|h264"
+          ],
+          "family": "x|h264",
+          "policy": [
+            {
+              "spec": "Remux",
+              "implementation": "QualityModifierSpecification",
+              "negate": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "codec/h265",
+      "codec": "CodecH265",
+      "files": {
+        "sonarr": {
+          "path": "docs/json/sonarr/cf/x265.json",
+          "trash_id": "c9eafd50846d299b862ca9bb6ea91950",
+          "specs": [
+            "Not Remux",
+            "x|h265"
+          ],
+          "family": "x|h265",
+          "policy": [
+            {
+              "spec": "Not Remux",
+              "implementation": "SourceSpecification",
+              "negate": true
+            }
+          ]
+        },
+        "radarr": {
+          "path": "docs/json/radarr/cf/x265.json",
+          "trash_id": "9170d55c319f4fe40da8711ba9d8050d",
+          "specs": [
+            "Not Remux",
+            "x|h265"
+          ],
+          "family": "x|h265",
+          "policy": [
+            {
+              "spec": "Not Remux",
+              "implementation": "QualityModifierSpecification",
+              "negate": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "codec/h266",
+      "codec": "CodecH266",
+      "files": {
+        "sonarr": {
+          "path": "docs/json/sonarr/cf/x266.json",
+          "trash_id": "041d90b435ebd773271cea047a457a6a",
+          "specs": [
+            "Not Remux",
+            "x|h266"
+          ],
+          "family": "x|h266",
+          "policy": [
+            {
+              "spec": "Not Remux",
+              "implementation": "SourceSpecification",
+              "negate": true
+            }
+          ]
+        },
+        "radarr": {
+          "path": "docs/json/radarr/cf/x266.json",
+          "trash_id": "390455c22a9cac81a738f6cbad705c3c",
+          "specs": [
+            "Not Remux",
+            "x|h266"
+          ],
+          "family": "x|h266",
+          "policy": [
+            {
+              "spec": "Not Remux",
+              "implementation": "QualityModifierSpecification",
+              "negate": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "codec/av1",
+      "codec": "CodecAV1",
+      "files": {
+        "sonarr": {
+          "path": "docs/json/sonarr/cf/av1.json",
+          "trash_id": "15a05bc7c1a36e2b57fd628f8977e2fc",
+          "specs": [
+            "AV1"
+          ],
+          "family": "AV1"
+        },
+        "radarr": {
+          "path": "docs/json/radarr/cf/av1.json",
+          "trash_id": "cae4ca30163749b891686f95532519bd",
+          "specs": [
+            "AV1"
+          ],
+          "family": "AV1"
+        }
+      }
+    },
+    {
+      "id": "codec/vc-1",
+      "codec": "CodecVC1",
+      "files": {
+        "sonarr": {
+          "path": "docs/json/sonarr/cf/vc-1.json",
+          "trash_id": "7470a681e6205243983c4410ee4c920f",
+          "specs": [
+            "VC-1"
+          ],
+          "family": "VC-1"
+        },
+        "radarr": {
+          "path": "docs/json/radarr/cf/vc-1.json",
+          "trash_id": "11cd1db7165d6a7ad9a83bc97b8b1060",
+          "specs": [
+            "VC-1"
+          ],
+          "family": "VC-1"
+        }
+      }
+    },
+    {
+      "id": "codec/mpeg2",
+      "codec": "CodecMPEG2",
+      "files": {
+        "sonarr": {
+          "path": "docs/json/sonarr/cf/mpeg2.json",
+          "trash_id": "4aee45b0868229c4fbd8bad3e315f1d0",
+          "specs": [
+            "MPEG2"
+          ],
+          "family": "MPEG2"
+        },
+        "radarr": {
+          "path": "docs/json/radarr/cf/mpeg2.json",
+          "trash_id": "ff86c4326018682f817830ced463332b",
+          "specs": [
+            "MPEG2"
+          ],
+          "family": "MPEG2"
+        }
+      }
+    },
     {
       "id": "streaming/4od",
       "label": "4OD",

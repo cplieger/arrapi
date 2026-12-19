@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: GPL-3.0-or-later AND GPL-3.0-only
+// SPDX-FileCopyrightText: 2026 cplieger
+// SPDX-FileCopyrightText: Sonarr contributors
+// SPDX-FileCopyrightText: Radarr contributors
+
+package upstream
+
+import (
+	"maps"
+	"slices"
+	"testing"
+
+	"github.com/cplieger/arrapi/v4/releasename"
+)
+
+var allHeights = []releasename.Resolution{
+	releasename.R360p, releasename.R480p, releasename.R540p, releasename.R576p, releasename.R720p,
+	releasename.R960p, releasename.R1080p, releasename.R1440p, releasename.R2160p,
+}
+
+// facts is the part of a Parsed the point 3 readers and the source step set.
+type facts struct {
+	Revision   releasename.Revision
+	Source     releasename.Source
+	Resolution releasename.Resolution
+	Codec      releasename.Codec
+	Remux      bool
+}
+
+func factsOf(p releasename.Parsed) facts {
+	return facts{Revision: p.Revision, Source: p.Source, Resolution: p.Resolution, Codec: p.Codec, Remux: p.Remux}
+}
+
+var (
+	both    = []releasename.Kind{releasename.Episode, releasename.Movie}
+	episode = []releasename.Kind{releasename.Episode}
+	movie   = []releasename.Kind{releasename.Movie}
+)
+
+// TestPoint3Facts pins what each reader states for each spelling it reads
+// or must not read.
+func TestPoint3Facts(t *testing.T) {
+	const (
+		bluRay = releasename.BluRay
+		webDL  = releasename.WebDL
+	)
+	for _, c := range []struct {
+		name  string
+		kinds []releasename.Kind
+		want  facts
+	}{
+		{"Show.S01E01.BD1080p", both, facts{Source: bluRay, Resolution: releasename.R1080p}},
+		{"[Grp] Show - 01 [BD720p]", both, facts{Source: bluRay, Resolution: releasename.R720p}},
+		{"Show.S01E01.1920x1080p", both, facts{Resolution: releasename.R1080p}},
+		{"Show.S01E01.640x480p", both, facts{Resolution: releasename.R480p}},
+		{"Show.S01E01.3840x2160p", both, facts{Resolution: releasename.R2160p}},
+		{"Show.S01E01.Bluray2160p", both, facts{Source: bluRay, Resolution: releasename.R2160p}},
+		{"Show.S01E01.960p.WEB-DL", both, facts{Source: webDL, Resolution: releasename.R960p}},
+		{"Show.S01E01.1440p.WEB-DL", both, facts{Source: webDL, Resolution: releasename.R1440p}},
+		{"Show.S01E01.UHD.BluRay", both, facts{Source: bluRay, Resolution: releasename.R2160p}},
+		{"Show - 01 [4K]", both, facts{Resolution: releasename.R2160p}},
+		{"Show.S01E01.1920x10800", both, facts{}},
+		{"Show.S01E01.1920x1080p0", both, facts{}},
+		{"[BD].41080p", both, facts{Source: bluRay}},
+		{"[BD1080p].Bluray2160p", both, facts{Source: bluRay, Resolution: releasename.R1080p}},
+		{"Show.S01E01.BluRay", both, facts{Source: bluRay}},
+		{"Show.S01E01.WEBDL", both, facts{Source: webDL}},
+		{"Show - S01E01 - Title [HDTV]", both, facts{Source: releasename.HDTV}},
+		{"Show.S01E01.RawHD", both, facts{Source: releasename.RawHD}},
+		{"Show.S01E01.RawHD.1080i", both, facts{Source: releasename.RawHD, Resolution: releasename.R1080p}},
+		{"Show.S01E01.HR.WS.PDTV", both, facts{Source: releasename.PDTV}},
+		{"Series.Title.S01E01.848x480", both, facts{Resolution: releasename.R480p}},
+		{"Series.Title.S01E01.1280x720", both, facts{Resolution: releasename.R720p}},
+		{"Series.Title.S01E01.1920x1080", both, facts{Resolution: releasename.R1080p}},
+		{"[CR] Series Title - 004 [480p][48CE2D0F]", both, facts{Resolution: releasename.R480p}},
+		{"Series.Title.S01E01.848x480.Bluray", both, facts{Source: bluRay, Resolution: releasename.R480p}},
+		{"Series - S01E01 - Title [HDTV-1080p]", both, facts{Source: releasename.HDTV, Resolution: releasename.R1080p}},
+
+		{"[Grp] Show - 01 (WEB DL1080p)", both, facts{Source: webDL, Resolution: releasename.R1080p}},
+		{"Show - 01v\u0663 [720p]", both, facts{Resolution: releasename.R720p}},
+		{"Show - 01v2 [720p]", both, facts{Resolution: releasename.R720p, Revision: releasename.Revision{Version: 2, HasVersion: true}}},
+		{"[Grp] Show - 01 [v3]", both, facts{Revision: releasename.Revision{Version: 3, HasVersion: true}}},
+		{"Show - 01 [v0]", both, facts{Revision: releasename.Revision{HasVersion: true}}},
+		{"Show.S01E01.REPACK2.HDTV", both, facts{Source: releasename.HDTV, Revision: releasename.Revision{Version: 2, HasVersion: true, Repack: true}}},
+		{"Show.S01E01.RERIP2.HDTV", both, facts{Source: releasename.HDTV, Revision: releasename.Revision{Version: 2, HasVersion: true, Repack: true}}},
+		{"Show.S01E01.PROPER.HDTV", both, facts{Source: releasename.HDTV, Revision: releasename.Revision{Proper: true}}},
+		{"Show.S01E01.720p.v2.HDTV", episode, facts{Source: releasename.HDTV, Resolution: releasename.R720p, Revision: releasename.Revision{Version: 2, HasVersion: true}}},
+		{"Show.S01E01.720p.v2.HDTV", movie, facts{Source: releasename.HDTV, Resolution: releasename.R720p}},
+		{"Show.S01E01.REAL.REAL.HDTV", both, facts{Source: releasename.HDTV, Revision: releasename.Revision{Real: 2}}},
+		{"Show.S01E01.real.HDTV", both, facts{Source: releasename.HDTV}},
+		{"Show_S01E01_REAL_HDTV", both, facts{Source: releasename.HDTV}},
+
+		{"Show.S01E01.x264", both, facts{Codec: releasename.CodecH264}},
+		{"Show.S01E01.h264", both, facts{Codec: releasename.CodecH264}},
+		{"Show.S01E01.AVC", both, facts{Codec: releasename.CodecH264}},
+		{"Show.S01E01.x265", both, facts{Codec: releasename.CodecH265}},
+		{"Show.S01E01.HEVC", both, facts{Codec: releasename.CodecH265}},
+		{"Show.S01E01.h.265", both, facts{Codec: releasename.CodecH265}},
+		{"Show.S01E01.x266", both, facts{Codec: releasename.CodecH266}},
+		{"Show.S01E01.VVC", both, facts{Codec: releasename.CodecH266}},
+		{"Show.S01E01.AV1", both, facts{Codec: releasename.CodecAV1}},
+		{"Show.S01E01.VC-1", both, facts{Codec: releasename.CodecVC1}},
+		{"Show.S01E01.MPEG2", both, facts{Codec: releasename.CodecMPEG2}},
+		{"Show.S01E01.MPEG 2", both, facts{Codec: releasename.CodecMPEG2}},
+		{"Show.S01E01.mpeg 2", both, facts{}},
+		{"Show.S01E01.XviD", both, facts{Codec: releasename.CodecXviD}},
+		{"Show.S01E01.XvidHD", both, facts{Codec: releasename.CodecXviD}},
+		{"Show.S01E01.DivX", both, facts{Codec: releasename.CodecDivX}},
+		{"Show.S01E01.XviD.DivX", both, facts{Codec: releasename.CodecXviD | releasename.CodecDivX}},
+		{"Show.S01E01.x264.HEVC", both, facts{Codec: releasename.CodecH264 | releasename.CodecH265}},
+
+		{"Movie.2008.REMUX.1080p.Bluray.AVC", both, facts{Source: bluRay, Resolution: releasename.R1080p, Codec: releasename.CodecH264, Remux: true}},
+		{"Show.S01E01.1080p.BDRemux", both, facts{Source: bluRay, Resolution: releasename.R1080p, Remux: true}},
+		{"Show.S01E01.2160p.UHD-Remux", both, facts{Source: bluRay, Resolution: releasename.R2160p, Remux: true}},
+		{"Title.Remux", both, facts{Remux: true}},
+		{"Show.RawHD.Remux", both, facts{Source: releasename.RawHD, Remux: true}},
+		{"This.Wonderful.Movie.1991.German.ML.1080p.BluRay.AVC-GeRMaNSCeNEGRoUP", movie, facts{Source: bluRay, Resolution: releasename.R1080p, Codec: releasename.CodecH264}},
+		{"Movie Title 1976 2160p UHD Blu-ray DTS-HD MA 5.1 DV HDR HEVC-UNTOUCHED", movie, facts{Source: bluRay, Resolution: releasename.R2160p, Codec: releasename.CodecH265}},
+	} {
+		for _, k := range c.kinds {
+			if got := factsOf(Parse(c.name, k)); got != c.want {
+				t.Errorf("Parse(%q, %d) = %+v, want %+v", c.name, k, got, c.want)
+			}
+		}
+	}
+}
+
+// TestPoint3Parsed: the facts in a whole Parsed, a streaming format beside a
+// codec family keeping its Service.
+func TestPoint3Parsed(t *testing.T) {
+	got := Parse("Show.S01E01.1080p.AMZN.WEB-DL.H.265-GRP", releasename.Episode)
+	want := releasename.Parsed{Group: "GRP", Service: "AMZN", Source: releasename.WebDL, Resolution: releasename.R1080p, Codec: releasename.CodecH265}
+	if got != want {
+		t.Errorf("Parse = %+v, want %+v", got, want)
+	}
+}
+
+// TestHandMaps: each value map names exactly the groups its kind's compiled
+// pattern holds.
+func TestHandMaps(t *testing.T) {
+	for _, k := range both {
+		tb := &tables().movie
+		if k == releasename.Episode {
+			tb = &tables().episode
+		}
+		for _, c := range []struct {
+			what   string
+			groups []string
+			want   []string
+		}{
+			{"heights", tb.heightRe.SubexpNames()[1:], slices.Collect(maps.Keys(heights))},
+			{"codecGroups", tb.codecRe.SubexpNames()[1:], slices.Collect(maps.Keys(codecGroups))},
+			{"the UHD alternative", tb.heightAlt.SubexpNames()[1:], []string{"R2160p"}},
+			{"the version", tb.version.SubexpNames()[1:], []string{"version"}},
+			{"the remux", tb.remux.SubexpNames()[1:], []string{"remux"}},
+		} {
+			if g, w := slices.Sorted(slices.Values(c.groups)), slices.Sorted(slices.Values(c.want)); !slices.Equal(g, w) {
+				t.Errorf("kind %d %s: pattern groups %v, map %v", k, c.what, g, w)
+			}
+		}
+		for s := range spelled {
+			if m := tb.heightRe.Find(s, 0); m == nil || m[0] != 0 || m[1] != len(s) {
+				t.Errorf("kind %d: %s is no whole match of the resolution pattern", k, s)
+			}
+		}
+	}
+}

@@ -1,5 +1,6 @@
-// Package releasename holds what a release or subtitle name yields: its
-// Source, its release group, its streaming service and its Cut, as Parsed.
+// Package releasename holds what a release or subtitle name yields, as
+// Parsed: its Source, release group, streaming service, Cut, Resolution,
+// Revision tokens, Codec families and remux token.
 // Package upstream (releasename/upstream) reads a name into a Parsed with the
 // release-name patterns of Sonarr, Radarr and TRaSH-Guides as published; this
 // package holds the types alone and never imports it.

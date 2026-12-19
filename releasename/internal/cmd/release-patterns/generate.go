@@ -21,6 +21,7 @@ type generator struct {
 	commits   map[string]string // upstream name -> the commit imported
 	date      string            // the import's date, as the header records it
 	sources   map[string]bool
+	codecs    map[string]bool
 	overrides map[string]string // override name -> upstream pattern sha256
 	used      map[string]bool   // override names an entry uses
 	enums     map[string]map[int]string
@@ -80,7 +81,10 @@ func (g *generator) refuse(r *refusal) bool {
 func build(ctx context.Context, root string, m *manifest, up *upstream, commits map[string]string, date string) (outputs, []refusal, error) {
 	g := &generator{m: m, up: up, commits: commits, date: date, enums: map[string]map[int]string{}, share: map[string]string{}, originals: map[string]original{}, fixtures: map[string]fixtureFile{}, used: map[string]bool{}}
 	var err error
-	if g.sources, err = readSourceNames(rootPath(root, typesFile)); err != nil {
+	if g.sources, err = readConstNames(rootPath(root, typesFile), "Source"); err != nil {
+		return outputs{}, nil, err
+	}
+	if g.codecs, err = readConstNames(rootPath(root, typesFile), "Codec"); err != nil {
 		return outputs{}, nil, err
 	}
 	if g.overrides, err = readOverrides(rootPath(root, overrideFile)); err != nil {
@@ -291,14 +295,46 @@ func (g *generator) format(ctx context.Context, f *formatDecl) {
 		gf := genFormat{decl: f, kind: kind, file: &file}
 		ok := true
 		for i := range cf.Specifications {
-			gsp, good := g.spec(specKey(f.ID, kind, i), &cf.Specifications[i])
+			s := &cf.Specifications[i]
+			if f.Codec != "" && s.Name != file.Family {
+				ok = !g.refuse(checkPolicy(specKey(f.ID, kind, i), s, file.Policy)) && ok
+				continue
+			}
+			if f.Codec != "" {
+				ok = !g.refuse(checkFamily(specKey(f.ID, kind, i), s)) && ok
+			}
+			gsp, good := g.spec(specKey(f.ID, kind, i), s)
 			ok = ok && good
 			gf.specs = append(gf.specs, gsp)
+		}
+		if f.Codec != "" && !g.codecs[f.Codec] {
+			ok = !g.refuse(&refusal{id: f.ID, reason: fmt.Sprintf("%q is not a releasename.Codec", f.Codec)}) && ok
 		}
 		if ok {
 			g.formats = append(g.formats, gf)
 		}
 	}
+}
+
+// checkFamily holds a codec family's spec to what a family is: a required,
+// positive ReleaseTitle condition with a pattern.
+func checkFamily(id string, s *cfSpec) *refusal {
+	var pattern string
+	if s.Implementation != "ReleaseTitleSpecification" || s.Negate || !s.Required || json.Unmarshal(s.Value, &pattern) != nil || pattern == "" {
+		return &refusal{id: id, reason: fmt.Sprintf("spec %s: a codec family is a required, positive ReleaseTitle pattern", s.Name)}
+	}
+	return nil
+}
+
+// checkPolicy refuses a policy spec whose implementation or negation is not
+// the one the manifest records, so a changed condition is reviewed.
+func checkPolicy(id string, s *cfSpec, policy []policySpec) *refusal {
+	for _, p := range policy {
+		if p.Spec == s.Name && p.Implementation == s.Implementation && p.Negate == s.Negate {
+			return nil
+		}
+	}
+	return &refusal{id: id, reason: fmt.Sprintf("spec %s: %s, negate %t, is not the policy the manifest records", s.Name, s.Implementation, s.Negate)}
 }
 
 // spec reads one specification; id is its specKey.
@@ -314,6 +350,9 @@ func (g *generator) spec(id string, spec *cfSpec) (genSpec, bool) {
 			return gs, false
 		}
 		gs.rule, gs.sources = "data "+member, g.m.sourceEnum(kind).Members[member]
+		if len(gs.sources) == 0 {
+			return gs, !g.refuse(&refusal{id: id, reason: fmt.Sprintf("spec %s: a Source condition on %s is not read: remux is read apart from the source", spec.Name, member)})
+		}
 		return gs, true
 	}
 	var pattern string

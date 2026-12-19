@@ -239,6 +239,19 @@ func methodFile(m testMember) string {
 	return "using NUnit.Framework;\npublic class F\n{\n    " + m.attrs + "\n    " + m.head + " " + m.body + "\n}\n"
 }
 
+// TestExtractFixtureReadsComparisons: a comparison, a conditional, a lambda
+// or global:: inside an argument list is no assignment or named argument.
+func TestExtractFixtureReadsComparisons(t *testing.T) {
+	src := methodFile(testMember{attrs: `[TestCase("a")]`, head: "public void m(string a)", body: `{ Check(a == "b", a != "c", 1 <= 2, 2 >= 1, a.Length > 0 ? a : "c", s => s, global::System.String.Empty); }` + "\n    private void Check(bool v, bool w, bool x, bool y, string z, System.Func<string, string> f, string e) { }"})
+	methods, err := extractFixture([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"Check", "a", "a", "a.Length", "a", "s", "s", "global", "System.String.Empty"}; len(methods) != 1 || !slices.Equal(methods[0].Body, want) {
+		t.Errorf("methods = %+v, want m with body %q", methods, want)
+	}
+}
+
 // TestExtractFixtureRefuses: member refusals, each with its line.
 func TestExtractFixtureRefuses(t *testing.T) {
 	const void = "public void m(string a)"
@@ -249,6 +262,7 @@ func TestExtractFixtureRefuses(t *testing.T) {
 	const producer = "an attribute that makes test cases the reader cannot see"
 	const other = "an attribute on a test case method is not read"
 	const setup = "a setup method that is not public, parameterless and empty"
+	const assign = "an assignment inside an argument list is not read"
 	checkRefusals(t, []refusalCase{
 		{"rows with no method", "public class F\n{\n    [TestCase(\"a\")]\n}\n", "line 4: attributes with no member after them"},
 		{"rows at the end of the file", `[TestCase("a")]`, "line 1: attributes with no member after them"},
@@ -326,6 +340,11 @@ func TestExtractFixtureRefuses(t *testing.T) {
 		{"a property", "using NUnit.Framework;\npublic class F\n{\n    public int P { get; set; }\n}\n", "line 4: " + shape},
 		{"an indexer", "using NUnit.Framework;\npublic class F\n{\n    public string this[int i] => \"\";\n}\n", "line 4: " + shape},
 		{"a constant", "using NUnit.Framework;\npublic class F\n{\n    const int Max = 3;\n}\n", "line 4: " + shape},
+		{"an assignment inside the parser call", methodFile(testMember{attrs: `[TestCase("a")]`, head: void, body: "{ string t; Parse(t = a); }\n    private void Parse(string s) { }"}), "line 5: " + assign},
+		{"a compound assignment inside a call", methodFile(testMember{attrs: `[TestCase("a")]`, head: void, body: "{ string t = a; Parse(t += a); }\n    private void Parse(string s) { }"}), "line 5: " + assign},
+		{"an increment inside a call", methodFile(testMember{attrs: `[TestCase("a")]`, head: void, body: "{ int n = 0; Count(n++); }\n    private void Count(int c) { }"}), "line 5: " + assign},
+		{"a shift assignment inside a call", methodFile(testMember{attrs: `[TestCase("a")]`, head: void, body: "{ int n = 1; Count(n <<= 1); }\n    private void Count(int c) { }"}), "line 5: " + assign},
+		{"a named argument", methodFile(testMember{attrs: `[TestCase("a")]`, head: void, body: "{ Parse(s: a); }\n    private void Parse(string s) { }"}), "line 5: a named argument is not read"},
 		{"a setup with a body", methodFile(testMember{attrs: `[SetUp]`, head: "public void S()", body: "{ System.Console.WriteLine(); }"}), "line 4: " + setup},
 		{"a teardown with a body", methodFile(testMember{attrs: `[TearDown]`, head: "public void T()", body: "{ System.Console.WriteLine(); }"}), "line 4: " + setup},
 		{"a one-time setup with parameters", methodFile(testMember{attrs: `[OneTimeSetUp]`, head: "public void S(int a)"}), "line 4: " + setup},

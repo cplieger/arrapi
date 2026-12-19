@@ -26,9 +26,11 @@ import (
 // Kind reads as nothing. It reads the name as given, at most
 // releasename.MaxNameLen bytes of it: a caller holding a path passes its
 // base name. The source is a raw HD token's; else the last label of the
-// source pattern, read as Remux beside a remux token when it is BluRay; else,
-// in order, a remux token, the anime patterns, a "bluray" resolution token
-// and the first label of the other source pattern.
+// source pattern; else, in order, BluRay for a remux token spelled with BD or
+// UHD, the anime patterns, a "bluray" resolution token and the first label of
+// the other source pattern. The resolution is the first height these spell:
+// the resolution pattern, then its UHD alternative, the anime spellings, the
+// dimensions, the "bluray" spellings.
 func Parse(name string, k releasename.Kind) releasename.Parsed {
 	var t *kindTables
 	switch k {
@@ -44,7 +46,10 @@ func Parse(name string, k releasename.Kind) releasename.Parsed {
 	// parser does; the group reads the name as written, since upstream's
 	// group lists spell underscores (Koten_Gars).
 	spaced := strings.TrimSpace(strings.ReplaceAll(name, "_", " "))
-	p := releasename.Parsed{Source: t.source(spaced), Group: t.group(name)}
+	p := releasename.Parsed{
+		Source: t.source(spaced), Group: t.group(name), Resolution: t.resolution(spaced),
+		Revision: t.revision(spaced, name), Codec: t.codec(spaced), Remux: t.remux.MatchString(spaced),
+	}
 	for _, e := range tables().editions(spaced, groupStart(spaced, p.Group)) {
 		p.Cut |= table.CutOf(e)
 	}
@@ -83,11 +88,14 @@ type parseTables struct {
 type kindTables struct {
 	sourceAll, sourceOther, animeBluray, animeWebDL, remux, rawHD *netregex.Regexp
 	invalid, anime, exceptionExact, exception, extension          *netregex.Regexp
+	heightRe, heightAlt, codecRe, mpeg2                           *netregex.Regexp
+	version, proper, repack, real                                 *netregex.Regexp
 	release                                                       *groupPort
 	clean, website, torrent                                       table.Replacer
 	sourceAt, otherAt                                             []releasename.Source // by group index, SourceUnknown for a group that names none
 	extensions                                                    map[string]bool
 	formats                                                       []format
+	families                                                      []family
 	// exactFirst is the movie grammar's order: ExceptionReleaseGroupRegexExact
 	// before ExceptionReleaseGroupRegex; the episode grammar asks them the
 	// other way round.
@@ -99,6 +107,12 @@ type kindTables struct {
 type format struct {
 	label string
 	specs []spec
+}
+
+// family is one codec family format: its title pattern alone.
+type family struct {
+	p     *netregex.Regexp
+	codec releasename.Codec
 }
 
 type spec struct {
@@ -132,6 +146,8 @@ func newKindTables(byID map[string]*table.Symbol, k releasename.Kind, exactFirst
 		exceptionExact: p("group/exception-exact"), exception: p("group/exception"),
 		clean: r("group/clean"), website: r("prefix/website"), torrent: r("suffix/torrent"),
 		extension: p("extension/pattern"), extensions: map[string]bool{}, exactFirst: exactFirst,
+		heightRe: p("resolution"), heightAlt: p("resolution-alt"), codecRe: p("codec"), mpeg2: p("mpeg2"),
+		version: p("version"), proper: p("proper"), repack: p("repack"), real: p("real"),
 	}
 	t.sourceAt = sourcesAt(t.sourceAll, byID["source/"+suffix].Groups)
 	t.otherAt = sourcesAt(t.sourceOther, byID["source-other/"+suffix].Groups)
@@ -140,7 +156,7 @@ func newKindTables(byID map[string]*table.Symbol, k releasename.Kind, exactFirst
 			t.extensions[ext] = true
 		}
 	}
-	t.formats = newFormats(k)
+	t.formats, t.families = newFormats(k)
 	return t
 }
 
@@ -178,7 +194,10 @@ func sourcesAt(re *netregex.Regexp, groups map[string]releasename.Source) []rele
 	return at
 }
 
-func newFormats(k releasename.Kind) []format {
+// newFormats compiles this kind's file of each format, else the other
+// kind's: the streaming formats, then the codec families, whose one title
+// spec is the family.
+func newFormats(k releasename.Kind) ([]format, []family) {
 	var ids []string
 	files := map[string]*table.Format{}
 	for i := range formatTable {
@@ -190,11 +209,21 @@ func newFormats(k releasename.Kind) []format {
 			files[f.ID] = f
 		}
 	}
-	out := make([]format, 0, len(ids))
+	var formats []format
+	var families []family
 	for _, id := range ids {
-		out = append(out, compileFormat(files[id]))
+		f := files[id]
+		if f.Codec == 0 {
+			formats = append(formats, compileFormat(f))
+			continue
+		}
+		re, err := f.Specs[0].Compile()
+		if len(f.Specs) != 1 || err != nil {
+			panic("upstream: codec family " + f.ID + " is not one compiling title spec")
+		}
+		families = append(families, family{p: re, codec: f.Codec})
 	}
-	return out
+	return formats, families
 }
 
 func compileFormat(f *table.Format) format {
@@ -236,27 +265,21 @@ func (t *parseTables) editions(s string, end int) []string {
 
 // source is upstream's ParseQualityName reduced to the source a name states:
 // the steps reading resolution, codec or extension only guess one, so they
-// leave SourceUnknown, and the MPEG2 and German remux patterns are not
-// imported. A remux token with a BluRay source is Remux at every size and
-// codec (upstream answers BluRay at 720p and below or with XviD), and raw HD
+// leave SourceUnknown, and the German remux pattern is not imported. Raw HD
 // is read before the movie grammar's unimported BR-DISK, which would make it
-// a disc.
+// a disc, and the joined BDRemux, which SourceRegex misses, states BluRay.
 func (t *kindTables) source(s string) releasename.Source {
 	if t.rawHD.MatchString(s) {
 		return releasename.RawHD
 	}
-	remux := t.remux.MatchString(s)
 	if all := t.sourceAll.FindAll(s, 0); len(all) > 0 {
-		switch src := groupSource(all[len(all)-1], t.sourceAt); {
-		case src == releasename.BluRay && remux:
-			return releasename.Remux
-		case src != releasename.SourceUnknown:
+		if src := groupSource(all[len(all)-1], t.sourceAt); src != releasename.SourceUnknown {
 			return src
 		}
 	}
 	switch {
-	case remux:
-		return releasename.Remux
+	case t.discRemux(s):
+		return releasename.BluRay
 	case t.animeBluray.MatchString(s):
 		return releasename.BluRay
 	case t.animeWebDL.MatchString(s):
@@ -376,4 +399,134 @@ func (sp *spec) satisfied(s, group string, src releasename.Source) bool {
 		return group != "" && sp.p.MatchString(group)
 	}
 	return sp.p.MatchString(s)
+}
+
+// discRemux reports a remux token spelled with BD or UHD (BDRemux, UHD-Remux).
+func (t *kindTables) discRemux(s string) bool {
+	m := t.remux.Find(s, 0)
+	if m == nil {
+		return false
+	}
+	r, _ := table.Group(t.remux, s, m, "remux")
+	r = strings.ToUpper(r)
+	return strings.HasPrefix(r, "BD") || strings.HasPrefix(r, "UHD")
+}
+
+// heights are the resolution pattern's groups by the height each stands for;
+// spelled are the spellings of a group that state their own height.
+var (
+	heights = map[string]releasename.Resolution{
+		"R360p": releasename.R360p, "R480p": releasename.R480p, "R540p": releasename.R540p, "R576p": releasename.R576p,
+		"R720p": releasename.R720p, "R1080p": releasename.R1080p, "R2160p": releasename.R2160p,
+	}
+	spelled = map[string]releasename.Resolution{"960p": releasename.R960p, "1440p": releasename.R1440p}
+	// The fallback arms' spellings, each in its arm's order.
+	animeHeights = []releasename.Resolution{releasename.R480p, releasename.R1080p, releasename.R2160p, releasename.R720p}
+	dimensions   = []struct {
+		text string
+		h    releasename.Resolution
+	}{{"848x480", releasename.R480p}, {"640x480", releasename.R480p}, {"1280x720", releasename.R720p}, {"1920x1080", releasename.R1080p}, {"3840x2160", releasename.R2160p}}
+	blurayHeights = []releasename.Resolution{releasename.R720p, releasename.R1080p, releasename.R2160p}
+)
+
+// resolution is the height s spells, by upstream's arms that read it from the
+// name, each read on its own rather than behind upstream's source branches,
+// which assemble a quality from defaults.
+func (t *kindTables) resolution(s string) releasename.Resolution {
+	if m := t.heightRe.Find(s, 0); m != nil {
+		for name, h := range heights {
+			if g, ok := table.Group(t.heightRe, s, m, name); ok {
+				if own, ok := spelled[strings.ToLower(g)]; ok {
+					return own
+				}
+				return h
+			}
+		}
+	}
+	if t.heightAlt.MatchString(s) {
+		return releasename.R2160p
+	}
+	lower := strings.ToLower(s)
+	if t.animeBluray.MatchString(s) || t.animeWebDL.MatchString(s) {
+		for _, h := range animeHeights {
+			if spells(lower, strconv.Itoa(int(h))+"p", false) {
+				return h
+			}
+		}
+	}
+	for _, d := range dimensions {
+		if spells(lower, d.text, true) {
+			return d.h
+		}
+	}
+	for _, h := range blurayHeights {
+		if spells(lower, "bluray"+strconv.Itoa(int(h))+"p", false) {
+			return h
+		}
+	}
+	return 0
+}
+
+// spells reports whether s holds tok, optionally followed by a p, with no
+// ASCII digit before or after.
+func spells(s, tok string, p bool) bool {
+	for i := 0; ; {
+		j := strings.Index(s[i:], tok)
+		if j < 0 {
+			return false
+		}
+		start, end := i+j, i+j+len(tok)
+		if p && end < len(s) && s[end] == 'p' {
+			end++
+		}
+		if (start == 0 || !isDigit(s[start-1])) && (end == len(s) || !isDigit(s[end])) {
+			return true
+		}
+		i = start + 1
+	}
+}
+
+func isDigit(b byte) bool { return b >= '0' && b <= '9' }
+
+// revision reads the revision tokens: the version pattern's first match, a
+// version upstream reads only in an ASCII digit (Convert.ToInt32 throws on
+// another), and REAL on the name as given, as upstream counts it.
+func (t *kindTables) revision(s, name string) releasename.Revision {
+	var r releasename.Revision
+	if m := t.version.Find(s, 0); m != nil {
+		if v, _ := table.Group(t.version, s, m, "version"); len(v) == 1 && isDigit(v[0]) {
+			r.Version, r.HasVersion = v[0]-'0', true
+		}
+	}
+	r.Proper, r.Repack = t.proper.MatchString(s), t.repack.MatchString(s)
+	r.Real = uint8(min(len(t.real.FindAll(name, 0)), 255))
+	return r
+}
+
+// codecGroups are the codec pattern's groups by the family each names.
+var codecGroups = map[string]releasename.Codec{
+	"x264": releasename.CodecH264, "h264": releasename.CodecH264,
+	"xvidhd": releasename.CodecXviD, "xvid": releasename.CodecXviD, "divx": releasename.CodecDivX,
+}
+
+// codec is every family s names: the codec pattern's groups over all its
+// matches, the MPEG-2 pattern and the codec family formats.
+func (t *kindTables) codec(s string) releasename.Codec {
+	var c releasename.Codec
+	for _, m := range t.codecRe.FindAll(s, 0) {
+		for name, bit := range codecGroups {
+			if _, ok := table.Group(t.codecRe, s, m, name); ok {
+				c |= bit
+			}
+		}
+	}
+	if t.mpeg2.MatchString(s) {
+		c |= releasename.CodecMPEG2
+	}
+	for i := range t.families {
+		if t.families[i].p.MatchString(s) {
+			c |= t.families[i].codec
+		}
+	}
+	return c
 }

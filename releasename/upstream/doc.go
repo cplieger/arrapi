@@ -3,8 +3,9 @@
 
 // Package upstream reads a release or subtitle name into a
 // releasename.Parsed with Sonarr's episode grammar or Radarr's movie
-// grammar: their source, release-group and edition patterns and TRaSH-Guides'
-// streaming custom formats, imported as published into patterns_gen.go by
+// grammar: their source, resolution, revision, codec, release-group and
+// edition patterns and TRaSH-Guides' streaming and codec custom formats,
+// imported as published into patterns_gen.go by
 // the release-patterns generator and run by netregex with .NET's match
 // semantics.
 //

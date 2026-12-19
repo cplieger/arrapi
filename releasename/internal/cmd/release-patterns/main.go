@@ -19,6 +19,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -26,6 +27,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -205,14 +207,28 @@ type symbolDecl struct {
 type formatDecl struct {
 	Files map[string]formatFile `json:"files"`
 	ID    string                `json:"id"`
-	Label string                `json:"label"`
+	Label string                `json:"label,omitempty"`
+	// Codec, a releasename.Codec constant, makes the row a codec family
+	// instead of a streaming format with a Label.
+	Codec string `json:"codec,omitempty"`
 }
 
-// formatFile is one upstream's file of a custom format.
+// formatFile is one upstream's file of a custom format. A codec family's
+// file names the one spec it reads (Family) and records every other spec's
+// role (Policy), which is checked and never read.
 type formatFile struct {
-	Path    string   `json:"path"`
-	TrashID string   `json:"trash_id"`
-	Specs   []string `json:"specs"`
+	Path    string       `json:"path"`
+	TrashID string       `json:"trash_id"`
+	Family  string       `json:"family,omitempty"`
+	Specs   []string     `json:"specs"`
+	Policy  []policySpec `json:"policy,omitempty"`
+}
+
+// policySpec is a codec family file's spec that is TRaSH's scoring policy.
+type policySpec struct {
+	Spec           string `json:"spec"`
+	Implementation string `json:"implementation"`
+	Negate         bool   `json:"negate"`
 }
 
 func loadManifest(name string) (*manifest, error) {
@@ -261,6 +277,9 @@ func (m *manifest) validateFormat(f *formatDecl, seen map[string]bool) error {
 		return fmt.Errorf("duplicate id %s", f.ID)
 	}
 	seen[f.ID] = true
+	if (f.Label == "") == (f.Codec == "") {
+		return fmt.Errorf("format %s: a label or a codec, exactly one", f.ID)
+	}
 	for upstream, file := range f.Files {
 		if err := checkRepoPath(file.Path); err != nil {
 			return fmt.Errorf("format %s: %w", f.ID, err)
@@ -268,6 +287,28 @@ func (m *manifest) validateFormat(f *formatDecl, seen map[string]bool) error {
 		if m.formatKind(upstream) == "" {
 			return fmt.Errorf("format %s has no source-enum/episode or source-enum/movie symbol from %q", f.ID, upstream)
 		}
+		if err := checkRoles(f, &file); err != nil {
+			return fmt.Errorf("format %s %s: %w", f.ID, upstream, err)
+		}
+	}
+	return nil
+}
+
+// checkRoles holds a codec family's file to one family spec and a policy
+// role for every other spec, and a streaming format's file to neither.
+func checkRoles(f *formatDecl, file *formatFile) error {
+	if f.Codec == "" {
+		if file.Family != "" || len(file.Policy) > 0 {
+			return errors.New("a family or policy on a streaming format")
+		}
+		return nil
+	}
+	roles := []string{file.Family}
+	for _, p := range file.Policy {
+		roles = append(roles, p.Spec)
+	}
+	if file.Family == "" || !slices.Equal(slices.Sorted(slices.Values(roles)), slices.Sorted(slices.Values(file.Specs))) {
+		return errors.New("the family and policy specs must be the specs, once each")
 	}
 	return nil
 }

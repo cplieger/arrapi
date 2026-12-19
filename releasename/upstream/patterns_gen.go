@@ -57,6 +57,46 @@ var symbolTable = []table.Symbol{
 		Pattern: `\b(?<rawhd>RawHD|Raw[-_. ]HD)\b`,
 		Options: netregex.Options{IgnoreCase: true, IgnorePatternWhitespace: false},
 	},
+	// resolution/episode: Sonarr/Sonarr src/NzbDrone.Core/Parser/QualityParser.cs ResolutionRegex, as published
+	{ID: "resolution/episode",
+		Pattern: `\b(?:(?<R360p>360p)|(?<R480p>480p|480i|640x480|848x480)|(?<R540p>540p)|(?<R576p>576p)|(?<R720p>720p|1280x720|960p)|(?<R1080p>1080p|1920x1080|1440p|FHD|1080i|4kto1080p)|(?<R2160p>2160p|3840x2160|4k[-_. ](?:UHD|HEVC|BD|H26[56])|(?:UHD|HEVC|BD|H26[56])[-_. ]4k))\b`,
+		Options: netregex.Options{IgnoreCase: true, IgnorePatternWhitespace: false},
+	},
+	// resolution-alt/episode: Sonarr/Sonarr src/NzbDrone.Core/Parser/QualityParser.cs AlternativeResolutionRegex, as published
+	{ID: "resolution-alt/episode",
+		Pattern: `\b(?<R2160p>UHD)\b|(?<R2160p>\[4K\])`,
+		Options: netregex.Options{IgnoreCase: true, IgnorePatternWhitespace: false},
+	},
+	// codec/episode: Sonarr/Sonarr src/NzbDrone.Core/Parser/QualityParser.cs CodecRegex, as published
+	{ID: "codec/episode",
+		Pattern: `\b(?:(?<x264>x264)|(?<h264>h264)|(?<xvidhd>XvidHD)|(?<xvid>Xvid)|(?<divx>divx))\b`,
+		Options: netregex.Options{IgnoreCase: true, IgnorePatternWhitespace: false},
+	},
+	// mpeg2/episode: Sonarr/Sonarr src/NzbDrone.Core/Parser/QualityParser.cs MPEG2Regex, as published
+	{ID: "mpeg2/episode",
+		Pattern: `\b(?<mpeg2>MPEG[-_. ]?2)\b`,
+		Options: netregex.Options{IgnoreCase: false, IgnorePatternWhitespace: false},
+	},
+	// version/episode: Sonarr/Sonarr src/NzbDrone.Core/Parser/QualityParser.cs VersionRegex, as published
+	{ID: "version/episode",
+		Pattern: `\d[-._ ]?v(?<version>\d)[-._ ]|\[v(?<version>\d)\]|repack(?<version>\d)|rerip(?<version>\d)|(?:480|576|720|1080|2160)p[._ ]v(?<version>\d)`,
+		Options: netregex.Options{IgnoreCase: true, IgnorePatternWhitespace: false},
+	},
+	// proper/episode: Sonarr/Sonarr src/NzbDrone.Core/Parser/QualityParser.cs ProperRegex, as published
+	{ID: "proper/episode",
+		Pattern: `\b(?<proper>proper)\b`,
+		Options: netregex.Options{IgnoreCase: true, IgnorePatternWhitespace: false},
+	},
+	// repack/episode: Sonarr/Sonarr src/NzbDrone.Core/Parser/QualityParser.cs RepackRegex, as published
+	{ID: "repack/episode",
+		Pattern: `\b(?<repack>repack\d?|rerip\d?)\b`,
+		Options: netregex.Options{IgnoreCase: true, IgnorePatternWhitespace: false},
+	},
+	// real/episode: Sonarr/Sonarr src/NzbDrone.Core/Parser/QualityParser.cs RealRegex, as published
+	{ID: "real/episode",
+		Pattern: `\b(?<real>REAL)\b`,
+		Options: netregex.Options{IgnoreCase: false, IgnorePatternWhitespace: false},
+	},
 	// group/release/episode: Sonarr/Sonarr src/NzbDrone.Core/Parser/ReleaseGroupParser.cs ReleaseGroupRegex, override overrideReleaseGroupEpisode
 	{ID: "group/release/episode",
 		Ported: "e214f1607c89e59f5e6904a31e131265f2f9821160f7018f0810e8eaeb6d6698",
@@ -147,6 +187,46 @@ var symbolTable = []table.Symbol{
 		Pattern: `\b(?<rawhd>RawHD|Raw[-_. ]HD)\b`,
 		Options: netregex.Options{IgnoreCase: true, IgnorePatternWhitespace: false},
 	},
+	// resolution/movie: Radarr/Radarr src/NzbDrone.Core/Parser/QualityParser.cs ResolutionRegex, as published
+	{ID: "resolution/movie",
+		Pattern: `\b(?:(?<R360p>360p)|(?<R480p>480p|480i|640x480|848x480)|(?<R540p>540p)|(?<R576p>576p)|(?<R720p>720p|1280x720|960p)|(?<R1080p>1080p|1920x1080|1440p|FHD|1080i|4kto1080p)|(?<R2160p>2160p|3840x2160|4k[-_. ](?:UHD|HEVC|BD|H\.?26[56])|(?:UHD|HEVC|BD|H\.?26[56])[-_. ]4k))\b`,
+		Options: netregex.Options{IgnoreCase: true, IgnorePatternWhitespace: false},
+	},
+	// resolution-alt/movie: Radarr/Radarr src/NzbDrone.Core/Parser/QualityParser.cs AlternativeResolutionRegex, as published
+	{ID: "resolution-alt/movie",
+		Pattern: `\b(?<R2160p>UHD)\b|(?<R2160p>\[4K\])`,
+		Options: netregex.Options{IgnoreCase: true, IgnorePatternWhitespace: false},
+	},
+	// codec/movie: Radarr/Radarr src/NzbDrone.Core/Parser/QualityParser.cs CodecRegex, as published
+	{ID: "codec/movie",
+		Pattern: `\b(?:(?<x264>x264)|(?<h264>h264)|(?<xvidhd>XvidHD)|(?<xvid>X-?vid)|(?<divx>divx))\b`,
+		Options: netregex.Options{IgnoreCase: true, IgnorePatternWhitespace: false},
+	},
+	// mpeg2/movie: Radarr/Radarr src/NzbDrone.Core/Parser/QualityParser.cs MPEG2Regex, as published
+	{ID: "mpeg2/movie",
+		Pattern: `\b(?<mpeg2>MPEG[-_. ]?2)\b`,
+		Options: netregex.Options{IgnoreCase: false, IgnorePatternWhitespace: false},
+	},
+	// version/movie: Radarr/Radarr src/NzbDrone.Core/Parser/QualityParser.cs VersionRegex, as published
+	{ID: "version/movie",
+		Pattern: `\d[-._ ]?v(?<version>\d)[-._ ]|\[v(?<version>\d)\]|repack(?<version>\d)|rerip(?<version>\d)`,
+		Options: netregex.Options{IgnoreCase: true, IgnorePatternWhitespace: false},
+	},
+	// proper/movie: Radarr/Radarr src/NzbDrone.Core/Parser/QualityParser.cs ProperRegex, as published
+	{ID: "proper/movie",
+		Pattern: `\b(?<proper>proper)\b`,
+		Options: netregex.Options{IgnoreCase: true, IgnorePatternWhitespace: false},
+	},
+	// repack/movie: Radarr/Radarr src/NzbDrone.Core/Parser/QualityParser.cs RepackRegex, as published
+	{ID: "repack/movie",
+		Pattern: `\b(?<repack>repack\d?|rerip\d?)\b`,
+		Options: netregex.Options{IgnoreCase: true, IgnorePatternWhitespace: false},
+	},
+	// real/movie: Radarr/Radarr src/NzbDrone.Core/Parser/QualityParser.cs RealRegex, as published
+	{ID: "real/movie",
+		Pattern: `\b(?<real>REAL)\b`,
+		Options: netregex.Options{IgnoreCase: false, IgnorePatternWhitespace: false},
+	},
 	// group/release/movie: Radarr/Radarr src/NzbDrone.Core/Parser/ReleaseGroupParser.cs ReleaseGroupRegex, override overrideReleaseGroupMovie
 	{ID: "group/release/movie",
 		Ported: "645041b6944198d9d211c48c7a464ac8ba05c7b8b25db885c1c02e7ea783bda3",
@@ -213,6 +293,90 @@ var symbolTable = []table.Symbol{
 }
 
 var formatTable = []table.Format{
+	// codec/h264: TRaSH-Guides/Guides docs/json/radarr/cf/x264.json, trash_id 2899d84dc9372de3408e6d8cc18e9666
+	{ID: "codec/h264", Codec: releasename.CodecH264, Kind: releasename.Movie, Specs: []table.Spec{
+		// x|h264: as published
+		{Kind: "title", Negate: false, Required: true,
+			Pattern: `[xh][ ._-]?264|\bAVC(\b|\d)`,
+		},
+	}},
+	// codec/h264: TRaSH-Guides/Guides docs/json/sonarr/cf/x264.json, trash_id cddfb4e32db826151d97352b8e37c648
+	{ID: "codec/h264", Codec: releasename.CodecH264, Kind: releasename.Episode, Specs: []table.Spec{
+		// x|h264: as published
+		{Kind: "title", Negate: false, Required: true,
+			Pattern: `[xh][ ._-]?264|\bAVC(\b|\d)`,
+		},
+	}},
+	// codec/h265: TRaSH-Guides/Guides docs/json/radarr/cf/x265.json, trash_id 9170d55c319f4fe40da8711ba9d8050d
+	{ID: "codec/h265", Codec: releasename.CodecH265, Kind: releasename.Movie, Specs: []table.Spec{
+		// x|h265: as published
+		{Kind: "title", Negate: false, Required: true,
+			Pattern: `[xh][ ._-]?265|\bHEVC(\b|\d)`,
+		},
+	}},
+	// codec/h265: TRaSH-Guides/Guides docs/json/sonarr/cf/x265.json, trash_id c9eafd50846d299b862ca9bb6ea91950
+	{ID: "codec/h265", Codec: releasename.CodecH265, Kind: releasename.Episode, Specs: []table.Spec{
+		// x|h265: as published
+		{Kind: "title", Negate: false, Required: true,
+			Pattern: `[xh][ ._-]?265|\bHEVC(\b|\d)`,
+		},
+	}},
+	// codec/h266: TRaSH-Guides/Guides docs/json/radarr/cf/x266.json, trash_id 390455c22a9cac81a738f6cbad705c3c
+	{ID: "codec/h266", Codec: releasename.CodecH266, Kind: releasename.Movie, Specs: []table.Spec{
+		// x|h266: as published
+		{Kind: "title", Negate: false, Required: true,
+			Pattern: `[xh][ ._-]?266|\bVVC(\b|\d)`,
+		},
+	}},
+	// codec/h266: TRaSH-Guides/Guides docs/json/sonarr/cf/x266.json, trash_id 041d90b435ebd773271cea047a457a6a
+	{ID: "codec/h266", Codec: releasename.CodecH266, Kind: releasename.Episode, Specs: []table.Spec{
+		// x|h266: as published
+		{Kind: "title", Negate: false, Required: true,
+			Pattern: `[xh][ ._-]?266|\bVVC(\b|\d)`,
+		},
+	}},
+	// codec/av1: TRaSH-Guides/Guides docs/json/radarr/cf/av1.json, trash_id cae4ca30163749b891686f95532519bd
+	{ID: "codec/av1", Codec: releasename.CodecAV1, Kind: releasename.Movie, Specs: []table.Spec{
+		// AV1: as published
+		{Kind: "title", Negate: false, Required: true,
+			Pattern: `\bAV1\b`,
+		},
+	}},
+	// codec/av1: TRaSH-Guides/Guides docs/json/sonarr/cf/av1.json, trash_id 15a05bc7c1a36e2b57fd628f8977e2fc
+	{ID: "codec/av1", Codec: releasename.CodecAV1, Kind: releasename.Episode, Specs: []table.Spec{
+		// AV1: as published
+		{Kind: "title", Negate: false, Required: true,
+			Pattern: `\bAV1\b`,
+		},
+	}},
+	// codec/vc-1: TRaSH-Guides/Guides docs/json/radarr/cf/vc-1.json, trash_id 11cd1db7165d6a7ad9a83bc97b8b1060
+	{ID: "codec/vc-1", Codec: releasename.CodecVC1, Kind: releasename.Movie, Specs: []table.Spec{
+		// VC-1: as published
+		{Kind: "title", Negate: false, Required: true,
+			Pattern: `\bVC[-_. ]?1\b`,
+		},
+	}},
+	// codec/vc-1: TRaSH-Guides/Guides docs/json/sonarr/cf/vc-1.json, trash_id 7470a681e6205243983c4410ee4c920f
+	{ID: "codec/vc-1", Codec: releasename.CodecVC1, Kind: releasename.Episode, Specs: []table.Spec{
+		// VC-1: as published
+		{Kind: "title", Negate: false, Required: true,
+			Pattern: `\bVC[-_. ]?1\b`,
+		},
+	}},
+	// codec/mpeg2: TRaSH-Guides/Guides docs/json/radarr/cf/mpeg2.json, trash_id ff86c4326018682f817830ced463332b
+	{ID: "codec/mpeg2", Codec: releasename.CodecMPEG2, Kind: releasename.Movie, Specs: []table.Spec{
+		// MPEG2: as published
+		{Kind: "title", Negate: false, Required: true,
+			Pattern: "MPEG[-.]?2",
+		},
+	}},
+	// codec/mpeg2: TRaSH-Guides/Guides docs/json/sonarr/cf/mpeg2.json, trash_id 4aee45b0868229c4fbd8bad3e315f1d0
+	{ID: "codec/mpeg2", Codec: releasename.CodecMPEG2, Kind: releasename.Episode, Specs: []table.Spec{
+		// MPEG2: as published
+		{Kind: "title", Negate: false, Required: true,
+			Pattern: "MPEG[-.]?2",
+		},
+	}},
 	// streaming/4od: TRaSH-Guides/Guides docs/json/sonarr/cf/4od.json, trash_id bbcaf03147de0f73be2be4a9078dfa03
 	{ID: "streaming/4od", Label: "4OD", Kind: releasename.Episode, Specs: []table.Spec{
 		// 4OD: as published

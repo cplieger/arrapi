@@ -524,14 +524,28 @@ func objectArray(e []cslex.Token) ([]cslex.Token, bool) {
 // block moves past the { block at pos, returning the names it mentions:
 // dotted names rebuilt, and a member access after a call or an index kept
 // with its leading dot.
+// block reads a test method's body as the identifiers it names. The
+// projection keeps no operators, so inside parentheses (the parser call's
+// argument list included) an assignment or a named argument would read as the
+// variable passed: both are refused.
 func (f *fixtureReader) block() ([]string, error) {
 	open := f.next()
 	var out []string
+	parens := 0
 	for depth := 1; ; {
 		t := f.next()
+		i := f.pos - 1
 		switch {
 		case t.Kind == 0:
 			return nil, fail(open, "an unterminated block")
+		case t.Is(cslex.Punct, "("):
+			parens++
+		case t.Is(cslex.Punct, ")"):
+			parens--
+		case parens > 0 && writes(f.toks, i):
+			return nil, fail(t, "an assignment inside an argument list is not read")
+		case parens > 0 && namedArgument(f.toks, i):
+			return nil, fail(t, "a named argument is not read")
 		case t.Is(cslex.Punct, "{"):
 			depth++
 		case t.Is(cslex.Punct, "}"):
@@ -545,6 +559,37 @@ func (f *fixtureReader) block() ([]string, error) {
 			out = append(out, "."+dottedName(f.name(f.next())))
 		}
 	}
+}
+
+// writes reports whether toks[i] writes a variable: =, a compound
+// assignment (<<= and >>= included), ++ or --; ==, !=, <=, >= and => do not.
+func writes(toks []cslex.Token, i int) bool {
+	glued := func(a int) bool { return a >= 0 && a+1 < len(toks) && toks[a].End == toks[a+1].Start }
+	t := toks[i]
+	switch {
+	case cslex.Assignment(toks, i):
+		return true
+	case t.Is(cslex.Punct, "+") || t.Is(cslex.Punct, "-"):
+		return glued(i) && toks[i+1].Is(cslex.Punct, t.Text)
+	case !t.Is(cslex.Punct, "=") || !glued(i-1) || glued(i) && (toks[i+1].Is(cslex.Punct, "=") || toks[i+1].Is(cslex.Punct, ">")):
+		return false
+	}
+	if p := toks[i-1]; p.Is(cslex.Punct, "<") || p.Is(cslex.Punct, ">") {
+		return glued(i-2) && toks[i-2].Is(cslex.Punct, p.Text)
+	}
+	return toks[i-1].Kind == cslex.Punct && strings.Contains("+-*/%&|^?", toks[i-1].Text)
+}
+
+// namedArgument reports whether toks[i] is the colon of a named argument:
+// an identifier right after ( or , then a colon that is not ::.
+func namedArgument(toks []cslex.Token, i int) bool {
+	if !toks[i].Is(cslex.Punct, ":") || i < 2 || toks[i-1].Kind != cslex.Ident {
+		return false
+	}
+	if i+1 < len(toks) && toks[i+1].Is(cslex.Punct, ":") && toks[i].End == toks[i+1].Start {
+		return false
+	}
+	return toks[i-2].Is(cslex.Punct, "(") || toks[i-2].Is(cslex.Punct, ",")
 }
 
 func firstOr(toks []cslex.Token, or cslex.Token) cslex.Token {

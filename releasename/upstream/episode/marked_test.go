@@ -75,7 +75,7 @@ func markedNames(t *testing.T, spec tableSpec) []string {
 
 func compareMarked(t *testing.T, v *rules, donors []*regex, name string) {
 	t.Helper()
-	if _, refused := guard(name); refused {
+	if _, refused := Refuses(name); refused {
 		return
 	}
 	c := newClock(t.Context(), 0)
