@@ -119,8 +119,8 @@ type Parsed struct {
 	// Source is the name's source; upstream.Parse states which label wins when
 	// the name carries several.
 	Source Source
-	// Resolution is the height the name spells; upstream.Parse states which
-	// spellings count.
+	// Resolution is the height the name spells: a height the source, the
+	// codec or the file extension would imply is never read.
 	Resolution Resolution
 	// Cut is the cut tokens of every edition label in the name.
 	Cut Cut

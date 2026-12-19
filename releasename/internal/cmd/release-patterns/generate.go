@@ -302,9 +302,9 @@ func (g *generator) format(ctx context.Context, f *formatDecl) {
 	}
 }
 
-// formatSpecs reads a format file's specs into gf: every spec of a streaming
-// format, a codec family's one family spec. A spec is keyed by its position
-// among the specs emitted, which is where upstream's oracle finds it.
+// formatSpecs keys each spec by its position among the specs emitted, which
+// is where upstream's oracle finds it, so a policy spec before a codec
+// family's spec cannot shift the family's key.
 func (g *generator) formatSpecs(gf *genFormat, specs []cfSpec) bool {
 	ok := true
 	for i := range specs {

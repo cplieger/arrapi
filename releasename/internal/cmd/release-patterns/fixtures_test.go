@@ -246,6 +246,7 @@ func TestWrites(t *testing.T) {
 	for code, want := range map[string]bool{
 		"a = b": true, "a += b": true, "a ??= b": true, "a <<= b": true, "a >>= b": true, "a++": true, "a--": true,
 		"a == b": false, "a != b": false, "a <= b": false, "a >= b": false, "a => b": false, "a < b": false, "a + b": false, "= b": true, "== b": false,
+		`Check("+" == value)`: false, "Check(x is List<List<int>> == flag)": false,
 	} {
 		s, err := cslex.Lex([]byte(code))
 		if err != nil {
@@ -257,7 +258,8 @@ func TestWrites(t *testing.T) {
 		}
 		got := false
 		for i := range toks {
-			got = got || writes(toks, i)
+			w := writes(toks, i)
+			got = got || w
 		}
 		if got != want {
 			t.Errorf("%q: writes %t, want %t", code, got, want)

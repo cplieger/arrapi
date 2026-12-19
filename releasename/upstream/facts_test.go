@@ -88,6 +88,9 @@ func TestReadFacts(t *testing.T) {
 		{"Title.bd720", both, facts{Source: bluRay, Resolution: releasename.R720p}},
 		{"[BD].\uff141080p", both, facts{Source: bluRay}},
 		{"Title.Remux.BDRemux.1080p", both, facts{Source: bluRay, Resolution: releasename.R1080p, Remux: true}},
+		{"[Group] Show - 01 (1280x720p) [BD1080AF]", both, facts{Source: bluRay, Resolution: releasename.R720p}},
+		{"Title.BD2160", both, facts{Source: bluRay, Resolution: releasename.R2160p}},
+		{"Title.bd10800", both, facts{Source: bluRay}},
 
 		{"[Grp] Show - 01 (WEB DL1080p)", both, facts{Source: webDL, Resolution: releasename.R1080p}},
 		{"Show - 01v\u0663 [720p]", both, facts{Resolution: releasename.R720p}},
@@ -175,6 +178,44 @@ func TestHandMaps(t *testing.T) {
 			if m := tb.heightRe.Find(s, 0); m == nil || m[0] != 0 || m[1] != len(s) {
 				t.Errorf("kind %d: %s is no whole match of the resolution pattern", k, s)
 			}
+		}
+	}
+}
+
+// TestReadDetectionHeights: the height of each name the arrs' own tests say
+// is read from the name, and of each CAM name that spells one.
+func TestReadDetectionHeights(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		kind releasename.Kind
+		want releasename.Resolution
+	}{
+		{"Series - S01E01 - Title [HDTV-1080p]", releasename.Episode, releasename.R1080p},
+		{"Series.Title.S01E01.Bluray2160p", releasename.Episode, releasename.R2160p},
+		{"Series.Title.S01E01.848x480.Bluray", releasename.Episode, releasename.R480p},
+		{"Series.Title.S01E02.Chained.Heat.1080p.mkv", releasename.Episode, releasename.R1080p},
+		{"Series - S01E01 - Title.720p.avi", releasename.Episode, releasename.R720p},
+		{"Movie - 2018 [HDTV-1080p]", releasename.Movie, releasename.R1080p},
+		{"Movie.Title.S10E09.Eddie.Murphy.The.Honeydrippers.1080i.UPSCALE.HDTV.DD5.1.MPEG2-zebra", releasename.Movie, releasename.R1080p},
+		{"Movie.Title.2018.Bluray720p", releasename.Movie, releasename.R720p},
+		{"Movie.Title.2018.Bluray1080p", releasename.Movie, releasename.R1080p},
+		{"Movie.Title.2018.Bluray2160p", releasename.Movie, releasename.R2160p},
+		{"Movie.Title.2018.848x480.dvd", releasename.Movie, releasename.R480p},
+		{"Movie.Title.2018.848x480.Bluray", releasename.Movie, releasename.R480p},
+		{"Movie.Title.2018.1280x720.Bluray", releasename.Movie, releasename.R720p},
+		{"Movie.Title.2018.1920x1080.Bluray", releasename.Movie, releasename.R1080p},
+		{"Movie.Title.2018.848x480", releasename.Movie, releasename.R480p},
+		{"Movie.Title.2018.1280x720", releasename.Movie, releasename.R720p},
+		{"Movie.Title.2018.1920x1080", releasename.Movie, releasename.R1080p},
+		{"Movie.Name.S01E02.Chained.Heat.1080p.mkv", releasename.Movie, releasename.R1080p},
+		{"Movie Name - S01E01 - Title.720p.avi", releasename.Movie, releasename.R720p},
+		{"Movie Name (2022) 1080p HQCAM ENG x264 AAC - QRips", releasename.Movie, releasename.R1080p},
+		{"Movie Name (2018) 720p Hindi HQ CAMrip x264 AAC 1.4GB", releasename.Movie, releasename.R720p},
+		{"Movie Name (2022) New HDCAMRip 1080p [Love Rulz]", releasename.Movie, releasename.R1080p},
+		{"Movie.Name.2024.NEWCAM.1080p.HEVC.AC3.English-RypS", releasename.Movie, releasename.R1080p},
+	} {
+		if got := Parse(c.name, c.kind).Resolution; got != c.want {
+			t.Errorf("Parse(%q, %d).Resolution = %d, want %d", c.name, c.kind, got, c.want)
 		}
 	}
 }

@@ -440,7 +440,6 @@ func (t *kindTables) resolution(s string) releasename.Resolution {
 	return t.spelledHeight(s)
 }
 
-// patternHeight is the height of the resolution pattern's first match.
 func (t *kindTables) patternHeight(s string) releasename.Resolution {
 	m := t.heightRe.Find(s, 0)
 	if m == nil {
@@ -457,12 +456,11 @@ func (t *kindTables) patternHeight(s string) releasename.Resolution {
 	return 0
 }
 
-// spelledHeight is the first height the fallback arms' spellings read.
 func (t *kindTables) spelledHeight(s string) releasename.Resolution {
 	lower := strings.ToLower(s)
 	if t.animeBluray.MatchString(s) || t.animeWebDL.MatchString(s) {
 		for _, h := range animeHeights {
-			if n := strconv.Itoa(int(h)); spells(lower, n+"p", false) || h != releasename.R480p && spells(lower, "bd"+n, true) {
+			if n := strconv.Itoa(int(h)); spells(lower, n+"p", false) || h != releasename.R480p && token(lower, "bd"+n) {
 				return h
 			}
 		}
@@ -502,6 +500,30 @@ func spells(s, tok string, p bool) bool {
 }
 
 func isDigit(b byte) bool { return b >= '0' && b <= '9' }
+
+// token reports whether s holds tok, optionally followed by a p, with no
+// letter or digit of any script before or after: a bare bd1080 is a tag,
+// never the start of a checksum such as BD1080AF.
+func token(s, tok string) bool {
+	for i := 0; ; {
+		j := strings.Index(s[i:], tok)
+		if j < 0 {
+			return false
+		}
+		start, end := i+j, i+j+len(tok)
+		if end < len(s) && s[end] == 'p' {
+			end++
+		}
+		before, _ := utf8.DecodeLastRuneInString(s[:start])
+		after, _ := utf8.DecodeRuneInString(s[end:])
+		if !alnum(before) && !alnum(after) {
+			return true
+		}
+		i = start + 1
+	}
+}
+
+func alnum(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
 
 // revision reads the revision tokens: the version pattern's first match, a
 // version upstream reads only in an ASCII digit (Convert.ToInt32 throws on

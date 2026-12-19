@@ -108,6 +108,15 @@ func TestGenerateCodecFamilyAfterItsPolicy(t *testing.T) {
 	if _, ok := recorded["codec/wide episode 1"]; ok {
 		t.Error("upstream.json records a second spec of the codec row")
 	}
+	gen, err := os.ReadFile(rootPath(f.root, generated))
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := string(gen[strings.Index(string(gen), `{ID: "codec/wide"`):])
+	row = row[:strings.Index(row, "}},")]
+	if strings.Count(row, "{Kind:") != 1 || !strings.Contains(row, "wide265") {
+		t.Errorf("codec row %q: want exactly the family spec", row)
+	}
 }
 
 // TestGenerateRefusesCodecRows: each wrong codec row or Source condition is
@@ -125,6 +134,10 @@ func TestGenerateRefusesCodecRows(t *testing.T) {
 		{"neither", func(f *fixture) { delete(codecRow(f), "codec") }, "codec/wide: a label or a codec, exactly one"},
 		{"a family that is no spec", func(f *fixture) { codecFile(f)["family"] = "other" }, "the family and policy specs must be the specs, once each"},
 		{"a spec with no role", func(f *fixture) { delete(codecFile(f), "policy") }, "the family and policy specs must be the specs, once each"},
+		{"an empty policy name", func(f *fixture) {
+			codecFile(f)["policy"] = append(codecFile(f)["policy"].([]any), map[string]any{"spec": "", "implementation": "ReleaseTitleSpecification", "negate": false})
+			codecFile(f)["specs"] = []string{"", "Not Raw", "wide"}
+		}, "the family and policy specs must be the specs, once each"},
 		{"the family also a policy spec", func(f *fixture) {
 			codecFile(f)["policy"] = append(codecFile(f)["policy"].([]any), map[string]any{"spec": "wide", "implementation": "ReleaseTitleSpecification", "negate": false})
 			codecFile(f)["specs"] = []string{"Not Raw", "wide", "wide"}

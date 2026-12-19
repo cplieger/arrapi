@@ -569,7 +569,7 @@ func writes(toks []cslex.Token, i int) bool {
 		return true
 	case t.Is(cslex.Punct, "+") || t.Is(cslex.Punct, "-"):
 		return glued(i) && toks[i+1].Is(cslex.Punct, t.Text)
-	case !t.Is(cslex.Punct, "=") || i == 0:
+	case !t.Is(cslex.Punct, "=") || !glued(i-1):
 		return false
 	}
 	switch p := toks[i-1]; p.Text {
