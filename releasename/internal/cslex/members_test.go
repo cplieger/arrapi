@@ -117,25 +117,6 @@ func TestMembers(t *testing.T) {
 	}
 }
 
-// TestMembersNext: Next is the index of the first token after a member, or
-// of the first token of the body a namespace or type opens.
-func TestMembersNext(t *testing.T) {
-	// tokens: 0 class 1 C 2 { 3 int 4 [ 5 ] 6 A 7 = 8 { 9 1 10 } 11 ; 12 void 13 M 14 ( 15 ) 16 { 17 } 18 int 19 P
-	// 20 = 21 > 22 1 23 ; 24 int 25 Q 26 { 27 get 28 ; 29 } 30 = 31 2 32 ; 33 int 34 F 35 ; 36 }
-	code := codeOf(t, "class C { int[] A = { 1 }; void M() { } int P => 1; int Q { get; } = 2; int F; }")
-	ms, err := Members(code)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var next []int
-	for _, m := range ms {
-		next = append(next, m.Next)
-	}
-	if want := []int{3, 12, 18, 24, 33, 36}; !slices.Equal(next, want) {
-		t.Errorf("Next %v, want %v", next, want)
-	}
-}
-
 // TestMembersOpens: a namespace or type member names the path it opens, a
 // file-scoped namespace included; any other member opens none.
 func TestMembersOpens(t *testing.T) {

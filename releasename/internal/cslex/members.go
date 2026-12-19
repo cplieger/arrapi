@@ -8,15 +8,14 @@ import (
 
 // Member is one member of a C# file outside every method body. In the code
 // Members read, [Attrs:Head) are its attribute lists, [Head:End) its head,
-// End the token that ends the head (a {, a ;, or the = of an =>), and Next
-// the first token after the member, or the first of the body a namespace or
-// type opens. Owner is the dotted path of the namespaces and types that hold
-// it, "" for none: a type with type parameters carries their count (Box`1),
-// a file-local type is file:Name. Opens is the path of the namespace or type
-// the member opens, "" for any other member. Types counts the types in Owner.
+// and End the token that ends the head: a {, a ;, or the = of an =>. Owner
+// is the dotted path of the namespaces and types that hold it, "" for none:
+// a type with type parameters carries their count (Box`1), a file-local type
+// is file:Name. Opens is the path of the namespace or type the member opens,
+// "" for any other member. Types counts the types in Owner.
 type Member struct {
-	Owner, Opens                  string
-	Attrs, Head, End, Next, Types int
+	Owner, Opens            string
+	Attrs, Head, End, Types int
 }
 
 var (
@@ -73,17 +72,17 @@ func Members(code []Token) ([]Member, error) {
 		out = append(out, m)
 	}
 	if len(w.frames) > 1 {
-		return nil, w.fail(Token{Line: code[len(code)-1].Line}, "an unterminated block")
+		return nil, errorAt(Token{Line: code[len(code)-1].Line}, "an unterminated block")
 	}
 	return out, nil
 }
 
-func (w *walk) fail(t Token, what string) error { return &Error{Line: t.Line, What: what} }
+func errorAt(t Token, what string) error { return &Error{Line: t.Line, What: what} }
 
 // close moves past the } at pos and the ; that may follow it.
 func (w *walk) close(t Token) error {
 	if len(w.frames) == 1 {
-		return w.fail(t, "a } that closes no block")
+		return errorAt(t, "a } that closes no block")
 	}
 	w.frames, w.pos = w.frames[:len(w.frames)-1], w.pos+1
 	if w.pos < len(w.code) && w.code[w.pos].Is(Punct, ";") {
@@ -115,7 +114,7 @@ func (w *walk) member() (Member, error) {
 			depth--
 		}
 		if depth < 0 {
-			return m, w.fail(t, "a member's head closes more than it opens")
+			return m, errorAt(t, "a member's head closes more than it opens")
 		}
 	}
 	m.End = w.pos
@@ -128,9 +127,9 @@ func (w *walk) check(m Member) error {
 	head := w.code[m.Head:m.End]
 	if m.End == len(w.code) || w.code[m.End].Is(Punct, "}") {
 		if len(head) == 0 {
-			return w.fail(w.code[min(m.End, len(w.code)-1)], "attributes with no member after them")
+			return errorAt(w.code[min(m.End, len(w.code)-1)], "attributes with no member after them")
 		}
-		return w.fail(head[0], "a member with no end")
+		return errorAt(head[0], "a member with no end")
 	}
 	switch {
 	case m.Types > 0 || scopeKeyword(head) >= 0 || leading(head, "enum") || leading(head, "delegate"):
@@ -138,9 +137,9 @@ func (w *walk) check(m Member) error {
 	case w.code[m.End].Is(Punct, ";") && directive(head):
 		return nil
 	case len(head) == 0:
-		return w.fail(w.code[m.End], "a statement or member outside a type")
+		return errorAt(w.code[m.End], "a statement or member outside a type")
 	}
-	return w.fail(head[0], "a statement or member outside a type")
+	return errorAt(head[0], "a statement or member outside a type")
 }
 
 // directive reports whether head is a using directive: [global] using
@@ -212,15 +211,14 @@ func leading(head []Token, word string) bool {
 	return i < len(head) && head[i].Keyword(word)
 }
 
-// after moves past what follows m's head, or into the body it opens, and
-// sets m.Next.
+// after moves past what follows m's head, or into the body it opens.
 func (w *walk) after(m *Member) error {
 	head := w.code[m.Head:m.End]
 	scope := scopeKeyword(head)
 	switch end := w.code[m.End]; {
 	case scope >= 0 && head[scope].Keyword("namespace") && end.Is(Punct, ";"):
 		if len(w.frames) > 1 || w.frames[0].Owner != "" {
-			return w.fail(head[0], "a file-scoped namespace inside another namespace")
+			return errorAt(head[0], "a file-scoped namespace inside another namespace")
 		}
 		w.frames[0].Owner = scopeName(head, scope)
 		m.Opens = w.frames[0].Owner
@@ -238,7 +236,6 @@ func (w *walk) after(m *Member) error {
 			return err
 		}
 	}
-	m.Next = w.pos
 	return nil
 }
 
@@ -292,7 +289,7 @@ func (w *walk) skip(end string) error {
 			depth--
 		}
 	}
-	return w.fail(Token{Line: w.code[len(w.code)-1].Line}, "an unterminated "+map[string]string{"]": "attribute list", "}": "block", ";": "expression"}[end])
+	return errorAt(Token{Line: w.code[len(w.code)-1].Line}, "an unterminated "+map[string]string{"]": "attribute list", "}": "block", ";": "expression"}[end])
 }
 
 func opener(t Token) bool { return oneOf(t, "([{") }
