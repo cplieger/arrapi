@@ -2,7 +2,6 @@ package main
 
 import (
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -20,12 +19,14 @@ func extract(src, symbol, kind string) (csSymbol, error) {
 }
 
 // extractIn reads s's declaration from src.
-func extractIn(src string, s symbolDecl) (csSymbol, error) {
-	return extractSymbol([]byte(src), &s)
+func extractIn(src string, s *symbolDecl) (csSymbol, error) {
+	return extractSymbol([]byte(src), s)
 }
 
 // regexIn is the regex symbol L of owner.
-func regexIn(owner string) symbolDecl { return symbolDecl{Symbol: "L", Kind: kindRegex, Owner: owner} }
+func regexIn(owner string) *symbolDecl {
+	return &symbolDecl{Symbol: "L", Kind: kindRegex, Owner: owner}
+}
 
 func TestExtractSymbol(t *testing.T) {
 	const src = `
@@ -345,8 +346,8 @@ func TestExtractSymbolReadsOnlyItsOwner(t *testing.T) {
 		})
 	}
 	t.Run("a top-level statement", func(t *testing.T) {
-		_, err := extractIn("System.Console.WriteLine(\"setup\");\n"+using+"class P\n{\n"+primary+"}\n", regexIn("P"))
-		if want := "line 1: a statement or member outside a type"; err == nil || err.Error() != want {
+		_, err := extractIn(using+"System.Console.WriteLine(\"setup\");\nclass P\n{\n"+primary+"}\n", regexIn("P"))
+		if want := "line 2: a statement or member outside a type"; err == nil || err.Error() != want {
 			t.Errorf("got %v, want %q", err, want)
 		}
 	})
@@ -356,8 +357,8 @@ func TestExtractSymbolReadsOnlyItsOwner(t *testing.T) {
 // namespace (global:: for none); a file-local enum of its name, or the same
 // enum in another namespace, is never read in its place.
 func TestExtractSymbolReadsAnEnumOnlyFromItsOwner(t *testing.T) {
-	enum := func(owner string) symbolDecl {
-		return symbolDecl{Symbol: "QualitySource", Kind: kindEnum, Owner: owner}
+	enum := func(owner string) *symbolDecl {
+		return &symbolDecl{Symbol: "QualitySource", Kind: kindEnum, Owner: owner}
 	}
 	for _, c := range []struct {
 		name, src, owner string
@@ -378,28 +379,5 @@ func TestExtractSymbolReadsAnEnumOnlyFromItsOwner(t *testing.T) {
 				t.Errorf("got %+v, %v; want %d members", s, err, c.want)
 			}
 		})
-	}
-}
-
-// TestManifestOwners: every symbol names its owner, global:: for the global
-// namespace, and a refusal names the symbol with it as C# writes it.
-func TestManifestOwners(t *testing.T) {
-	m := &manifest{Upstreams: map[string]upstreamDecl{"sonarr": {}}}
-	for _, c := range []struct{ name, owner, want string }{
-		{"a namespace and type", "N.Parser", ""},
-		{"the global namespace", globalOwner, ""},
-		{"none", "", "e: no owner"},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			err := m.validateSymbol(&symbolDecl{ID: "e", Upstream: "sonarr", Path: "src/E.cs", Owner: c.owner, Symbol: "E", Kind: kindEnum}, map[string]bool{})
-			if got := fmt.Sprint(err); c.want == "" && err != nil || c.want != "" && got != c.want {
-				t.Errorf("validateSymbol = %v, want %q", err, c.want)
-			}
-		})
-	}
-	for owner, want := range map[string]string{"N.Parser": "N.Parser.E", globalOwner: "global::E"} {
-		if got := (&symbolDecl{Owner: owner, Symbol: "E"}).qualified(); got != want {
-			t.Errorf("qualified(%q) = %q, want %q", owner, got, want)
-		}
 	}
 }

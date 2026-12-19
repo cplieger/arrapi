@@ -85,14 +85,18 @@ func TestMembers(t *testing.T) {
 		{"attribute lists stay out of the head", "using NUnit.Framework;\n[assembly: Parallelizable]\nnamespace N { [TestFixture] class C { [Test, Category(\"a\")] void M() { } } }", []member{
 			{"", "using NUnit . Framework", 0}, {"", "namespace N", 0}, {"N", "class C", 0}, {"N.C", "void M ( )", 1},
 		}},
-		{"using directives and a delegate outside every type", "global using global::System.Text;\nusing System;\nusing static System.Math;\nusing static G<int>;\nusing R = System.Text.RegularExpressions.Regex;\ndelegate int D(int x);\nclass G<T> { }", []member{
+		{"using directives and a delegate outside every type", "global using global::System.Text;\nusing System;\nusing static System.Math;\nusing static G<int>;\nusing static N.Outer<int>.Inner;\nusing R = System.Text.RegularExpressions.Regex;\ndelegate int D(int x);\nclass G<T> { }\nnamespace N { class Outer<T> { public class Inner { } } }", []member{
 			{"", "global using global : : System . Text", 0},
 			{"", "using System", 0},
 			{"", "using static System . Math", 0},
 			{"", "using static G < int >", 0},
+			{"", "using static N . Outer < int > . Inner", 0},
 			{"", "using R = System . Text . RegularExpressions . Regex", 0},
 			{"", "delegate int D ( int x )", 0},
 			{"", "class G < T >", 0},
+			{"", "namespace N", 0},
+			{"N", "class Outer < T >", 0},
+			{"N.Outer`1", "public class Inner", 1},
 		}},
 		{"the semicolon after a type or enum body is part of it", "class C { };\nenum E { A };\nclass D { }\n", []member{
 			{"", "class C", 0}, {"", "enum E", 0}, {"", "class D", 0},
@@ -132,6 +136,29 @@ func TestMembersNext(t *testing.T) {
 	}
 }
 
+// TestMembersOpens: a namespace or type member names the path it opens, a
+// file-scoped namespace included; any other member opens none.
+func TestMembersOpens(t *testing.T) {
+	for src, want := range map[string][]string{
+		"namespace A.B { class C<T> { class D { } int F; } }": {"A.B", "A.B.C`1", "A.B.C`1.D", ""},
+		"namespace N;\npartial class C { }\nenum E { X }":     {"N", "N.C", ""},
+	} {
+		t.Run(src, func(t *testing.T) {
+			ms, err := Members(codeOf(t, src))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, m := range ms {
+				got = append(got, m.Opens)
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("Opens %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 // TestMembersRefuses: a file the walk cannot read whole is refused at a
 // line, with fixed words.
 func TestMembersRefuses(t *testing.T) {
@@ -151,6 +178,7 @@ func TestMembersRefuses(t *testing.T) {
 		{"a using statement", "using (var s = new System.IO.MemoryStream()) { }\nclass C { }", "line 1: a statement or member outside a type"},
 		{"a using declaration", "using var s = new System.IO.MemoryStream();\nclass C { }", "line 1: a statement or member outside a type"},
 		{"a using declaration of a qualified type", "using System.IO.MemoryStream stream = new();\nclass C { }", "line 1: a statement or member outside a type"},
+		{"a using declaration of a generic type", "using Box<int> x = new Box<int>() as Box<int>;\nclass Box<T> : System.IDisposable { public void Dispose() { } }", "line 1: a statement or member outside a type"},
 		{"a using declaration of a global-qualified type", "using global::System.IO.MemoryStream stream = new();\nclass C { }", "line 1: a statement or member outside a type"},
 	} {
 		t.Run(c.name, func(t *testing.T) {

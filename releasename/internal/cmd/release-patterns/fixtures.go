@@ -74,7 +74,7 @@ func extractFixture(src []byte) ([]fixtureMethod, error) {
 	if err != nil {
 		return nil, err
 	}
-	f := &fixtureReader{toks: toks, src: src, fields: map[field][]int{}, members: members}
+	f := &fixtureReader{toks: toks, src: src, fields: map[field][]int{}, partial: map[string]bool{}, members: members}
 	for _, m := range members {
 		if err := f.member(m); err != nil {
 			return nil, err
@@ -92,6 +92,7 @@ type fixtureReader struct {
 	out     []fixtureMethod
 	sources []source
 	members []cslex.Member
+	partial map[string]bool // the paths of partial types, whose other parts other files may hold
 	tokReader
 }
 
@@ -138,6 +139,9 @@ func (f *fixtureReader) member(m cslex.Member) error {
 		return err
 	}
 	head := f.toks[m.Head:m.End]
+	if m.Opens != "" && slices.ContainsFunc(head, func(t cslex.Token) bool { return t.Keyword("partial") }) {
+		f.partial[m.Opens] = true
+	}
 	f.pos = m.End
 	switch {
 	case len(a.cases) > 0 || len(a.sources) > 0:
@@ -246,14 +250,18 @@ func (f *fixtureReader) resolve() error {
 // element is the row's one argument, and a nested new in an element is
 // refused. The rows are the literal initializer's, so a source the file
 // names anywhere but in its declaration and attribute lists is refused, a
-// same-named field of another type included. A trailing comma is read at
-// both levels.
+// same-named field of another type included, and so is a source of a
+// partial type, whose other parts the file may not hold. A trailing comma is
+// read at both levels.
 func (f *fixtureReader) sourceRows(src source) ([][]json.RawMessage, error) {
 	at := f.fields[field{name: src.name.Text, scope: src.scope}]
 	if len(at) != 1 {
 		return nil, fail(src.name, "a test case source that is not one static object[] field of its type")
 	}
-	if f.mentions(src.name.Text) != 1 {
+	switch {
+	case f.partial[src.scope]:
+		return nil, fail(src.name, "a test case source of a partial type")
+	case f.mentions(src.name.Text) != 1:
 		return nil, fail(src.name, "a test case source named outside its declaration and attributes")
 	}
 	f.pos = at[0] + 1
@@ -291,8 +299,8 @@ func constructs(toks []cslex.Token) bool {
 }
 
 // mentions counts the file's mentions of name outside attribute lists: each
-// identifier name, and each interpolated string that holds it, since a hole
-// is code the tokens do not show.
+// identifier name, and each interpolated string that holds it or a Unicode
+// escape, since a hole is code the tokens do not show.
 func (f *fixtureReader) mentions(name string) int {
 	inAttrs := make([]bool, len(f.toks))
 	for _, m := range f.members {
@@ -302,7 +310,7 @@ func (f *fixtureReader) mentions(name string) int {
 	}
 	n := 0
 	for i, t := range f.toks {
-		if !inAttrs[i] && (t.Is(cslex.Ident, name) || t.Kind == cslex.Interp && holdsWord(t.Text, name)) {
+		if !inAttrs[i] && (t.Is(cslex.Ident, name) || t.Kind == cslex.Interp && (holdsWord(t.Text, name) || strings.Contains(t.Text, `\u`) || strings.Contains(t.Text, `\U`))) {
 			n++
 		}
 	}

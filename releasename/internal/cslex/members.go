@@ -12,9 +12,10 @@ import (
 // the first token after the member, or the first of the body a namespace or
 // type opens. Owner is the dotted path of the namespaces and types that hold
 // it, "" for none: a type with type parameters carries their count (Box`1),
-// a file-local type is file:Name. Types counts the types in that path.
+// a file-local type is file:Name. Opens is the path of the namespace or type
+// the member opens, "" for any other member. Types counts the types in Owner.
 type Member struct {
-	Owner                         string
+	Owner, Opens                  string
 	Attrs, Head, End, Next, Types int
 }
 
@@ -144,7 +145,7 @@ func (w *walk) check(m Member) error {
 
 // directive reports whether head is a using directive: [global] using
 // [static | unsafe], then an alias (a name and an assignment) or one
-// qualified name with optional type arguments that ends the head.
+// qualified name that ends the head.
 func directive(head []Token) bool {
 	i := 0
 	if len(head) > 0 && head[0].Keyword("global") {
@@ -160,18 +161,46 @@ func directive(head []Token) bool {
 	if i+1 < len(head) && head[i].Kind == Ident && Assignment(head, i+1) {
 		return true
 	}
-	for i < len(head) && head[i].Kind == Ident {
+	return qualifiedName(head, i) == len(head)
+}
+
+// qualifiedName is the index after the name at i: identifiers joined by .
+// or ::, each with optional balanced type arguments; -1 when none is there.
+func qualifiedName(toks []Token, i int) int {
+	for i < len(toks) && toks[i].Kind == Ident {
 		i++
+		if i < len(toks) && toks[i].Is(Punct, "<") {
+			if i = typeArguments(toks, i); i < 0 {
+				return -1
+			}
+		}
 		switch {
-		case i+1 < len(head) && head[i].Is(Punct, ".") && head[i+1].Kind == Ident:
+		case i+1 < len(toks) && toks[i].Is(Punct, ".") && toks[i+1].Kind == Ident:
 			i++
-		case i+2 < len(head) && head[i].Is(Punct, ":") && head[i+1].Is(Punct, ":") && head[i+2].Kind == Ident:
+		case i+2 < len(toks) && toks[i].Is(Punct, ":") && toks[i+1].Is(Punct, ":") && toks[i+2].Kind == Ident:
 			i += 2
 		default:
-			return i == len(head) || head[i].Is(Punct, "<") && head[len(head)-1].Is(Punct, ">")
+			return i
 		}
 	}
-	return false
+	return -1
+}
+
+// typeArguments is the index after the > that closes the < at i, or -1.
+func typeArguments(toks []Token, i int) int {
+	depth := 0
+	for ; i < len(toks); i++ {
+		switch {
+		case toks[i].Is(Punct, "<"):
+			depth++
+		case toks[i].Is(Punct, ">"):
+			depth--
+			if depth == 0 {
+				return i + 1
+			}
+		}
+	}
+	return -1
 }
 
 // leading reports whether head opens with word after its modifiers.
@@ -194,6 +223,7 @@ func (w *walk) after(m *Member) error {
 			return w.fail(head[0], "a file-scoped namespace inside another namespace")
 		}
 		w.frames[0].Owner = scopeName(head, scope)
+		m.Opens = w.frames[0].Owner
 		w.pos = m.End + 1
 	case scope >= 0 && end.Is(Punct, "{"):
 		w.pos = m.End + 1
@@ -202,6 +232,7 @@ func (w *walk) after(m *Member) error {
 			inner.Types++
 		}
 		w.frames = append(w.frames, inner)
+		m.Opens = inner.Owner
 	default:
 		if err := w.rest(m); err != nil {
 			return err

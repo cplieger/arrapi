@@ -191,21 +191,17 @@ func TestExtractFixtureSources(t *testing.T) {
 	}
 }
 
-// TestExtractFixtureTypes: a source is read across the partial declarations
-// of its type, an index after a field's initializer is no member, and a
-// comparison in an argument is code.
+// TestExtractFixtureTypes: an index after a field's initializer is no
+// member, and a comparison in an argument is code.
 func TestExtractFixtureTypes(t *testing.T) {
-	const src = `public partial class F
+	const src = `public class F
 {
     [TestCaseSource("Cases")]
     [TestCase("b", Max == 3)]
     public void m(string a, bool b) { Parse(a); }
 
     private static readonly string Kept = new[] { "x" }[0];
-}
 
-public partial class F
-{
     static object[] Cases = { "a" };
 }
 `
@@ -283,6 +279,8 @@ func TestExtractFixtureRefuses(t *testing.T) {
 		{"a source read in code", "using NUnit.Framework;\npublic class F\n{\n    static object[] Cases = { \"old\" };\n    static int Count = Cases.Length;\n    [TestCaseSource(nameof(Cases))]\n    public void m(string a) { }\n}\n", "line 6: a test case source named outside its declaration and attributes"},
 		{"a same-named field of another type", "using NUnit.Framework;\npublic class F\n{\n    static object[] Cases = { \"a\" };\n    [TestCaseSource(nameof(Cases))]\n    public void m(string a) { }\n    public class Other { static object[] Cases = { \"other\" }; }\n}\n", "line 5: a test case source named outside its declaration and attributes"},
 		{"a same-named field of a type with type parameters", "using NUnit.Framework;\npublic class F\n{\n    static object[] Cases = { \"a\" };\n    [TestCaseSource(nameof(Cases))]\n    public void m(string a) { }\n}\npublic class F<T> { static object[] Cases = { \"other arity\" }; }\n", "line 5: a test case source named outside its declaration and attributes"},
+		{"a source of a partial type", "using NUnit.Framework;\npublic partial class F\n{\n    [TestCaseSource(\"Cases\")]\n    public void m(string a) { }\n}\npublic partial class F\n{\n    static object[] Cases = { \"a\" };\n}\n", "line 4: a test case source of a partial type"},
+		{"a source beside an interpolated string with a Unicode escape", "using NUnit.Framework;\npublic class F\n{\n    static object[] Cases = { \"old\" };\n    static string S = $\"{C\\u0061ses[0] = \"new\"}\";\n    [TestCaseSource(nameof(Cases))]\n    public void m(string a) { }\n}\n", "line 6: a test case source named outside its declaration and attributes"},
 		{"a nested new in a row's arguments", "using NUnit.Framework;\npublic class F\n{\n    static object[] Cases = { new object[] { new int[] { 1 } } };\n    [TestCaseSource(nameof(Cases))]\n    public void m(int[] a) { }\n}\n", "line 4: a test case source element that is not read"},
 		{"a source element that is not one literal", "public class F\n{\n    static object[] Cases = { new object[] { \"a\" + \"b\" } };\n    [TestCaseSource(\"Cases\")]\n    public void m(string a) { }\n}\n", "line 3: a test case argument is not one literal"},
 	}
