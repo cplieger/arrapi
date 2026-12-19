@@ -184,7 +184,7 @@ type licenseDecl struct {
 }
 
 // symbolDecl is one imported C# symbol. Owner is the dotted namespace and
-// type path that declares it. Groups maps a source pattern's named groups to
+// type path that declares it (global:: for the global namespace). Groups maps a source pattern's named groups to
 // Source names, Captures lists other groups the parser reads, and Members
 // maps an enum's members to the Sources they stand for.
 type symbolDecl struct {

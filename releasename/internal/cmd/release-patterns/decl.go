@@ -40,32 +40,32 @@ var declTypes = map[string][]string{
 	kindEnum:    {"enum"},
 }
 
-// extractSymbol reads the declaration of symbol in owner from a C# file.
-func extractSymbol(src []byte, symbol, kind, owner string) (csSymbol, error) {
-	s, err := cslex.Lex(src)
+// extractSymbol reads s's declaration from a C# file.
+func extractSymbol(src []byte, s *symbolDecl) (csSymbol, error) {
+	lexed, err := cslex.Lex(src)
 	if err != nil {
 		return csSymbol{}, err
 	}
-	toks, err := s.Code()
+	toks, err := lexed.Code()
 	if err != nil {
 		return csSymbol{}, err
 	}
-	sym, _, _, err := readDecl(toks, symbol, kind, owner)
+	sym, _, _, err := readDecl(toks, s)
 	return sym, err
 }
 
-// readDecl reads the declaration of symbol in owner, through its ; (an
-// enum's through its block and an optional ;), so nothing after it goes
-// unread; toks[first:next] is what it read, from the declared type on.
-func readDecl(toks []cslex.Token, symbol, kind, owner string) (sym csSymbol, first, next int, err error) {
-	d, err := findDecl(toks, symbol, kind, owner)
+// readDecl reads s's declaration through its ; (an enum's through its block
+// and an optional ;); toks[first:next] are the tokens it read, from the
+// declared type on.
+func readDecl(toks []cslex.Token, s *symbolDecl) (sym csSymbol, first, next int, err error) {
+	d, err := findDecl(toks, s)
 	if err != nil {
 		return csSymbol{}, 0, 0, err
 	}
 	r := &tokReader{toks: toks, pos: d.at}
-	switch kind {
+	switch s.Kind {
 	case kindRegex, kindReplace:
-		sym, err = r.regexDecl(kind, d.typ)
+		sym, err = r.regexDecl(s.Kind, d.typ)
 	case kindList:
 		sym, err = r.listDecl(d.typ)
 	default:
@@ -73,7 +73,7 @@ func readDecl(toks []cslex.Token, symbol, kind, owner string) (sym csSymbol, fir
 	}
 	switch {
 	case err != nil:
-	case kind != kindEnum:
+	case s.Kind != kindEnum:
 		err = r.expect(";")
 	case r.peek().Is(cslex.Punct, ";"):
 		r.pos++
@@ -85,6 +85,9 @@ func readDecl(toks []cslex.Token, symbol, kind, owner string) (sym csSymbol, fir
 }
 
 var errRenamed = errors.New("renamed or removed")
+
+// globalOwner is the manifest owner of a declaration in the global namespace.
+const globalOwner = "global::"
 
 // decl is where a declaration is: typ is its type's text, first the index
 // of the type's first token, at the index after its name, and end the index
@@ -98,14 +101,14 @@ type decl struct {
 // would give the name another meaning.
 var aliased = []string{"Regex", "RegexReplace", "RegexOptions", "HashSet", "Dictionary", "StringComparer"}
 
-// findDecl finds symbol's one declaration in owner, the dotted namespace and
-// type path that declares it: a member of exactly owner whose head names
-// symbol before its first assignment. None is "renamed or removed", so a
-// same-named member of any other type is never read in its place. The one
-// must have a type of kind right after its modifiers and a form the readers
-// read: a field initializer's = (an enum: its body).
-func findDecl(toks []cslex.Token, symbol, kind, owner string) (decl, error) {
-	found, err := candidates(toks, symbol, owner)
+// findDecl finds s's one declaration: a member whose owner path is s.Owner
+// (global:: for the global namespace) and whose head names s.Symbol before
+// its first assignment. None is "renamed or removed", so a same-named member
+// of any other path is never read in its place. The one must have a type of
+// s.Kind right after its modifiers and a form the readers read: a field
+// initializer's = (an enum: its body).
+func findDecl(toks []cslex.Token, s *symbolDecl) (decl, error) {
+	found, err := candidates(toks, s)
 	switch {
 	case err != nil:
 		return decl{}, err
@@ -118,7 +121,7 @@ func findDecl(toks []cslex.Token, symbol, kind, owner string) (decl, error) {
 	for d.first < d.at-1 && cslex.Modifier(toks[d.first]) {
 		d.first++
 	}
-	for _, typ := range declTypes[kind] {
+	for _, typ := range declTypes[s.Kind] {
 		words := strings.Fields(typ)
 		if text, ok := matchType(toks, d.first, words); ok && d.first+len(words) == d.at-1 {
 			d.typ = text
@@ -128,7 +131,7 @@ func findDecl(toks []cslex.Token, symbol, kind, owner string) (decl, error) {
 	switch {
 	case d.typ == "":
 		return decl{}, errRenamed
-	case kind == kindEnum:
+	case s.Kind == kindEnum:
 		form = d.at == d.end && toks[d.end].Is(cslex.Punct, "{")
 	default:
 		form = d.at < d.end && cslex.Assignment(toks, d.at)
@@ -154,13 +157,17 @@ func aliasHead(head []cslex.Token) bool {
 	return len(head) > 1 && slices.ContainsFunc(aliased, func(n string) bool { return head[0].Is(cslex.Ident, n) }) && cslex.Assignment(head, 1)
 }
 
-// candidates are the mentions of symbol in the heads of owner's members
+// candidates are the mentions of s.Symbol in the heads of s.Owner's members
 // before their first assignment; a using alias of a name the grammar reads
 // is refused anywhere in the file.
-func candidates(toks []cslex.Token, symbol, owner string) ([]decl, error) {
+func candidates(toks []cslex.Token, s *symbolDecl) ([]decl, error) {
 	members, err := cslex.Members(toks)
 	if err != nil {
 		return nil, err
+	}
+	owner := s.Owner
+	if owner == globalOwner {
+		owner = ""
 	}
 	var found []decl
 	for _, m := range members {
@@ -172,7 +179,7 @@ func candidates(toks []cslex.Token, symbol, owner string) ([]decl, error) {
 			continue
 		}
 		for i, t := range head[:assignAt(head, toks[m.Head:])] {
-			if t.Is(cslex.Ident, symbol) {
+			if t.Is(cslex.Ident, s.Symbol) {
 				found = append(found, decl{first: m.Head, at: m.Head + i + 1, end: m.End})
 			}
 		}

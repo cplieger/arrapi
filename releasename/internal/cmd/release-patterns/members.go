@@ -78,8 +78,8 @@ func parameterList(head, code []cslex.Token) int {
 	for start < len(head) && cslex.Modifier(head[start]) {
 		start++
 	}
-	depth := 0
-	for i := start; i < assignAt(head, code); i++ {
+	depth, end := 0, assignAt(head, code)
+	for i := start; i < end; i++ {
 		switch t := head[i]; {
 		case depth == 0 && t.Is(cslex.Punct, "(") && i > start && (head[i-1].Is(cslex.Punct, ">") || head[i-1].Kind == cslex.Ident):
 			return i

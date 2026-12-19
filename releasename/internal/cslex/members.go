@@ -6,16 +6,13 @@ import (
 	"strings"
 )
 
-// Member is one member of a C# file outside every method body: a using
-// directive, a namespace, a type, an enum, a delegate, a field, a method, a
-// property, an indexer, an event or an operator. In the code Members read,
-// [Attrs:Head) are its attribute lists, [Head:End) its head, and End the
-// token that ends the head: a {, a ;, or the = of an =>. Next is the first
-// token after the member: past its ;, its block, its initializer to its ;,
-// or its => expression to its ;, or, for a namespace or type, the first
-// token of its body. Owner is the dotted path of the namespaces and types
-// that hold the member, "" for none; a type with type parameters carries
-// their count (Box`1). Types counts the types in that path.
+// Member is one member of a C# file outside every method body. In the code
+// Members read, [Attrs:Head) are its attribute lists, [Head:End) its head,
+// End the token that ends the head (a {, a ;, or the = of an =>), and Next
+// the first token after the member, or the first of the body a namespace or
+// type opens. Owner is the dotted path of the namespaces and types that hold
+// it, "" for none: a type with type parameters carries their count (Box`1),
+// a file-local type is file:Name. Types counts the types in that path.
 type Member struct {
 	Owner                         string
 	Attrs, Head, End, Next, Types int
@@ -44,105 +41,59 @@ func Assignment(code []Token, i int) bool {
 	return i+1 == len(code) || code[i+1].Start != t.End || !code[i+1].Is(Punct, "=") && !code[i+1].Is(Punct, ">")
 }
 
+type walk struct {
+	code   []Token
+	frames []Member // the namespaces and types open at pos, the file first
+	pos    int
+}
+
 // Members reads code's members in source order. It refuses a block that does
-// not close, a } that closes none, a head that runs to a } or to the end of
-// the file, and a member outside every type other than a using directive, a
+// not close, a } that closes none, a member that runs to a } or to the end
+// of the file, and anything outside every type but a using directive, a
 // namespace, a type, an enum or a delegate. A file-scoped namespace owns
-// every member after it.
+// every member after it; the ; that may follow a type's body is part of it.
 func Members(code []Token) ([]Member, error) {
-	w := &walk{code: code}
-	frames := []Member{{}}
+	w := &walk{code: code, frames: []Member{{}}}
 	var out []Member
 	for w.pos < len(code) {
-		in := frames[len(frames)-1]
 		if t := code[w.pos]; t.Is(Punct, "}") {
-			if len(frames) == 1 {
-				return nil, w.fail(t, "a } that closes no block")
+			if err := w.close(t); err != nil {
+				return nil, err
 			}
-			frames, w.pos = frames[:len(frames)-1], w.pos+1
 			continue
 		}
-		m, err := w.member(in)
+		m, err := w.member()
+		if err == nil {
+			err = w.after(&m)
+		}
 		if err != nil {
 			return nil, err
 		}
-		head := code[m.Head:m.End]
-		scope := scopeKeyword(head)
-		if err := w.check(m, head, scope); err != nil {
-			return nil, err
-		}
-		switch end := code[m.End]; {
-		case scope >= 0 && head[scope].Keyword("namespace") && end.Is(Punct, ";"):
-			if len(frames) > 1 || frames[0].Owner != "" {
-				return nil, w.fail(head[0], "a file-scoped namespace inside another namespace")
-			}
-			frames[0].Owner = scopeName(head, scope)
-			w.pos = m.End + 1
-		case scope >= 0 && end.Is(Punct, "{"):
-			w.pos = m.End + 1
-			inner := Member{Owner: qualify(in.Owner, scopeName(head, scope)), Types: in.Types}
-			if !head[scope].Keyword("namespace") {
-				inner.Types++
-			}
-			frames = append(frames, inner)
-		default:
-			if err := w.rest(m.End, assigns(head, code[m.Head:])); err != nil {
-				return nil, err
-			}
-		}
-		m.Next = w.pos
 		out = append(out, m)
 	}
-	if len(frames) > 1 {
+	if len(w.frames) > 1 {
 		return nil, w.fail(Token{Line: code[len(code)-1].Line}, "an unterminated block")
 	}
 	return out, nil
 }
 
-// check refuses a member that runs to a } or to the end of the file, and a
-// member outside every type that holds no members of its own.
-func (w *walk) check(m Member, head []Token, scope int) error {
-	if m.End == len(w.code) || w.code[m.End].Is(Punct, "}") {
-		if len(head) == 0 {
-			return w.fail(w.code[min(m.End, len(w.code)-1)], "attributes with no member after them")
-		}
-		return w.fail(head[0], "a member with no end")
-	}
-	if m.Types > 0 || len(head) == 0 || scope >= 0 || leading(head, "using") || leading(head, "enum") || leading(head, "delegate") {
-		return nil
-	}
-	return w.fail(head[0], "a statement or member outside a type")
-}
-
-// leading reports whether head opens with word, after global for a using
-// directive and after the modifiers otherwise.
-func leading(head []Token, word string) bool {
-	i := 0
-	if word == "using" && len(head) > 0 && head[0].Keyword("global") {
-		i = 1
-	}
-	for word != "using" && i < len(head) && Modifier(head[i]) {
-		i++
-	}
-	return i < len(head) && head[i].Keyword(word)
-}
-
-func qualify(owner, name string) string {
-	if owner == "" {
-		return name
-	}
-	return owner + "." + name
-}
-
-type walk struct {
-	code []Token
-	pos  int
-}
-
 func (w *walk) fail(t Token, what string) error { return &Error{Line: t.Line, What: what} }
 
+// close moves past the } at pos and the ; that may follow it.
+func (w *walk) close(t Token) error {
+	if len(w.frames) == 1 {
+		return w.fail(t, "a } that closes no block")
+	}
+	w.frames, w.pos = w.frames[:len(w.frames)-1], w.pos+1
+	if w.pos < len(w.code) && w.code[w.pos].Is(Punct, ";") {
+		w.pos++
+	}
+	return nil
+}
+
 // member moves past the attribute lists and the head at pos.
-func (w *walk) member(in Member) (Member, error) {
+func (w *walk) member() (Member, error) {
+	in := w.frames[len(w.frames)-1]
 	m := Member{Owner: in.Owner, Types: in.Types, Attrs: w.pos}
 	for w.pos < len(w.code) && w.code[w.pos].Is(Punct, "[") {
 		w.pos++
@@ -151,13 +102,12 @@ func (w *walk) member(in Member) (Member, error) {
 		}
 	}
 	m.Head = w.pos
-	depth := 0
-	for ; w.pos < len(w.code); w.pos++ {
+	for depth := 0; w.pos < len(w.code); w.pos++ {
 		t := w.code[w.pos]
 		switch {
 		case depth == 0 && (t.Is(Punct, "{") || t.Is(Punct, ";") || t.Is(Punct, "}") || w.arrow(w.pos)):
 			m.End = w.pos
-			return m, nil
+			return m, w.check(m)
 		case opener(t):
 			depth++
 		case closer(t):
@@ -168,20 +118,107 @@ func (w *walk) member(in Member) (Member, error) {
 		}
 	}
 	m.End = w.pos
-	return m, nil
+	return m, w.check(m)
 }
 
-// rest moves past what follows a head that ends at end: its ;, its block (and
-// for an initializer what follows the block to its ;), or its => expression
-// to its ;.
-func (w *walk) rest(end int, initializer bool) error {
+// check refuses a member that runs to a } or to the end of the file, and
+// anything outside every type that holds no members of its own.
+func (w *walk) check(m Member) error {
+	head := w.code[m.Head:m.End]
+	if m.End == len(w.code) || w.code[m.End].Is(Punct, "}") {
+		if len(head) == 0 {
+			return w.fail(w.code[min(m.End, len(w.code)-1)], "attributes with no member after them")
+		}
+		return w.fail(head[0], "a member with no end")
+	}
+	switch {
+	case m.Types > 0 || scopeKeyword(head) >= 0 || leading(head, "enum") || leading(head, "delegate"):
+		return nil
+	case w.code[m.End].Is(Punct, ";") && directive(head):
+		return nil
+	case len(head) == 0:
+		return w.fail(w.code[m.End], "a statement or member outside a type")
+	}
+	return w.fail(head[0], "a statement or member outside a type")
+}
+
+// directive reports whether head is a using directive: [global] using
+// [static | unsafe] then a name or an alias.
+func directive(head []Token) bool {
+	i := 0
+	if len(head) > 0 && head[0].Keyword("global") {
+		i = 1
+	}
+	if i >= len(head) || !head[i].Keyword("using") {
+		return false
+	}
+	if i++; i < len(head) && (head[i].Keyword("static") || head[i].Keyword("unsafe")) {
+		i++
+	}
+	return i+1 < len(head) && head[i].Kind == Ident && (head[i+1].Is(Punct, ".") || head[i+1].Is(Punct, ":") || Assignment(head, i+1)) ||
+		i+1 == len(head) && i < len(head) && head[i].Kind == Ident
+}
+
+// leading reports whether head opens with word after its modifiers.
+func leading(head []Token, word string) bool {
+	i := 0
+	for i < len(head) && Modifier(head[i]) {
+		i++
+	}
+	return i < len(head) && head[i].Keyword(word)
+}
+
+// after moves past what follows m's head, or into the body it opens, and
+// sets m.Next.
+func (w *walk) after(m *Member) error {
+	head := w.code[m.Head:m.End]
+	scope := scopeKeyword(head)
+	switch end := w.code[m.End]; {
+	case scope >= 0 && head[scope].Keyword("namespace") && end.Is(Punct, ";"):
+		if len(w.frames) > 1 || w.frames[0].Owner != "" {
+			return w.fail(head[0], "a file-scoped namespace inside another namespace")
+		}
+		w.frames[0].Owner = scopeName(head, scope)
+		w.pos = m.End + 1
+	case scope >= 0 && end.Is(Punct, "{"):
+		w.pos = m.End + 1
+		inner := Member{Owner: qualify(m.Owner, scopeName(head, scope)), Types: m.Types}
+		if !head[scope].Keyword("namespace") {
+			inner.Types++
+		}
+		w.frames = append(w.frames, inner)
+	default:
+		if err := w.rest(m.End, assigns(head, w.code[m.Head:]), leading(head, "enum")); err != nil {
+			return err
+		}
+	}
+	m.Next = w.pos
+	return nil
+}
+
+func qualify(owner, name string) string {
+	if owner == "" {
+		return name
+	}
+	return owner + "." + name
+}
+
+// rest moves past what follows a head that ends at end: its ;, its block (an
+// initializer's to its ;, an accessor block's through an initializer after
+// it, an enum's through an optional ;), or its => expression to its ;.
+func (w *walk) rest(end int, initializer, enum bool) error {
 	w.pos = end + 1
 	switch t := w.code[end]; {
 	case t.Is(Punct, "{"):
-		if err := w.skip("}"); err != nil || !initializer {
+		if err := w.skip("}"); err != nil {
 			return err
 		}
-		return w.skip(";")
+		switch {
+		case initializer || Assignment(w.code, w.pos):
+			return w.skip(";")
+		case enum && w.pos < len(w.code) && w.code[w.pos].Is(Punct, ";"):
+			w.pos++
+		}
 	case w.arrow(end):
 		w.pos++
 		return w.skip(";")
@@ -251,7 +288,7 @@ func scopeKeyword(head []Token) int {
 	return -1
 }
 
-// scopeName is the name the head declares with its keyword at k: a
+// scopeName is the path segment the head declares with its keyword at k: a
 // namespace's dotted name, a type's name with its type parameter count.
 func scopeName(head []Token, k int) string {
 	i := k + 1
@@ -259,22 +296,33 @@ func scopeName(head []Token, k int) string {
 		i++
 	}
 	var b strings.Builder
+	if slices.ContainsFunc(head[:k], func(t Token) bool { return t.Keyword("file") }) {
+		b.WriteString("file:")
+	}
 	for ; i < len(head) && (head[i].Kind == Ident || head[i].Is(Punct, ".")); i++ {
 		b.WriteString(head[i].Text)
 	}
 	if i < len(head) && head[i].Is(Punct, "<") {
-		n, depth := 1, 0
-		for i++; i < len(head) && (depth > 0 || !head[i].Is(Punct, ">")); i++ {
-			switch {
-			case opener(head[i]) || head[i].Is(Punct, "<"):
-				depth++
-			case closer(head[i]) || head[i].Is(Punct, ">"):
-				depth--
-			case depth == 0 && head[i].Is(Punct, ","):
-				n++
-			}
-		}
-		b.WriteString("`" + strconv.Itoa(n))
+		b.WriteString("`" + strconv.Itoa(typeParameters(head[i+1:])))
 	}
 	return b.String()
+}
+
+// typeParameters counts the parameters in toks, which follow a type's <, up
+// to its >.
+func typeParameters(toks []Token) int {
+	n, depth := 1, 0
+	for _, t := range toks {
+		switch {
+		case depth == 0 && t.Is(Punct, ">"):
+			return n
+		case opener(t) || t.Is(Punct, "<"):
+			depth++
+		case closer(t) || t.Is(Punct, ">"):
+			depth--
+		case depth == 0 && t.Is(Punct, ","):
+			n++
+		}
+	}
+	return n
 }

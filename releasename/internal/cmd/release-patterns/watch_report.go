@@ -647,7 +647,7 @@ func (w *watcher) declSpans(code []cslex.Token, k watchKey) [][2]int {
 		if s.Upstream != k.upstream || s.Path != k.name {
 			continue
 		}
-		if _, first, next, err := readDecl(code, s.Symbol, s.Kind, s.Owner); err == nil {
+		if _, first, next, err := readDecl(code, s); err == nil {
 			spans = append(spans, [2]int{code[first].Start, code[next-1].End})
 		}
 	}

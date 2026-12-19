@@ -73,15 +73,8 @@ func Parse(src []byte) (map[string]Decl, error) {
 	if err != nil {
 		return nil, err
 	}
-	for i := range toks {
-		if aliasAt(toks, i) {
-			return nil, failAt(toks[i], "a using alias of a name the reader interprets")
-		}
-		if i+1 < len(toks) && toks[i].Is(cslex.Ident, "Provide") && toks[i+1].Is(cslex.Punct, "(") {
-			if _, ok := provider(toks, i); !ok {
-				return nil, failAt(toks[i], "a Provide that is not `"+providerForm+" ... }`")
-			}
-		}
+	if err := refuseForms(toks); err != nil {
+		return nil, err
 	}
 	members, err := cslex.Members(toks)
 	if err != nil {
@@ -111,6 +104,22 @@ func Parse(src []byte) (map[string]Decl, error) {
 	return out, nil
 }
 
+// refuseForms refuses, anywhere in the file, a using alias of a name the
+// grammar reads and a Provide of any other form than providerForm.
+func refuseForms(toks []cslex.Token) error {
+	for i := range toks {
+		if aliasAt(toks, i) {
+			return failAt(toks[i], "a using alias of a name the reader interprets")
+		}
+		if i+1 < len(toks) && toks[i].Is(cslex.Ident, "Provide") && toks[i+1].Is(cslex.Punct, "(") {
+			if _, ok := provider(toks, i); !ok {
+				return failAt(toks[i], "a Provide that is not `"+providerForm+" ... }`")
+			}
+		}
+	}
+	return nil
+}
+
 // aliased are the names the grammar reads; a using alias of one would give
 // the name another meaning.
 var aliased = []string{typeRegex, typeRegexReplace, "RegexOptions", typeDictionary, "IDictionary", "StringComparer"}
@@ -124,7 +133,7 @@ func aliasAt(toks []cslex.Token, i int) bool {
 	if i+1 < len(toks) && toks[i+1].Keyword("unsafe") {
 		i++
 	}
-	return i+2 < len(toks) && slices.ContainsFunc(aliased, func(n string) bool { return toks[i+1].Is(cslex.Ident, n) }) && toks[i+2].Is(cslex.Punct, "=")
+	return i+2 < len(toks) && slices.ContainsFunc(aliased, func(n string) bool { return toks[i+1].Is(cslex.Ident, n) }) && cslex.Assignment(toks, i+2)
 }
 
 func failAt(t cslex.Token, what string) error { return &cslex.Error{Line: t.Line, What: what} }

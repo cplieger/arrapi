@@ -284,8 +284,11 @@ func TestExtractFixtureRefuses(t *testing.T) {
 		{"an empty source element", "public class F\n{\n    static object[] Cases = { , };\n    [TestCaseSource(\"Cases\")]\n    public void m(string a) { }\n}\n", "line 4: an empty test case source element"},
 		{"a Values parameter after a tuple return", method(`[Test]`, `public (int, int) m([Values(1, 2)] int a)`), "line 4: an attribute that makes test cases the reader cannot see"},
 		{"a top-level statement", "System.Console.WriteLine(\"setup\");\n" + method(`[TestCase("a")]`, void), "line 1: a statement or member outside a type"},
-		{"a test method outside every type", "[TestCase(\"a\")]\npublic void m(string a) { }\n", "line 2: a statement or member outside a type"},
-		{"a source a static constructor assigns", "public class F\n{\n    static object[] Cases = { \"old\" };\n    static F() { Cases = new object[] { \"old\", \"new\" }; }\n    [TestCaseSource(nameof(Cases))]\n    public void m(string a) { }\n}\n", "line 5: a test case source assigned outside its initializer"},
+		{"a test method outside every type", "using NUnit.Framework;\n[TestCase(\"a\")]\nvoid m(string a) { }\n", "line 3: a statement or member outside a type"},
+		{"a source a static constructor assigns", "public class F\n{\n    static object[] Cases = { \"old\" };\n    static F() { Cases = new object[] { \"old\", \"new\" }; }\n    [TestCaseSource(nameof(Cases))]\n    public void m(string a) { }\n}\n", "line 5: a test case source used outside its initializer"},
+		{"a source a nested helper assigns", "public class F\n{\n    private static object[] Cases = { \"old\" };\n    static F() { Setup.AddCases(); }\n    private static class Setup\n    {\n        internal static void AddCases() { Cases = new object[] { \"old\", \"new\" }; }\n    }\n    [TestCaseSource(nameof(Cases))]\n    public void m(string a) { }\n}\n", "line 9: a test case source used outside its initializer"},
+		{"a source whose element is written", "public class F\n{\n    static object[] Cases = { \"old\" };\n    static F() { Cases[0] = \"new\"; }\n    [TestCaseSource(nameof(Cases))]\n    public void m(string a) { }\n}\n", "line 5: a test case source used outside its initializer"},
+		{"a nested new in a row's arguments", "public class F\n{\n    static object[] Cases = { new object[] { new int[] { 1 } } };\n    [TestCaseSource(nameof(Cases))]\n    public void m(int[] a) { }\n}\n", "line 3: a test case source element that is not read"},
 		{"a source element that is not one literal", "public class F\n{\n    static object[] Cases = { new object[] { \"a\" + \"b\" } };\n    [TestCaseSource(\"Cases\")]\n    public void m(string a) { }\n}\n", "line 3: a test case argument is not one literal"},
 	}
 	for _, c := range cases {
@@ -299,27 +302,32 @@ func TestExtractFixtureRefuses(t *testing.T) {
 }
 
 // TestExtractFixtureReadsPastOperators: block bodied operators end at their
-// blocks, so no test method after them is dropped from a read that succeeds.
+// blocks, so no test method after them, or its rows, is dropped from a read
+// that succeeds.
 func TestExtractFixtureReadsPastOperators(t *testing.T) {
-	const src = `public class F
-{
-    public static bool operator ==(F a, F b) { return true; }
-    public static bool operator !=(F a, F b) { return false; }
+	for name, operators := range map[string]string{
+		"== and !=":           "public static bool operator ==(F a, F b) { return true; }\n    public static bool operator !=(F a, F b) { return false; }",
+		">= and <=":           "public static bool operator >=(F a, F b) { return true; }\n    public static bool operator <=(F a, F b) { return false; }",
+		"a compound operator": "public void operator +=(F b) { }",
+	} {
+		t.Run(name, func(t *testing.T) {
+			src := "using NUnit.Framework;\npublic class F\n{\n    " + operators + `
     [TestCase("a")]
     public void first(string a) { Parser.Parse(a); }
     private static int counter;
     [TestCase("b")]
     public void second(string b) { Parser.Parse(b); }
 }`
-	methods, err := extractFixture([]byte(src))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var names []string
-	for _, m := range methods {
-		names = append(names, m.Name)
-	}
-	if want := []string{"first", "second"}; !slices.Equal(names, want) {
-		t.Errorf("methods %q, want %q", names, want)
+			methods, err := extractFixture([]byte(src))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(methods) != 2 || methods[0].Name != "first" || methods[1].Name != "second" {
+				t.Fatalf("methods = %+v, want first and second", methods)
+			}
+			if got := [][]string{rows(t, methods[0]), rows(t, methods[1])}; !slices.Equal(got[0], []string{`["a"]`}) || !slices.Equal(got[1], []string{`["b"]`}) {
+				t.Errorf("rows %q, want [a] and [b]", got)
+			}
+		})
 	}
 }

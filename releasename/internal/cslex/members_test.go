@@ -2,6 +2,7 @@ package cslex
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -13,7 +14,7 @@ type member struct {
 	types       int
 }
 
-func members(t *testing.T, src string) ([]member, []Token) {
+func members(t *testing.T, src string) []member {
 	t.Helper()
 	code := codeOf(t, src)
 	ms, err := Members(code)
@@ -28,7 +29,7 @@ func members(t *testing.T, src string) ([]member, []Token) {
 		}
 		out[i] = member{owner: m.Owner, head: strings.Join(texts, " "), types: m.Types}
 	}
-	return out, code
+	return out
 }
 
 func codeOf(t *testing.T, src string) []Token {
@@ -81,18 +82,25 @@ func TestMembers(t *testing.T) {
 		{"an initializer block runs to its ;, an expression body to its ;", "class C\n{\n    static int[] A = new[] { 1, 2 };\n    static System.Func<int> L = () => { return 1; };\n    static int P => A.Length;\n    int Q { get; set; }\n    int R;\n}\n", []member{
 			{"", "class C", 0}, {"C", "static int [ ] A = new [ ]", 1}, {"C", "static System . Func < int > L = ( )", 1}, {"C", "static int P", 1}, {"C", "int Q", 1}, {"C", "int R", 1},
 		}},
-		{"attribute lists stay out of the head", "[assembly: X]\nnamespace N { [Fixture] class C { [Test, Category(\"a\")] void M() { } } }", []member{
-			{"", "namespace N", 0}, {"N", "class C", 0}, {"N.C", "void M ( )", 1},
+		{"attribute lists stay out of the head", "using NUnit.Framework;\n[assembly: Parallelizable]\nnamespace N { [TestFixture] class C { [Test, Category(\"a\")] void M() { } } }", []member{
+			{"", "using NUnit . Framework", 0}, {"", "namespace N", 0}, {"N", "class C", 0}, {"N.C", "void M ( )", 1},
 		}},
-		{"a delegate and a global using outside every type", "global using static System.Math;\ndelegate int D(int x);\nclass C { }", []member{
-			{"", "global using static System . Math", 0}, {"", "delegate int D ( int x )", 0}, {"", "class C", 0},
+		{"using directives and a delegate outside every type", "using System;\nusing static System.Math;\nusing R = System.Text.RegularExpressions.Regex;\nglobal using global::System.Text;\ndelegate int D(int x);\nclass C { }", []member{
+			{"", "using System", 0}, {"", "using static System . Math", 0}, {"", "using R = System . Text . RegularExpressions . Regex", 0},
+			{"", "global using global : : System . Text", 0}, {"", "delegate int D ( int x )", 0}, {"", "class C", 0},
 		}},
-		{"a semicolon after a type body is an empty member", "class C { };\n", []member{
-			{"", "class C", 0}, {"", "", 0},
+		{"the semicolon after a type or enum body is part of it", "class C { };\nenum E { A };\nclass D { }\n", []member{
+			{"", "class C", 0}, {"", "enum E", 0}, {"", "class D", 0},
+		}},
+		{"a file-local type is its own owner", "namespace N;\nfile static class Parser { static int F = 1; }\n", []member{
+			{"", "namespace N", 0}, {"N", "file static class Parser", 0}, {"N.file:Parser", "static int F = 1", 1},
+		}},
+		{"an auto-property's initializer is part of it", "class C { static int P { get; } = 1; static System.Func<int> Q { get; } = () => { return 2; }; int R; }", []member{
+			{"", "class C", 0}, {"C", "static int P", 1}, {"C", "static System . Func < int > Q", 1}, {"C", "int R", 1},
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			got, _ := members(t, c.src)
+			got := members(t, c.src)
 			if !slices.Equal(got, c.want) {
 				t.Errorf("Members:\n got %+v\nwant %+v", got, c.want)
 			}
@@ -100,20 +108,22 @@ func TestMembers(t *testing.T) {
 	}
 }
 
-// TestMembersNext: Next is the first token after a member, or the first of
-// the body a namespace or type opens.
+// TestMembersNext: Next is the index of the first token after a member, or
+// of the first token of the body a namespace or type opens.
 func TestMembersNext(t *testing.T) {
-	code := codeOf(t, "class C { int[] A = { 1 }; void M() { } int P => 1; int F; }")
+	// tokens: 0 class 1 C 2 { 3 int 4 [ 5 ] 6 A 7 = 8 { 9 1 10 } 11 ; 12 void 13 M 14 ( 15 ) 16 { 17 } 18 int 19 P
+	// 20 = 21 > 22 1 23 ; 24 int 25 Q 26 { 27 get 28 ; 29 } 30 = 31 2 32 ; 33 int 34 F 35 ; 36 }
+	code := codeOf(t, "class C { int[] A = { 1 }; void M() { } int P => 1; int Q { get; } = 2; int F; }")
 	ms, err := Members(code)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var next []string
+	var next []int
 	for _, m := range ms {
-		next = append(next, code[m.Next].Text)
+		next = append(next, m.Next)
 	}
-	if want := []string{"int", "void", "int", "int", "}"}; !slices.Equal(next, want) {
-		t.Errorf("tokens at Next %q, want %q", next, want)
+	if want := []int{3, 12, 18, 24, 33, 36}; !slices.Equal(next, want) {
+		t.Errorf("Next %v, want %v", next, want)
 	}
 }
 
@@ -132,6 +142,9 @@ func TestMembersRefuses(t *testing.T) {
 		{"a head that closes more than it opens", "class C { int F = 1); }", "line 1: a member's head closes more than it opens"},
 		{"a file-scoped namespace inside another", "namespace A { namespace B; }", "line 1: a file-scoped namespace inside another namespace"},
 		{"two file-scoped namespaces", "namespace A;\nnamespace B;\n", "line 2: a file-scoped namespace inside another namespace"},
+		{"a lone semicolon outside every type", ";\nclass C { }", "line 1: a statement or member outside a type"},
+		{"a using statement", "using (var s = new System.IO.MemoryStream()) { }\nclass C { }", "line 1: a statement or member outside a type"},
+		{"a using declaration", "using var s = new System.IO.MemoryStream();\nclass C { }", "line 1: a statement or member outside a type"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			_, err := Members(codeOf(t, c.src))
@@ -151,29 +164,54 @@ func TestAssignment(t *testing.T) {
 		at   int
 		want bool
 	}{
-		{"x = 1", 1, true}, {"x=1", 1, true}, {"Name = \"a\"", 1, true}, {"} = new()", 1, true},
-		{"a == b", 1, false}, {"a == b", 2, false}, {"a != b", 2, false}, {"a <= b", 2, false}, {"a >= b", 2, false},
-		{"x => 1", 1, false}, {"a ??= b", 3, false}, {"a += b", 2, false}, {"a -= b", 2, false}, {"a *= b", 2, false},
-		{"a /= b", 2, false}, {"a %= b", 2, false}, {"a &= b", 2, false}, {"a |= b", 2, false}, {"a ^= b", 2, false},
-		{"a <<= b", 3, false}, {"a >>= b", 3, false}, {"a >>>= b", 4, false},
-		{"a > = b", 2, true}, {"a = = b", 1, true}, {"x", 0, false},
+		{"x = 1", 1, true},
+		{"x=1", 1, true},
+		{"Name = \"a\"", 1, true},
+		{"} = new()", 1, true},
+		{"a == b", 1, false},
+		{"a == b", 2, false},
+		{"a != b", 2, false},
+		{"a <= b", 2, false},
+		{"a >= b", 2, false},
+		{"x => 1", 1, false},
+		{"a ??= b", 3, false},
+		{"a += b", 2, false},
+		{"a -= b", 2, false},
+		{"a *= b", 2, false},
+		{"a /= b", 2, false},
+		{"a %= b", 2, false},
+		{"a &= b", 2, false},
+		{"a |= b", 2, false},
+		{"a ^= b", 2, false},
+		{"a <<= b", 3, false},
+		{"a >>= b", 3, false},
+		{"a >>>= b", 4, false},
+		{"a > = b", 2, true},
+		{"a = = b", 1, true},
+		{"x", 0, false},
 	} {
-		code := codeOf(t, c.src)
-		if got := Assignment(code, c.at); got != c.want {
-			t.Errorf("Assignment(%q, %d) = %v, want %v", c.src, c.at, got, c.want)
-		}
+		t.Run(strings.ReplaceAll(c.src, "/", "slash")+" at "+strconv.Itoa(c.at), func(t *testing.T) {
+			if got := Assignment(codeOf(t, c.src), c.at); got != c.want {
+				t.Errorf("Assignment(%q, %d) = %v, want %v", c.src, c.at, got, c.want)
+			}
+		})
 	}
 }
 
-// TestModifier: every modifier a member or type head opens with, never a
-// verbatim name.
+// TestModifier: the C# modifiers a member's or a type's head opens with
+// (the language specification's member and type modifiers), never a
+// verbatim name or another keyword.
 func TestModifier(t *testing.T) {
-	for _, m := range modifiers {
-		if code := codeOf(t, m+" @"+m); !Modifier(code[0]) || Modifier(code[1]) {
-			t.Errorf("%s: Modifier %v, @%s %v", m, Modifier(code[0]), m, Modifier(code[1]))
-		}
+	for _, m := range []string{"public", "private", "internal", "protected", "static", "readonly", "new", "const", "volatile", "unsafe", "async", "virtual", "override", "sealed", "abstract", "extern", "partial", "file", "ref", "required"} {
+		t.Run(m, func(t *testing.T) {
+			if code := codeOf(t, m+" @"+m); !Modifier(code[0]) || Modifier(code[1]) {
+				t.Errorf("Modifier %v, @%s %v", Modifier(code[0]), m, Modifier(code[1]))
+			}
+		})
 	}
-	if code := codeOf(t, "class"); Modifier(code[0]) {
-		t.Error("class read as a modifier")
+	for _, w := range []string{"class", "enum", "void", "record", "operator"} {
+		if code := codeOf(t, w); Modifier(code[0]) {
+			t.Errorf("%s read as a modifier", w)
+		}
 	}
 }

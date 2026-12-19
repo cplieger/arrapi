@@ -328,8 +328,8 @@ func TestRenderMarked(t *testing.T) {
 // that declare it, so a same-named field of a nested or another type is
 // never the one a table field names, and the provider is its type's.
 func TestParseKeysByOwner(t *testing.T) {
-	src := "namespace N;\n" +
-		"public static class Parser\n" +
+	src := "using System.Collections.Generic;\nusing System.Text.RegularExpressions;\nnamespace N;\n" +
+		"public class Parser\n" +
 		"{\n" +
 		"    public static bool operator ==(Parser a, Parser b) { return true; }\n" +
 		"    public static bool operator !=(Parser a, Parser b) { return false; }\n" +
@@ -343,12 +343,16 @@ func TestParseKeysByOwner(t *testing.T) {
 		"{\n" +
 		"    private static readonly Regex Moved = new Regex(@\"other\");\n" +
 		"    " + provide + "{ {'a', \"b\"} }; }\n" +
+		"}\n" +
+		"file static class Parser2\n" +
+		"{\n" +
+		"    private static readonly Regex R = new Regex(@\"file-local\");\n" +
 		"}\n"
 	got, err := Parse([]byte(src))
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{"N.Parser.R": "primary", "N.Parser.Helper.R": "helper", "N.Other.Moved": "other"}
+	want := map[string]string{"N.Parser.R": "primary", "N.Parser.Helper.R": "helper", "N.Other.Moved": "other", "N.file:Parser2.R": "file-local"}
 	for key, pattern := range want {
 		if r := got[key].Regexes; len(r) != 1 || r[0].Pattern != pattern {
 			t.Errorf("%s: %+v, want %q", key, got[key], pattern)
@@ -364,5 +368,20 @@ func TestParseKeysByOwner(t *testing.T) {
 		if _, err := Render(&Table{Decls: map[string]map[string]Decl{"P.cs": got}, Var: "tbl", Set: "SetX", Commit: "c0", Fields: []Field{f}}); err == nil || !strings.Contains(err.Error(), "declares no Moved in "+f.Owner) {
 			t.Errorf("%s: Render = %v", name, err)
 		}
+	}
+}
+
+// TestParseFileLocalTypeIsNoOwner: a file-local type (C# 11) of the owner's
+// name, in a file while the owner itself moved to another, is never the
+// table field's declaration.
+func TestParseFileLocalTypeIsNoOwner(t *testing.T) {
+	src := "using System.Text.RegularExpressions;\nnamespace N;\nfile static class Parser\n{\n    private static readonly Regex R = new Regex(@\"helper\");\n}\n"
+	got, err := Parse([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := Field{Go: "f", File: "Parser.cs", Owner: "N.Parser", Decl: "R", Shape: One}
+	if _, err := Render(&Table{Decls: map[string]map[string]Decl{"Parser.cs": got}, Var: "tbl", Set: "SetX", Commit: "c0", Fields: []Field{f}}); err == nil || !strings.Contains(err.Error(), "declares no R in N.Parser") {
+		t.Errorf("Render = %v, want no R in N.Parser (keys %v)", err, slices.Sorted(maps.Keys(got)))
 	}
 }

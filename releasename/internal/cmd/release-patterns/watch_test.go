@@ -500,6 +500,26 @@ func TestNoticeLogicOutsideImportedSymbols(t *testing.T) {
 			t.Errorf("got %v", got)
 		}
 	})
+	t.Run("a modifier of an imported declaration stays visible", func(t *testing.T) {
+		u := newWatchUpstream()
+		u.atHead(sonarrRp, parserPath, strings.Replace(watchParser, "private static readonly Regex SourceRegex", "internal static readonly Regex SourceRegex", 1))
+		got := runNotices(t, u)
+		if len(got) != 1 || !strings.Contains(got[0].Body, "- private static readonly\n+ internal static readonly") {
+			t.Errorf("got %v", got)
+		}
+	})
+	t.Run("code right after an imported declaration's terminator stays visible", func(t *testing.T) {
+		u := newWatchUpstream()
+		after := func(n string) string {
+			return strings.Replace(watchParser, "RegexOptions.IgnoreCase);", "RegexOptions.IgnoreCase); static int Count = "+n+";", 1)
+		}
+		u.put(sonarrRp, recordedP, parserPath, after("1"))
+		u.atHead(sonarrRp, parserPath, after("2"))
+		got := runNotices(t, u)
+		if len(got) != 1 || !strings.Contains(got[0].Body, "- static int Count = 1;\n+ static int Count = 2;") {
+			t.Errorf("got %v", got)
+		}
+	})
 	t.Run("an enum's optional semicolon changes nothing", func(t *testing.T) {
 		u := newWatchUpstream()
 		u.atHead(sonarrRp, enumPath, strings.Replace(watchEnum, "        Online\n    }\n", "        Online\n    };\n", 1))

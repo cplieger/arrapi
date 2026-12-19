@@ -188,7 +188,7 @@ func usingAlias(head []cslex.Token) bool {
 	if len(head) > 1 && head[0].Keyword("global") {
 		head = head[1:]
 	}
-	return len(head) > 2 && head[0].Keyword("using") && slices.ContainsFunc(head, func(t cslex.Token) bool { return t.Is(cslex.Punct, "=") })
+	return len(head) > 2 && head[0].Keyword("using") && assignAt(head, head) < len(head)
 }
 
 // arrayField reads a head that declares a static object[] field and ends
@@ -242,23 +242,15 @@ func (f *fixtureReader) resolve() error {
 // its method's type body, an initializer that is one array: each element one
 // row, whose arguments an element new object[] { ... } holds; any other
 // element is the row's one argument, and a nested new in an element is
-// refused. The rows are the literal initializer's, so a field its type
-// assigns anywhere else is refused. A trailing comma is read at both levels.
+// refused. The rows are the literal initializer's, so a source the file
+// uses in code is refused. A trailing comma is read at both levels.
 func (f *fixtureReader) sourceRows(src source) ([][]json.RawMessage, error) {
 	at := f.fields[field{name: src.name.Text, scope: src.scope}]
 	if len(at) != 1 {
 		return nil, fail(src.name, "a test case source that is not one static object[] field of its type")
 	}
-	assigned := 0
-	for _, m := range f.members {
-		for i := m.Head; m.Owner == src.scope && i < m.Next; i++ {
-			if f.toks[i].Is(cslex.Ident, src.name.Text) && cslex.Assignment(f.toks, i+1) {
-				assigned++
-			}
-		}
-	}
-	if assigned != 1 {
-		return nil, fail(src.name, "a test case source assigned outside its initializer")
+	if f.used(src.name.Text) {
+		return nil, fail(src.name, "a test case source used outside its initializer")
 	}
 	f.pos = at[0] + 1
 	body, err := f.until("}")
@@ -272,12 +264,13 @@ func (f *fixtureReader) sourceRows(src source) ([][]json.RawMessage, error) {
 	for _, e := range initializer(body) {
 		args := [][]cslex.Token{e}
 		inner, ok := objectArray(e)
+		if ok {
+			args = initializer(inner)
+		}
 		switch {
 		case len(e) == 0:
 			return nil, fail(src.name, "an empty test case source element")
-		case ok:
-			args = initializer(inner)
-		case slices.ContainsFunc(e, func(t cslex.Token) bool { return t.Keyword("new") }):
+		case slices.ContainsFunc(args, constructs):
 			return nil, fail(e[0], "a test case source element that is not read")
 		}
 		row, err := f.row(src.name, args)
@@ -287,6 +280,30 @@ func (f *fixtureReader) sourceRows(src source) ([][]json.RawMessage, error) {
 		rows = append(rows, row)
 	}
 	return rows, nil
+}
+
+func constructs(toks []cslex.Token) bool {
+	return slices.ContainsFunc(toks, func(t cslex.Token) bool { return t.Keyword("new") })
+}
+
+// used reports whether the file names name anywhere but in attribute lists
+// and in the declaration parts of member heads (before their first
+// assignment): in an initializer or a body, where code could change a
+// source's rows.
+func (f *fixtureReader) used(name string) bool {
+	declared := make([]bool, len(f.toks))
+	for _, m := range f.members {
+		end := m.Head + assignAt(f.toks[m.Head:m.End], f.toks[m.Head:])
+		for i := m.Attrs; i < end; i++ {
+			declared[i] = true
+		}
+	}
+	for i, t := range f.toks {
+		if t.Is(cslex.Ident, name) && !declared[i] {
+			return true
+		}
+	}
+	return false
 }
 
 // initializer is a collection initializer's elements: an optional comma
