@@ -193,9 +193,9 @@ func (c *Client) send(ctx context.Context, a *attempt) (Meta, Result) {
 		}
 		cutJSON, readErr, err := c.readInto(a, resp)
 		if readErr != nil {
-			read := c.fail(ctx, actx, t.path, readErr)
+			read := c.fail(ctx, actx, t.path, readErr, true)
 			r.Verdict, r.Next = Decide(sent, a.call, End{Kind: EndTransport, Transient: read.transient})
-			err, r.Cause, r.RetryAfter = &bodyReadError{read.err}, read.cause, read.retryAfter
+			err, r.Cause, r.RetryAfter = read.err, read.cause, read.retryAfter
 		}
 		r.Err, r.CutJSON = err, cutJSON
 	case VerdictAbsent:
@@ -347,7 +347,7 @@ func (c *Client) endAttempt(ctx, actx context.Context, t *tag, resp *http.Respon
 		c.markRecorded(t)
 		return End{Kind: EndAnswer, Code: t.rec.code, Header: t.rec.header}, nil, failure{}
 	}
-	f := c.fail(ctx, actx, t.path, err)
+	f := c.fail(ctx, actx, t.path, err, false)
 	end := End{Kind: EndTransport, Transient: f.transient, Unsent: t.unsent()}
 	if t.rec != nil && c.markRecorded(t) {
 		end.HopFailed = true
@@ -387,14 +387,15 @@ type failure struct {
 	transient  bool
 }
 
-// fail reads the facts of raw, a Do or body-read error, from
-// httpclient.LogSafeError(raw), then makes raw safe. (*url.Error).Timeout reads only
-// its direct cause, so it misses a timeout under a wrapper
-// (https://pkg.go.dev/net/url#Error.Timeout); the reduction replaces the *url.Error
-// and can drop the wrappers above it, with any fact only they carry. When only the
-// attempt's context has ended, the classified and the returned error both get the
-// per-attempt timeout mark; once the caller's context has ended no error is transient.
-func (c *Client) fail(ctx, actx context.Context, path string, raw error) failure {
+// fail reads the facts of raw, a Do error or, with body set, an accepted answer's
+// body-read error that IsBodyRead then reports, from httpclient.LogSafeError(raw), then
+// makes raw safe. (*url.Error).Timeout reads only its direct cause, so it misses a
+// timeout under a wrapper (https://pkg.go.dev/net/url#Error.Timeout); the reduction
+// replaces the *url.Error and can drop the wrappers above it, with any fact only they
+// carry. When only the attempt's context has ended, the classified and the returned
+// error both get the per-attempt timeout mark; once the caller's context has ended no
+// error is transient.
+func (c *Client) fail(ctx, actx context.Context, path string, raw error, body bool) failure {
 	mark := func(err error) error { return err }
 	if actx.Err() != nil && ctx.Err() == nil {
 		mark = httpclient.AttemptTimeout
@@ -405,7 +406,11 @@ func (c *Client) fail(ctx, actx context.Context, path string, raw error) failure
 		retryAfter: retryAfterOf(reduced),
 		transient:  ctx.Err() == nil && httpclient.IsTransient(reduced),
 	}
-	f.err = mark(c.safeDoError(path, raw))
+	safe := c.safeDoError(path, raw)
+	if body {
+		safe = &bodyReadError{safe}
+	}
+	f.err = mark(safe)
 	return f
 }
 

@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -329,6 +330,7 @@ func TestCheckBodyReadFailure(t *testing.T) {
 		}{
 			{io.ErrUnexpectedEOF, "unexpected EOF reading the body", "unexpected EOF", 0},
 			{hintedKeyErr{wait}, "a read error that renders the key and asks for a wait", "upstream refused key [redacted]", wait},
+			{fmt.Errorf("proxy: %w", &arrapi.StatusError{Code: http.StatusBadRequest}), "a read error holding a 400 status", "proxy: arrapi", 0},
 		} {
 			t.Run(probe.name+" "+tc.name, func(t *testing.T) {
 				f := newFake().sonarr4(v4)
@@ -369,8 +371,6 @@ func TestCheckBodyReadFailure(t *testing.T) {
 	}
 }
 
-// stallingBody is f with the body of each answer to route blocking until its request's
-// context ends.
 type stallingBody struct {
 	f     *fake
 	route string
