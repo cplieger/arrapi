@@ -299,7 +299,7 @@ func TestAdmitPinNamesTheRefusedDetection(t *testing.T) {
 		t.Errorf("admit(the pin's identity) = %v, want nil", err)
 	}
 	for name, since := range map[string]func(*testing.T){
-		"a header-less answer since": func(*testing.T) { c.MarkUnknown("/api/v3/tag") },
+		"a header-less answer since": func(*testing.T) { c.MarkUnknown("/api/v3/tag", c.State().Epoch) },
 		"an answer from the pinned version since": func(t *testing.T) {
 			serveSonarr4(f, v4)
 			if _, err := run(t, c, arrapi.AppSonarr); err != nil {

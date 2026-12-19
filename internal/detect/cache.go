@@ -7,25 +7,29 @@ import (
 	"github.com/cplieger/arrapi/v4/internal/transport"
 )
 
-// cache shares one lazy detection run among concurrent callers. It stores no result:
+// cache shares lazy detection runs among concurrent callers. It stores no result:
 // the client's State holds the installed detection, which lasts until an answer
 // contradicts it.
 type cache struct {
 	t      *transport.Client
-	flight *flight // the one in-flight lazy run; guarded by mu, never held across I/O
+	flight *flight // the listed run new claims join; guarded by mu, never held across I/O
 	app    string
 	mu     sync.Mutex
 }
 
-// flight is one lazy run, published to its waiters when done closes.
+// flight is one run on its leader's goroutine, published to its waiters when done
+// closes.
 type flight struct {
 	det      *transport.Detection
 	err      error
 	done     chan struct{}
-	anchor   uint64
-	anchored bool
-	canceled bool // the leader's context had ended
+	next     *flight // the run this one's re-claiming waiters share; guarded by cache.mu
+	through  uint64  // the last epoch the outcome holds for (walkArms)
+	canceled bool    // the leader's context had ended
 }
+
+// maxJoins is how many runs one acquisition joins before it leads its own.
+const maxJoins = 2
 
 // newCache returns the single-flight cache of client t expecting app.
 func newCache(t *transport.Client, app string) *cache { return &cache{t: t, app: app} }
@@ -33,90 +37,104 @@ func newCache(t *transport.Client, app string) *cache { return &cache{t: t, app:
 // get returns the installed detection while it is current, else the detection of a
 // run it led or joined, with ran true.
 func (c *cache) get(ctx context.Context) (d *transport.Detection, ran bool, err error) {
-	if cur := c.t.Current(); cur != nil {
-		return cur, false, nil
-	}
-	return c.join(ctx, true)
+	return c.acquire(ctx, true)
 }
 
-// run leads or joins the one in-flight lazy run even with a detection installed.
+// run leads or joins a run even with a detection installed.
 func (c *cache) run(ctx context.Context) (*transport.Detection, error) {
-	d, _, err := c.join(ctx, false)
+	d, _, err := c.acquire(ctx, false)
 	return d, err
 }
 
-// join leads or joins the lazy run. A waiter claims once more when the run it joined
-// was stale at its join, or failed with its leader's context ended; a lazy one may
-// then take a detection installed since. That second claim's outcome is final, but a
-// success stale at that join is a *arrapi.ServerChangedError.
-func (c *cache) join(ctx context.Context, lazy bool) (*transport.Detection, bool, error) {
-	for again := true; ; again = false {
-		cur, f, joined, lead := c.claim(lazy)
+// acquire claims until an outcome applies to the caller; a run void for it sends it
+// to its next claim. It joins at most maxJoins runs, then leads one, and a run it
+// leads is its outcome.
+func (c *cache) acquire(ctx context.Context, lazy bool) (*transport.Detection, bool, error) {
+	var prev *flight
+	for joins := 0; ; joins++ {
+		cl := c.claim(ctx, lazy, prev, joins < maxJoins)
 		switch {
-		case cur != nil:
-			return cur, false, nil
-		case lead:
-			d, err := c.lead(ctx, f)
+		case cl.err != nil:
+			return nil, true, cl.err
+		case cl.det != nil:
+			return cl.det, false, nil
+		case cl.lead:
+			d, err := c.lead(ctx, cl.f)
 			return d, true, err
 		}
 		select {
-		case <-f.done:
+		case <-cl.f.done:
 		case <-ctx.Done():
 			return nil, true, ctx.Err()
 		}
-		if again && (f.stale(joined) || f.err != nil && f.canceled) {
-			if err := ctx.Err(); err != nil {
-				return nil, true, err
-			}
-			continue
+		if !cl.f.void(cl.at) {
+			return cl.f.det, true, cl.f.err
 		}
-		d, err := c.outcome(f, joined)
-		return d, true, err
+		prev = cl.f
 	}
 }
 
-// stale reports whether f anchored before the epoch a waiter joined it at: such a run
-// tells the waiter nothing about the server it asked about, since it failed, or passed
-// its end check before the epoch moved.
-func (f *flight) stale(joined uint64) bool { return f.anchored && f.anchor < joined }
-
-// outcome is what a waiter's last claim, made at epoch joined, takes from f.
-func (c *cache) outcome(f *flight, joined uint64) (*transport.Detection, error) {
-	if f.err == nil && f.stale(joined) {
-		return nil, c.t.ChangedError(c.t.State(), f.det.Identity.AppVersion)
-	}
-	return f.det, f.err
+// claimed is one claim's decision.
+type claimed struct {
+	det  *transport.Detection // the installed detection, taken
+	f    *flight              // the run joined, or led when lead
+	err  error                // the caller's context had ended
+	at   uint64               // the epoch the join read
+	lead bool
 }
 
-// claim returns, under mu, the run in flight and the epoch the caller joins it at,
-// else for a lazy caller the installed detection, else a new run it leads.
-func (c *cache) claim(lazy bool) (cur *transport.Detection, f *flight, joined uint64, lead bool) {
+// claim decides one claim under mu: nothing once the caller's context has ended; for
+// a lazy caller the installed detection; while join allows, the run that replaced
+// prev, else the listed run, else a new listed run; once join is spent, a new run,
+// listed only into an empty slot. A run a re-claim joins or leads replaces prev.
+func (c *cache) claim(ctx context.Context, lazy bool, prev *flight, join bool) claimed {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.flight != nil {
-		return nil, c.flight, c.t.State().Epoch, false
+	if err := ctx.Err(); err != nil {
+		return claimed{err: err}
 	}
-	if lazy {
-		// lead tries its Install before it takes mu to clear its flight.
-		if d := c.t.Current(); d != nil {
-			return d, nil, 0, false
+	s := c.t.State()
+	switch {
+	case lazy && s.Det != nil:
+		return claimed{det: s.Det}
+	case join && prev != nil && prev.next != nil:
+		return claimed{f: prev.next, at: s.Epoch}
+	case join && c.flight != nil:
+		if prev != nil {
+			prev.next = c.flight
 		}
+		return claimed{f: c.flight, at: s.Epoch}
 	}
-	c.flight = &flight{done: make(chan struct{})}
-	return nil, c.flight, 0, true
+	f := &flight{done: make(chan struct{})}
+	if c.flight == nil {
+		c.flight = f
+	}
+	if join && prev != nil {
+		prev.next = f
+	}
+	return claimed{f: f, lead: true}
 }
 
+// void reports whether done run f tells a waiter whose claim read epoch at nothing:
+// its outcome holds only through an earlier epoch, or it failed after its leader's
+// context ended.
+func (f *flight) void(at uint64) bool {
+	return f.through < at || f.err != nil && f.canceled
+}
+
+// lead runs f on the leader's context. It installs a success before it clears the
+// slot, so a claim that finds the slot empty sees what the run installed.
 func (c *cache) lead(ctx context.Context, f *flight) (*transport.Detection, error) {
-	r := transport.NewProbeRun()
-	d, err := walkArms(ctx, c.t, r, c.app, false)
+	d, through, err := walkArms(ctx, c.t, c.app, false)
 	if err == nil {
 		c.t.Install(d)
 	}
-	f.det, f.err = d, err
-	f.anchor, f.anchored = r.Anchor()
+	f.det, f.err, f.through = d, err, through
 	f.canceled = ctx.Err() != nil
 	c.mu.Lock()
-	c.flight = nil
+	if c.flight == f {
+		c.flight = nil
+	}
 	c.mu.Unlock()
 	close(f.done)
 	return d, err
@@ -125,7 +143,7 @@ func (c *cache) lead(ctx context.Context, f *flight) (*transport.Detection, erro
 // fresh runs a detection of its own, not shared, and installs it; once gives each
 // probe one attempt.
 func (c *cache) fresh(ctx context.Context, once bool) (*transport.Detection, error) {
-	d, err := walkArms(ctx, c.t, transport.NewProbeRun(), c.app, once)
+	d, _, err := walkArms(ctx, c.t, c.app, once)
 	if err == nil {
 		c.t.Install(d)
 	}

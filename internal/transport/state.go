@@ -84,14 +84,19 @@ func (c *Client) Install(d *Detection) {
 	}
 }
 
-// MarkUnknown records that a detection failed after it received an answer: it always
-// advances the epoch, even from AppVersion "", because another call may hold a self
-// mark at that epoch and a failed detection is evidence from outside that call.
-func (c *Client) MarkUnknown(path string) {
+// MarkUnknown records that a detection judged against epoch at failed after it
+// received an answer: while the epoch is still at, it advances it, even from
+// AppVersion "", because another call may hold a self mark at that epoch and a failed
+// detection is evidence from outside that call. It returns the epoch it stored, ok
+// false when the epoch had moved on, since whatever moved it is the newer evidence.
+func (c *Client) MarkUnknown(path string, at uint64) (epoch uint64, ok bool) {
 	for {
 		s := c.state.Load()
+		if s.Epoch != at {
+			return 0, false
+		}
 		if c.state.CompareAndSwap(s, &State{Epoch: s.Epoch + 1, Path: path}) {
-			return
+			return s.Epoch + 1, true
 		}
 	}
 }

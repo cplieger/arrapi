@@ -220,7 +220,7 @@ func TestSelfMarkAdmitsOnlyOwnRetry(t *testing.T) {
 			c.Probe(t.Context(), transport.NewProbeRun(), "/api", "/api", &o)
 		}},
 		{"a failed run's MarkUnknown", func(_ *testing.T, _ *fake, c *transport.Client, _ *transport.Detection) {
-			c.MarkUnknown("/api/v3/system/status")
+			c.MarkUnknown("/api/v3/system/status", c.State().Epoch)
 		}},
 	}
 	for _, tc := range outside {
@@ -276,7 +276,7 @@ func TestSelfMarkAdmitsOnlyOwnRetry(t *testing.T) {
 		f := newFake(t, nil)
 		c := newClient(t, f.srv.URL, transport.Config{})
 		d := detect(t, c, f, v4)
-		c.MarkUnknown("/x")
+		c.MarkUnknown("/x", c.State().Epoch)
 		f.set(reply(200, v4, `{}`))
 		var o any
 		c.Probe(t.Context(), transport.NewProbeRun(), "/api", "/api", &o)
@@ -446,7 +446,7 @@ func TestHeaderlessRedirectJudgedWhereTheCallEnds(t *testing.T) {
 		f := newFake(t, nil)
 		var c *transport.Client
 		hc := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
-			c.MarkUnknown("/elsewhere")
+			c.MarkUnknown("/elsewhere", c.State().Epoch)
 			return nil
 		}}
 		c = newClient(t, f.srv.URL, transport.Config{HTTPClient: hc})
@@ -741,7 +741,7 @@ func TestInstallKeepsUsableNeverStale(t *testing.T) {
 	if c.Current() != d || c.State().Epoch != epoch {
 		t.Errorf("a second Install in one epoch replaced the first or moved the epoch")
 	}
-	c.MarkUnknown("/x")
+	c.MarkUnknown("/x", c.State().Epoch)
 	c.Install(d)
 	if c.Current() != nil {
 		t.Error("Install stored a detection from an older epoch")
@@ -749,6 +749,19 @@ func TestInstallKeepsUsableNeverStale(t *testing.T) {
 	f.set(reply(200, v4, `[]`))
 	if res := c.GetJSON(t.Context(), &second, "/api/v3/series", transport.MaxListBytes, &out); res.Verdict != transport.VerdictRefused {
 		t.Errorf("a detection two epochs old was sent (verdict %v)", res.Verdict)
+	}
+}
+
+func TestMarkUnknownOnlyFromTheJudgedEpoch(t *testing.T) {
+	f := newFake(t, nil)
+	c := newClient(t, f.srv.URL, transport.Config{})
+	d := detect(t, c, f, v4)
+	if _, ok := c.MarkUnknown("/old", d.Epoch-1); ok || c.Current() != d || c.State().Epoch != d.Epoch {
+		t.Fatalf("a mark from an earlier epoch changed the State: ok %v, %+v", ok, c.State())
+	}
+	epoch, ok := c.MarkUnknown("/api/v3/system/status", d.Epoch)
+	if s := c.State(); !ok || epoch != d.Epoch+1 || s.Epoch != epoch || s.Det != nil || s.AppVersion != "" || s.Path != "/api/v3/system/status" {
+		t.Errorf("a mark from the current epoch = (%d, %v), State %+v; want epoch %d, no detection, no version, the path", epoch, ok, s, d.Epoch+1)
 	}
 }
 
