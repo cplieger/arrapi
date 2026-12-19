@@ -181,8 +181,7 @@ type DecodeError struct {
 	Method string // the request method; "GET" on every DecodeError arrapi returns; a logged one from a command's answer says "POST"
 	Path   string // the request path relative to the base URL, without its query, as StatusError.Path carries it
 	// ContentType is the answer's Content-Type media type for display: parameters
-	// dropped, case kept, key redacted, single-line, at most 64 bytes; "" when absent. A
-	// status answer's kind is its UnsupportedReason, not this.
+	// dropped, case kept, key redacted, single-line, at most 64 bytes; "" when absent.
 	ContentType string
 	field       string
 	reason      string
@@ -213,9 +212,9 @@ func (e *DecodeError) Unwrap() error { return e.Err }
 // UnsupportedReason says why arrapi cannot read the server that answered. Detection
 // judges a status answer it accepted in this order and stops at the first reason that
 // holds: ReasonDamagedAnswer or ReasonNotAPI, ReasonWrongApp, ReasonNoVersionHeader,
-// then the version reasons. For those, a status offers what /api announced, its
-// current and the tokens Deprecated keeps (the listed generations), else the
-// generation of the status path that answered.
+// then the version reasons. For those, a status offers the generations /api listed,
+// its current and its first eight well-formed deprecated tokens as sent (Deprecated
+// presents them), else the generation of the status path that answered.
 type UnsupportedReason int
 
 // The reasons a server cannot be read.
@@ -301,7 +300,6 @@ func (e *UnsupportedAPIError) Error() string {
 	}
 }
 
-// pathV3Status is the /api/v3 status path as UnsupportedAPIError.Path carries it.
 const pathV3Status = "/api/v3/system/status"
 
 // ownedApp is the application name arrapi declares that s equals, and false for any

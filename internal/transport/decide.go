@@ -71,11 +71,9 @@ const (
 // to read ends as VerdictTransport. Status, RetryAfter, Cause and CutJSON are facts
 // Err's presentation can drop.
 type Result struct {
-	Err  error
-	Path string // the attempt's path as its errors carry it
-	// SelfMark is the epoch the attempt's own header-less answer stored at its admitted
-	// epoch; 0 otherwise.
-	SelfMark uint64
+	Err      error
+	Path     string // the attempt's path as its errors carry it
+	SelfMark uint64 // the self mark the attempt holds at its end (heldSelfMark); 0 when none
 	// Status is the status of the failure answer the attempt ended on, the one inside a
 	// version change included; 0 otherwise.
 	Status int

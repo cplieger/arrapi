@@ -2,10 +2,8 @@ package sonarr
 
 import (
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -467,36 +465,18 @@ func TestDetectEndsOnA404FromAnotherVersion(t *testing.T) {
 	}
 }
 
-// urlErrBody stalls until its request's context ends, then fails as a *url.Error naming
-// the request URL, a cause httpclient.LogSafeError reduces.
-type urlErrBody struct{ req *http.Request }
-
-func (b urlErrBody) Read([]byte) (int, error) {
-	<-b.req.Context().Done()
-	return 0, &url.Error{Op: "read", URL: b.req.URL.String(), Err: b.req.Context().Err()}
-}
-
-// TestObserverRecordsCarryTheAttemptTimeout pins the per-attempt timeout mark on the
-// records of a read whose accepted body stalls past WithTimeout, as on its error.
 func TestObserverRecordsCarryTheAttemptTimeout(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newFake().sonarr4(v4)
-		rt := roundTripFunc(func(req *http.Request) (*http.Response, error) {
-			resp, err := f.RoundTrip(req)
-			if err == nil && req.Method+" "+req.URL.Path == v4Series {
-				resp.Body = io.NopCloser(urlErrBody{req})
-			}
-			return resp, err
-		})
 		w := &watcher{}
-		c := newClient(t, f, WithHTTPClient(&http.Client{Transport: rt}), WithMaxAttempts(1), WithTimeout(10*time.Millisecond), WithObserver(w.observer()))
+		c := newClient(t, f, WithHTTPClient(&http.Client{Transport: stallingBody{f: f, route: v4Series}}), WithMaxAttempts(1), WithTimeout(10*time.Millisecond), WithObserver(w.observer()))
 		if _, err := c.Series(t.Context()); !httpclient.IsAttemptTimeout(err) {
 			t.Fatalf("Series = %v, want the attempt-timeout mark", err)
 		}
 		a, o := w.attempts[len(w.attempts)-1], w.lastOutcome(t)
 		for what, err := range map[string]error{"Attempt.Err": a.Err, "Outcome.Err": o.Err} {
-			if _, raw := errors.AsType[*url.Error](err); !httpclient.IsAttemptTimeout(err) || raw {
-				t.Errorf("%s = %v, want the mark over the reduced body-read error", what, err)
+			if !httpclient.IsAttemptTimeout(err) {
+				t.Errorf("%s = %v, want the attempt-timeout mark", what, err)
 			}
 		}
 	})

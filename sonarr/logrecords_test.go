@@ -57,8 +57,7 @@ func wantErrorAttr(t *testing.T, rec map[string]any, class, want string, logged 
 
 var loggedErrorText = map[string]bool{"by default": false, "WithLoggedErrorText": true}
 
-// logMode is the option of a logging mode: WithLoggedErrorText(true), or none, so the
-// default mode runs on the real default.
+// logMode passes no option for the default mode, so that mode runs on the real default.
 func logMode(logged bool) Option {
 	if logged {
 		return WithLoggedErrorText(true)

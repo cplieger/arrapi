@@ -186,21 +186,17 @@ func TestDetectV5UnreachableClaimsFromThePath(t *testing.T) {
 	})
 }
 
-// TestDetectAnnouncedGenerationAboveV5Answering404 pins that a 404 from the status
-// path of an announced generation above v5 is that 404, its path masked, even with v5
-// listed: no /api/v5 was probed, so it says nothing about v5.
+// TestDetectAnnouncedGenerationAboveV5Answering404: v5 is listed, but ReasonV5Unreachable
+// needs a v5 probe, and none ran.
 func TestDetectAnnouncedGenerationAboveV5Answering404(t *testing.T) {
 	f := newFake()
 	serveSonarr5(f, v5)
 	f.on("GET /api", ans(200, v5, apiBody("v6", "v5")))
 	f.on("GET /api/v6/system/status", ans(404, "", "blocked"))
 	_, err := run(t, newClient(t, f, transport.Config{}), arrapi.AppSonarr)
-	se, ok := errors.AsType[*arrapi.StatusError](err)
-	if !ok || se.Code != http.StatusNotFound || se.Path != shownOtherStatus {
-		t.Fatalf("err = %v, want the probe's 404 *StatusError at %s", err, shownOtherStatus)
-	}
-	if _, ok := errors.AsType[*arrapi.UnsupportedAPIError](err); ok {
-		t.Errorf("err = %v holds an *UnsupportedAPIError, want the 404 alone", err)
+	se, ok := err.(*arrapi.StatusError)
+	if !ok || se.Code != http.StatusNotFound || se.Path != "/api/{current}/system/status" {
+		t.Fatalf("err = %v (%T), want the probe's own 404 *StatusError at /api/{current}/system/status", err, err)
 	}
 	if ce, ok := errors.AsType[*arrapi.CheckError](CheckFailure(t.Context(), err)); !ok || ce.Reason != arrapi.CheckBasePath {
 		t.Errorf("CheckFailure = %v, want CheckBasePath", ce)

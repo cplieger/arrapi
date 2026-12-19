@@ -125,7 +125,8 @@ func (p *prober) announced(ctx context.Context, ev evidence) (*transport.Detecti
 	var st StatusDoc
 	o := p.probe(ctx, path, shown, &st)
 	if o.is404() {
-		if p.app == arrapi.AppSonarr && ev.current == string(arrapi.APIv5) {
+		ev.v5Missing = p.app == arrapi.AppSonarr && ev.current == string(arrapi.APIv5)
+		if ev.v5Unreachable(0) {
 			return nil, &arrapi.UnsupportedAPIError{
 				Reason: arrapi.ReasonV5Unreachable, Want: p.app, Path: shown,
 				Current: present(p.t, ev.current), Deprecated: presentAll(p.t, ev.deprecated),
