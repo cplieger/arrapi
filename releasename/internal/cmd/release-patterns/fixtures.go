@@ -120,20 +120,22 @@ type source struct {
 
 // attrs is what a member's attribute lists hold: its test case rows, the
 // test case sources it names, the attributes not known to make no case, and
-// every attribute's name.
+// the names of those outside modeled and caseless or under a namespace NUnit
+// does not use.
 type attrs struct {
-	cases   [][]json.RawMessage
-	sources []cslex.Token
-	other   []cslex.Token
-	names   []cslex.Token
+	cases     [][]json.RawMessage
+	sources   []cslex.Token
+	other     []cslex.Token
+	unmodeled []cslex.Token
 }
 
 // testCase and testCaseSource are NUnit's test case attributes.
 const testCase, testCaseSource = "TestCase", "TestCaseSource"
 
 var (
-	// modeled are the attributes a file with a source may carry: those that
-	// make no case and change no member NUnit's lookup finds.
+	// modeled, with caseless, are the attribute names a file with a source
+	// may carry, by spelling: NUnit's test case, fixture and setup attributes,
+	// none of which changes a member NUnit's lookup of a source finds.
 	modeled = []string{testCase, testCaseSource, "TestFixture", "SetUp", "TearDown", "OneTimeSetUp", "OneTimeTearDown"}
 	// caseless are the method attributes known to make no test case.
 	caseless = []string{"Test", "Category", "Description", "Ignore", "Explicit", "Order", "TestOf", "Platform", "Retry", "Timeout", "NonParallelizable", "Parallelizable"}
@@ -143,8 +145,8 @@ var (
 	paramProducers  = []string{"Values", "Range", "Random", "ValueSource"}
 )
 
-// member reads m's attribute lists and its parameters' and, for a test
-// method, its body; any other member is recorded for the sources.
+// member reads m's attribute lists and its parameters', records m for
+// sourceType and, for a test method, reads its body.
 func (f *fixtureReader) member(m cslex.Member) error {
 	var a attrs
 	for f.pos = m.Attrs; f.pos < m.Head; {
@@ -160,7 +162,7 @@ func (f *fixtureReader) member(m cslex.Member) error {
 		f.partial[m.Opens] = true
 	}
 	f.pos = m.End
-	f.record(m, a.names)
+	f.record(m, a.unmodeled)
 	switch {
 	case len(a.cases) > 0 || len(a.sources) > 0:
 		return f.testMethod(&a, head, m.Owner)
@@ -170,15 +172,11 @@ func (f *fixtureReader) member(m cslex.Member) error {
 	return nil
 }
 
-// record notes, for sourceType, what m declares and the attributes named on
-// it; pos is at m's end.
-func (f *fixtureReader) record(m cslex.Member, attrNames []cslex.Token) {
+// record notes, for sourceType, what m declares and the unmodeled attributes
+// on it; pos is at m's end, so it runs before testMethod reads the body.
+func (f *fixtureReader) record(m cslex.Member, unmodeled []cslex.Token) {
 	head := f.toks[m.Head:m.End]
-	for _, n := range attrNames {
-		if !slices.Contains(modeled, strings.TrimSuffix(n.Text, "Attribute")) && !slices.Contains(caseless, strings.TrimSuffix(n.Text, "Attribute")) {
-			f.unmodeled = append(f.unmodeled, n)
-		}
-	}
+	f.unmodeled = append(f.unmodeled, unmodeled...)
 	switch {
 	case cslex.DeclaresType(head):
 		f.types = append(f.types, head[0])
@@ -243,9 +241,11 @@ func (f *fixtureReader) paramAttributes(m cslex.Member) error {
 func (f *fixtureReader) parameters() error {
 	for f.pos++; ; {
 		for f.peek().Is(cslex.Punct, "[") {
-			if err := f.attributeList(&attrs{}, true); err != nil {
+			var a attrs
+			if err := f.attributeList(&a, true); err != nil {
 				return err
 			}
+			f.unmodeled = append(f.unmodeled, a.unmodeled...)
 		}
 		depth := 0
 		for t := f.next(); depth > 0 || !t.Is(cslex.Punct, ","); t = f.next() {
@@ -350,8 +350,7 @@ func (f *fixtureReader) sourceType(src *source, named map[field]bool) error {
 	return nil
 }
 
-// sourceRows reads the rows of the static object[] field src names in its
-// method's type: one row per new object[] { ... } element.
+// sourceRows reads the rows of the static object[] field src names, one per element.
 func (f *fixtureReader) sourceRows(src *source) ([][]json.RawMessage, error) {
 	at := f.fields[field{name: src.name.Text, scope: src.scope}]
 	switch {
@@ -393,15 +392,15 @@ func (f *fixtureReader) sourceRow(src *source, e []cslex.Token) ([]json.RawMessa
 	}
 	for i, arg := range args {
 		if !pairs(arg, src.params[i]) {
-			return nil, fail(e[0], "a test case source argument that is not a constant of its parameter's type")
+			return nil, fail(e[0], "a test case source argument that is not a string literal or a member of its parameter's type")
 		}
 	}
 	return f.row(src.name, args)
 }
 
-// valueTypes are the upstream types whose members a source row may name:
-// the donors' enums and Quality, never a type that holds a method group or
-// the Type.Missing sentinel reflection reads as "use the default".
+// valueTypes are the upstream types whose members a source row may name, by
+// spelling: the donors' parameter types. What a member is (a value, a
+// property or a method group) is decided in another file, outside the read.
 var valueTypes = []string{"Quality", "QualitySource", "Resolution", "Modifier"}
 
 // pairs reports whether arg fits the parameter type typ: one string literal
@@ -526,7 +525,9 @@ func (f *fixtureReader) attribute(a *attrs, param bool) error {
 		return fail(t, "an attribute name is not read")
 	}
 	parts := f.name(t)
-	a.names = append(a.names, parts[len(parts)-1])
+	if !modeledName(parts, global) {
+		a.unmodeled = append(a.unmodeled, parts[len(parts)-1])
+	}
 	nunit, err := nunitName(parts, global)
 	if err != nil {
 		return err
@@ -581,9 +582,8 @@ func (f *fixtureReader) nunitAttribute(a *attrs, t cslex.Token, nunit string, ar
 // whose last part holds TestCase is refused.
 func nunitName(parts []cslex.Token, global bool) (string, error) {
 	last := parts[len(parts)-1]
-	nunit := len(parts) == 1 && !global || len(parts) == 3 && parts[0].Is(cslex.Ident, "NUnit") && parts[1].Is(cslex.Ident, "Framework")
 	for _, name := range []string{testCase, testCaseSource} {
-		if nunit && (last.Text == name+"Attribute" || last.Text == name && !last.Verbatim) {
+		if nunitPath(parts, global) && (last.Text == name+"Attribute" || last.Text == name && !last.Verbatim) {
 			return name, nil
 		}
 	}
@@ -591,6 +591,19 @@ func nunitName(parts []cslex.Token, global bool) (string, error) {
 		return "", fail(last, "an attribute that names TestCase in a form that is not read")
 	}
 	return "", nil
+}
+
+// modeledName reports whether parts, an attribute's name, is one of modeled
+// or caseless, written the way NUnit's are.
+func modeledName(parts []cslex.Token, global bool) bool {
+	base := strings.TrimSuffix(parts[len(parts)-1].Text, "Attribute")
+	return nunitPath(parts, global) && (slices.Contains(modeled, base) || slices.Contains(caseless, base))
+}
+
+// nunitPath reports whether parts name a type the way NUnit's are written:
+// bare, or under NUnit.Framework (which global:: requires).
+func nunitPath(parts []cslex.Token, global bool) bool {
+	return len(parts) == 1 && !global || len(parts) == 3 && parts[0].Is(cslex.Ident, "NUnit") && parts[1].Is(cslex.Ident, "Framework")
 }
 
 // sourceName reads a TestCaseSource's one argument, nameof(Name) or "Name",
@@ -658,7 +671,7 @@ func (f *fixtureReader) testMethod(a *attrs, head []cslex.Token, scope string) e
 	case !ok || !f.peek().Is(cslex.Punct, "{"):
 		return fail(head[0], "test cases on a member that is not a method of the form read")
 	case !runnable(head):
-		return fail(head[0], "test cases on a method that returns a value or is async void")
+		return fail(head[0], "test cases on a method that is not a plain void method")
 	}
 	var params []cslex.Token
 	if len(a.sources) > 0 {
@@ -697,14 +710,17 @@ func methodName(head []cslex.Token) (string, bool) {
 	return head[i].Text, err == nil && r.pos == len(head)
 }
 
-// runnable reports whether head, a method methodName read, returns what
-// NUnit runs a case of with no expected result: void, not async, or Task.
+// runnable reports whether head, a method methodName read, is void and not
+// async: a case of any other method needs an expected result the reader
+// does not read, or is one NUnit does not run.
 func runnable(head []cslex.Token) bool {
-	i, async := 0, false
+	i := 0
 	for ; cslex.Modifier(head[i]); i++ {
-		async = async || head[i].Keyword("async")
+		if head[i].Keyword("async") {
+			return false
+		}
 	}
-	return head[i].Keyword("void") && !async || head[i].Is(cslex.Ident, "Task") && head[i+1].Kind == cslex.Ident
+	return head[i].Keyword("void")
 }
 
 // sourceParams returns the parameter types of a source's method, whose head

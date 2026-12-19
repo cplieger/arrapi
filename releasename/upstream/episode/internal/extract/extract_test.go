@@ -12,7 +12,7 @@ import (
 
 // donor holds each shape a Sonarr donor file uses, with values as the C#
 // specification defines them, beside text Parse must skip.
-const donor = "using System; using System.Collections.Generic; using System.Text.RegularExpressions; using NzbDrone.Common;\n" + // line 1
+const donor = "using System; using System.Collections.Generic; using System.Text.RegularExpressions; using NzbDrone.Core.Parser;\n" + // line 1
 	"// static readonly Regex InLineComment = new Regex(@\"no\");\n" +
 	"/* static readonly Regex InBlock = new Regex(@\"no\"); */\n" +
 	"public class Parser\n" +

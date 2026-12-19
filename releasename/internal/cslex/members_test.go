@@ -104,8 +104,8 @@ func TestMembers(t *testing.T) {
 		{"a type nested in a type joins with + and a namespace with a dot", "namespace N { class Parser { static int R = 1; } }\nclass M { class Parser { static int R = 2; } }\n", []member{
 			{"", "namespace N", 0}, {"N", "class Parser", 0}, {"N.Parser", "static int R = 1", 1}, {"", "class M", 0}, {"M", "class Parser", 1}, {"M+Parser", "static int R = 2", 2},
 		}},
-		{"an object initializer before a later variable is part of the field", "class C { static Regex Other = new Regex(P) { }, L = new(Q); int F = 1; }", []member{
-			{"", "class C", 0}, {"C", "static Regex Other = new Regex ( P )", 1}, {"C", "int F = 1", 1},
+		{"an object initializer before a later variable is part of the field", "class C { static object Other = new object() { }, L = new(); int F = 1; }", []member{
+			{"", "class C", 0}, {"C", "static object Other = new object ( )", 1}, {"C", "int F = 1", 1},
 		}},
 		{"a file-local type is its own owner", "namespace N;\nfile static class Parser { static int F = 1; }\n", []member{
 			{"", "namespace N", 0}, {"N", "file static class Parser", 0}, {"N.file:Parser", "static int F = 1", 1},
@@ -200,6 +200,8 @@ func TestDeclaresType(t *testing.T) {
 		"static void M ( )":            false,
 		"class":                        false,
 		"record . Result M ( )":        false,
+		"const record value = null":    false,
+		"required record Value":        false,
 	} {
 		t.Run(src, func(t *testing.T) {
 			if got := DeclaresType(codeOf(t, src)); got != want {

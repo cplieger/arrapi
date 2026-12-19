@@ -215,12 +215,14 @@ func leading(head []Token, word string) bool {
 }
 
 // DeclaresType reports whether head declares a type, with a body or none: a
-// class, struct, interface, record or enum after the modifiers and before a
-// name, or a delegate type.
+// class, struct, interface, record or enum before a name, or a delegate type,
+// after modifiers a type takes.
 func DeclaresType(head []Token) bool {
 	i := 0
-	for i < len(head) && Modifier(head[i]) {
-		i++
+	for ; i < len(head) && Modifier(head[i]); i++ {
+		if slices.ContainsFunc(memberModifiers, head[i].Keyword) {
+			return false
+		}
 	}
 	if i+1 >= len(head) {
 		return false
@@ -231,8 +233,6 @@ func DeclaresType(head []Token) bool {
 	return (slices.ContainsFunc(scopeKeywords, head[i].Keyword) && !head[i].Keyword("namespace") || head[i].Keyword("enum")) && head[i+1].Kind == Ident
 }
 
-// delegateDecl reports whether head, ended by end, declares a delegate type
-// (not a delegate* function pointer).
 func delegateDecl(head []Token, end Token) bool {
 	i := 0
 	for i < len(head) && Modifier(head[i]) {
