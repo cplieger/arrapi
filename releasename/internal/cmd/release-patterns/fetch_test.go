@@ -155,11 +155,11 @@ func TestExtractSymbolRefusesWhatItDoesNotRead(t *testing.T) {
 		{"another constructed regex", "regex", `Regex L = new Other(@"x");`, "line 1: constructs another type than the declared one"},
 		{"a symbol declared twice", "list", "HashSet<string> L = new() { \".mkv\" };\nHashSet<string> L = new() { \".avi\" };", "line 2: declared more than once"},
 		{"a qualified type beside a nested helper's field", "regex", "System.Text.RegularExpressions.Regex L = new(@\"x\");\nclass Helper { static readonly Regex L = new(@\"y\"); }", "renamed or removed"},
-		{"a method of the same name", "regex", "static readonly Regex L = new(@\"x\");\nstatic string L(string s) { return s; }", "line 2: declared more than once"},
+		{"a parameter of the same name", "regex", "static readonly Regex L = new(@\"x\");\nstatic string M(string L) { return L; }", "line 2: declared more than once"},
 		{"a generic method beside a nested helper's field", "regex", "static Regex L<T>() => new(@\"x\");\nclass Helper { static readonly Regex L = new(@\"y\"); }", "line 1: declared in a form that is not read"},
 		{"two variables in one field", "regex", `static readonly Regex L, Other = new(@"x");`, "line 1: declared in a form that is not read"},
 		{"a later variable with no initializer beside a nested helper's field", "regex", "static Regex Other = new(@\"a\"), L;\nclass Helper { static readonly Regex L = new(@\"y\"); }", "renamed or removed"},
-		{"a later variable after an initializer block beside a nested helper's field", "regex", "static Regex[] Other = new[] { new Regex(@\"a\") }, L = new(@\"x\");\nclass Helper { static readonly Regex L = new(@\"y\"); }", "renamed or removed"},
+		{"a later variable after an object initializer beside a nested helper's field", "regex", "static Regex Other = new Regex(@\"a\") { }, L = new(@\"x\");\nclass Helper { static readonly Regex L = new(@\"y\"); }", "renamed or removed"},
 		{"a later variable after a lambda beside a nested helper's field", "regex", "static Func<Regex> Other = () => new Regex(@\"a\"), L;\nclass Helper { static readonly Regex L = new(@\"y\"); }", "renamed or removed"},
 		{"a sibling variable after the field", "regex", `static readonly Regex L = new(@"x"), Helper = new(@"z");`, `line 1: expected ";"`},
 		{"a sibling after a comparison in the field's initializer", "regex", `static readonly Regex L = new(Limit < 8 ? "x" : "y"), Helper = new(@"z");`, "line 1: the pattern is not one string literal"},
@@ -258,7 +258,7 @@ func TestExtractSymbolReads(t *testing.T) {
 		})
 	}
 	t.Run("a method whose return type is qualified through record keeps its body closed", func(t *testing.T) {
-		s, err := extract("static readonly Regex L = new(@\"x\");\nstatic record.Result M() { Regex L = new(@\"y\"); return null; }", "L", "regex")
+		s, err := extract("static readonly Regex L = new(@\"x\");\nstatic record.Result M() { Regex L = new(@\"y\"); return null; }\nclass @record { public class Result { } }", "L", "regex")
 		if err != nil || s.pattern != "x" {
 			t.Errorf("got %+v, %v", s, err)
 		}

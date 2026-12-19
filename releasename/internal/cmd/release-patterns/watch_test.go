@@ -483,9 +483,9 @@ func TestNoticeLogicOutsideImportedSymbols(t *testing.T) {
 		u := newWatchUpstream()
 		src := strings.Replace(watchParser, "RegexOptions.IgnoreCase);", "RegexOptions.IgnoreCase)", 1)
 		u.put(sonarrRp, recordedP, parserPath, src)
-		u.atHead(sonarrRp, parserPath, strings.Replace(src, "return name.Trim();", "return name.Trim().ToLower();", 1))
+		u.atHead(sonarrRp, parserPath, strings.Replace(src, "RegexOptions.Compiled | RegexOptions.IgnoreCase)", "RegexOptions.IgnoreCase)", 1))
 		got := runNotices(t, u)
-		if len(got) != 1 || !strings.Contains(got[0].Body, "+ return name.Trim().ToLower();") {
+		if len(got) != 1 || !strings.Contains(got[0].Body, "+ RegexOptions.IgnoreCase)") {
 			t.Errorf("got %v", got)
 		}
 	})

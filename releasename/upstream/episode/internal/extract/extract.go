@@ -60,10 +60,10 @@ func readType(t cslex.Token) bool {
 	return t.Keyword(typeString) || t.Is(cslex.Ident, typeRegex) || t.Is(cslex.Ident, typeRegexReplace) || t.Is(cslex.Ident, typeDictionary)
 }
 
-// Parse returns every declaration of a read type in src, keyed by its owner
-// (the dotted namespace and type path that declares it), a dot and its name.
-// A file with a conditional directive is refused. Every refusal is a line
-// and fixed words.
+// Parse returns the declarations in src whose heads declaration or provider
+// read, keyed by their owner (cslex.Member's path), a dot and the name. A
+// file with a conditional directive is refused. Every refusal is a line and
+// fixed words.
 func Parse(src []byte) (map[string]Decl, error) {
 	s, err := cslex.Lex(src)
 	if err != nil {
@@ -104,8 +104,9 @@ func Parse(src []byte) (map[string]Decl, error) {
 	return out, nil
 }
 
-// refuseForms refuses, anywhere in the file, a using alias of a name the
-// grammar reads and a Provide of any other form than providerForm.
+// refuseForms refuses, among the file's code tokens, a using alias of a name
+// the grammar reads and a Provide of any other form than providerForm; an
+// interpolated string is one token, so a hole's code is not searched.
 func refuseForms(toks []cslex.Token) error {
 	for i := range toks {
 		if aliasAt(toks, i) {
@@ -162,29 +163,23 @@ func opening(toks []cslex.Token, m cslex.Member) (name cslex.Token, init int, pr
 	return cslex.Token{}, 0, false
 }
 
-// declaration reports whether m's head is `static readonly <type> <name> =`
-// of a read type after its other modifiers, with the name token and the
-// initializer's first index.
+// declaration reports whether m's head is `<type> <name> =` of a read type
+// after modifiers that include static and readonly, in any order, with the
+// name token and the initializer's first index.
 func declaration(toks []cslex.Token, m cslex.Member) (cslex.Token, int, bool) {
-	i := m.Head
-	for i < m.End && cslex.Modifier(toks[i]) && !toks[i].Keyword("static") {
-		i++
+	i, static, readonly := m.Head, false, false
+	for ; i < m.End && cslex.Modifier(toks[i]); i++ {
+		static = static || toks[i].Keyword("static")
+		readonly = readonly || toks[i].Keyword("readonly")
 	}
-	if i+2 >= m.End || !toks[i].Keyword("static") || !toks[i+1].Keyword("readonly") {
-		return cslex.Token{}, 0, false
-	}
-	j := i + 2
+	j := i
 	for j < m.End && !cslex.Assignment(toks, j) {
 		j++
 	}
-	if j == m.End || j-i < 4 {
+	if !static || !readonly || j == m.End || j-i < 2 || toks[j-1].Kind != cslex.Ident || !readType(toks[i]) {
 		return cslex.Token{}, 0, false
 	}
-	name := toks[j-1]
-	if name.Kind != cslex.Ident || !readType(toks[i+2]) {
-		return cslex.Token{}, 0, false
-	}
-	return name, j + 1, true
+	return toks[j-1], j + 1, true
 }
 
 // providerForm is the one Provide the table reads, up to its initializer.
