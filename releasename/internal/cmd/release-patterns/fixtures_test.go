@@ -196,6 +196,36 @@ func TestExtractFixtureSources(t *testing.T) {
 	}
 }
 
+// TestExtractFixtureTypes: a source is read across the partial declarations
+// of its type, an index after a field's initializer is no member, and a
+// comparison in an argument is code.
+func TestExtractFixtureTypes(t *testing.T) {
+	const src = `public partial class F
+{
+    [TestCaseSource("Cases")]
+    [TestCase("b", Max == 3)]
+    public void m(string a, bool b) { Parse(a); }
+
+    private static readonly string Kept = new[] { "x" }[0];
+}
+
+public partial class F
+{
+    static object[] Cases = { "a" };
+}
+`
+	methods, err := extractFixture([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(methods) != 1 {
+		t.Fatalf("methods = %+v", methods)
+	}
+	if got, want := rows(t, methods[0]), []string{`["b",{"code":"Max == 3"}]`, `["a"]`}; !slices.Equal(got, want) {
+		t.Errorf("cases = %q, want %q", got, want)
+	}
+}
+
 // TestExtractFixtureRefuses: a file whose test cases the reader cannot read
 // whole, or that holds a producer of cases it cannot see, is refused with a
 // line and fixed words.
@@ -242,6 +272,9 @@ func TestExtractFixtureRefuses(t *testing.T) {
 		{"a named test case property", method(`[TestCase("a", ExpectedResult = true)]`, void), "line 3: a named test case property is not read"},
 		{"a Values parameter after another list", method(`[Test]`, `public void m([NotNull][Values(1, 2)] int a)`), "line 4: an attribute that makes test cases the reader cannot see"},
 		{"a global TestCaseSource outside NUnit", method(`[global::TestCaseSource("Cases")]`, void), "line 3: an attribute that names TestCase in a form that is not read"},
+		{"a wrapped case data element", "public class F\n{\n    static object[] Cases = { (new TestCaseData(\"a\")) };\n    [TestCaseSource(\"Cases\")]\n    public void m(string a) { }\n}\n", "line 3: a test case source element that is not read"},
+		{"an empty source element", "public class F\n{\n    static object[] Cases = { , };\n    [TestCaseSource(\"Cases\")]\n    public void m(string a) { }\n}\n", "line 4: an empty test case source element"},
+		{"a Values parameter after a tuple return", method(`[Test]`, `public (int, int) m([Values(1, 2)] int a)`), "line 4: an attribute that makes test cases the reader cannot see"},
 		{"a source element that is not one literal", "public class F\n{\n    static object[] Cases = { new object[] { \"a\" + \"b\" } };\n    [TestCaseSource(\"Cases\")]\n    public void m(string a) { }\n}\n", "line 3: a test case argument is not one literal"},
 	}
 	for _, c := range cases {

@@ -542,8 +542,8 @@ func (w *watcher) logicReport(ctx context.Context, k watchKey, from, to string) 
 // codeLines is src's code with comments and the manifest's declarations
 // from this file blanked, one line per non-blank line, its whitespace
 // collapsed outside the string and character literals and the directive
-// lines, which keep every byte; a directive line is never blanked, and a
-// blanked line break still splits. A declaration renamed upstream is not
+// lines, which keep every byte; a directive's bytes, from its # to the line
+// end, are never blanked, and a blanked line break still splits. A declaration renamed upstream is not
 // found, so it shows as a change. Source.Code's refusal of a conditional
 // sends the caller to its byte compare.
 func (w *watcher) codeLines(src []byte, k watchKey) ([]string, error) {
@@ -555,25 +555,7 @@ func (w *watcher) codeLines(src []byte, k watchKey) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	keep := make([]bool, len(src))
-	directive := make([]bool, len(src))
-	for _, t := range s.Tokens {
-		switch t.Kind {
-		case cslex.String, cslex.Char, cslex.Interp:
-			mark(keep, t.Start, t.End)
-		case cslex.Directive:
-			mark(keep, t.Start, t.End)
-			mark(directive, t.Start, t.End)
-		}
-	}
-	str := string(src)
-	breaks := make([]bool, len(src))
-	for i := 0; i < len(str); i++ {
-		if n := cslex.LineBreak(str[i:]); n > 0 {
-			mark(breaks, i, i+n)
-			i += n - 1
-		}
-	}
+	keep, directive, breaks := byteMarks(&s, src)
 	text := bytes.Clone(src)
 	for _, sp := range slices.Concat(s.Comments, w.declSpans(code, k)) {
 		for i := sp[0]; i < sp[1]; i++ {
@@ -587,6 +569,30 @@ func (w *watcher) codeLines(src []byte, k watchKey) ([]string, error) {
 		}
 	}
 	return collapse(text, keep), nil
+}
+
+// byteMarks marks src's bytes: keep for the string and character literals
+// and the directive lines, directive for the directive lines, breaks for the
+// line breaks.
+func byteMarks(s *cslex.Source, src []byte) (keep, directive, breaks []bool) {
+	keep, directive, breaks = make([]bool, len(src)), make([]bool, len(src)), make([]bool, len(src))
+	for _, t := range s.Tokens {
+		switch t.Kind {
+		case cslex.String, cslex.Char, cslex.Interp:
+			mark(keep, t.Start, t.End)
+		case cslex.Directive:
+			mark(keep, t.Start, t.End)
+			mark(directive, t.Start, t.End)
+		}
+	}
+	str := string(src)
+	for i := 0; i < len(str); i++ {
+		if n := cslex.LineBreak(str[i:]); n > 0 {
+			mark(breaks, i, i+n)
+			i += n - 1
+		}
+	}
+	return keep, directive, breaks
 }
 
 func mark(m []bool, from, to int) {

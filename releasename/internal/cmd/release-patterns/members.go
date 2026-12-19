@@ -10,25 +10,28 @@ import (
 // csMember is one member of a C# file at member scope: toks[attrs:head] are
 // its attribute lists, toks[head:end] its head, and toks[end] the token that
 // ends the head: a {, a ;, the = of an =>, a } that closes its scope, or the
-// end of the file. scope numbers the namespace or type body that holds it,
-// 0 being the file.
+// end of the file. scope names the namespace and type bodies that hold it,
+// "" being the file, so partial declarations of one type share it.
 type csMember struct {
+	scope            string
 	attrs, head, end int
-	scope            int
 }
 
 var (
-	// scopeKeywords open a body of members; typeModifiers may come before.
+	// scopeKeywords open a body of members.
 	scopeKeywords = []string{"namespace", "class", "struct", "interface", "record"}
-	typeModifiers = []string{"public", "private", "internal", "protected", "static", "sealed", "abstract", "partial", "file", "unsafe", "new", "readonly", "ref"}
+	// modifiers are every modifier a member's or a type's head can open with.
+	modifiers = []string{"public", "private", "internal", "protected", "static", "readonly", "new", "const", "volatile", "unsafe", "async", "virtual", "override", "sealed", "abstract", "extern", "partial", "file", "ref", "required"}
 )
+
+func isModifier(t cslex.Token) bool { return slices.ContainsFunc(modifiers, t.Keyword) }
 
 // walkMembers calls visit for each member at member scope, in source order,
 // with pos at the member's end. visit returns read when it moved past the
 // member's body itself; otherwise visit leaves pos at the end, and the walk
 // moves past the body or initializer, or into a namespace or type body.
 func (r *tokReader) walkMembers(visit func(csMember) (read bool, err error)) error {
-	stack, scopes := []int{0}, 1
+	stack := []string{""}
 	for r.pos < len(r.toks) {
 		if t := r.peek(); t.Is(cslex.Punct, "}") {
 			if len(stack) == 1 {
@@ -37,28 +40,20 @@ func (r *tokReader) walkMembers(visit func(csMember) (read bool, err error)) err
 			stack, r.pos = stack[:len(stack)-1], r.pos+1
 			continue
 		}
-		m := csMember{attrs: r.pos, scope: stack[len(stack)-1]}
-		for r.peek().Is(cslex.Punct, "[") {
-			r.pos++
-			if _, err := r.until("]"); err != nil {
-				return err
-			}
-		}
-		m.head = r.pos
-		if err := r.head(); err != nil {
+		m, err := r.member(stack[len(stack)-1])
+		if err != nil {
 			return err
 		}
-		m.end = r.pos
 		read, err := visit(m)
-		switch {
+		switch head := r.toks[m.head:m.end]; {
 		case err != nil:
 			return err
 		case read:
-		case r.peek().Is(cslex.Punct, "{") && opensScope(r.toks[m.head:m.end]):
+		case r.peek().Is(cslex.Punct, "{") && opensScope(head):
 			r.pos++
-			stack, scopes = append(stack, scopes), scopes+1
+			stack = append(stack, m.scope+"."+scopeName(head))
 		default:
-			if err := r.skipRest(); err != nil {
+			if err := r.skipRest(assigns(head)); err != nil {
 				return err
 			}
 		}
@@ -67,6 +62,22 @@ func (r *tokReader) walkMembers(visit func(csMember) (read bool, err error)) err
 		return fail(r.peek(), "an unterminated block")
 	}
 	return nil
+}
+
+// member moves past the attribute lists and the head of the member at pos,
+// in scope.
+func (r *tokReader) member(scope string) (csMember, error) {
+	m := csMember{attrs: r.pos, scope: scope}
+	for r.peek().Is(cslex.Punct, "[") {
+		r.pos++
+		if _, err := r.until("]"); err != nil {
+			return m, err
+		}
+	}
+	m.head = r.pos
+	err := r.head()
+	m.end = r.pos
+	return m, err
 }
 
 // head moves to the token that ends a member's head at depth 0.
@@ -90,9 +101,13 @@ func (r *tokReader) head() error {
 	return nil
 }
 
-func opener(t cslex.Token) bool { return t.Kind == cslex.Punct && strings.Contains("([{", t.Text) }
+func opener(t cslex.Token) bool {
+	return t.Kind == cslex.Punct && t.Text != "" && strings.IndexByte("([{", t.Text[0]) >= 0
+}
 
-func closer(t cslex.Token) bool { return t.Kind == cslex.Punct && strings.Contains(")]}", t.Text) }
+func closer(t cslex.Token) bool {
+	return t.Kind == cslex.Punct && t.Text != "" && strings.IndexByte(")]}", t.Text[0]) >= 0
+}
 
 // arrow reports whether the tokens at pos are =>, written as one.
 func (r *tokReader) arrow() bool {
@@ -109,28 +124,54 @@ func assignment(toks []cslex.Token) bool {
 }
 
 // opensScope reports whether head is modifiers, then a keyword that opens a
-// body of members.
+// body of members (record only before a name or class or struct).
 func opensScope(head []cslex.Token) bool {
-	for _, t := range head {
-		if slices.ContainsFunc(scopeKeywords, t.Keyword) {
-			return true
-		}
-		if !slices.ContainsFunc(typeModifiers, t.Keyword) {
-			return false
-		}
-	}
-	return false
+	return scopeKeyword(head) >= 0
 }
 
-// skipRest moves past a member's body or initializer: a ;, a { block, or an
-// => expression to its ;.
-func (r *tokReader) skipRest() error {
+// scopeKeyword is the index of the keyword opening head's body of members,
+// after its modifiers, or -1.
+func scopeKeyword(head []cslex.Token) int {
+	for i, t := range head {
+		switch {
+		case t.Keyword("record") && (i+1 == len(head) || head[i+1].Is(cslex.Punct, ".")):
+			return -1
+		case slices.ContainsFunc(scopeKeywords, t.Keyword):
+			return i
+		case !isModifier(t):
+			return -1
+		}
+	}
+	return -1
+}
+
+// scopeName is the name a scope head declares: a namespace's dotted name, a
+// type's name.
+func scopeName(head []cslex.Token) string {
+	i := scopeKeyword(head) + 1
+	for i < len(head) && (head[i].Keyword("class") || head[i].Keyword("struct")) {
+		i++
+	}
+	var b strings.Builder
+	for ; i < len(head) && (head[i].Kind == cslex.Ident || head[i].Is(cslex.Punct, ".")); i++ {
+		b.WriteString(head[i].Text)
+	}
+	return b.String()
+}
+
+// skipRest moves past a member's body or initializer: a ;, a { block (with,
+// in an initializer, what follows it to the ;), or an => expression to its
+// ;.
+func (r *tokReader) skipRest(initializer bool) error {
 	switch t := r.peek(); {
 	case t.Is(cslex.Punct, ";"):
 		r.pos++
 	case t.Is(cslex.Punct, "{"):
 		r.pos++
-		_, err := r.until("}")
+		if _, err := r.until("}"); err != nil || !initializer {
+			return err
+		}
+		_, err := r.until(";")
 		return err
 	case r.arrow():
 		r.pos += 2
@@ -179,37 +220,75 @@ func split(toks []cslex.Token) [][]cslex.Token {
 	return append(out, toks[start:])
 }
 
-// declarators returns the indexes in head of the names it declares: each
-// variable before a depth-0 = (the first, and one after each later depth-0
-// comma); else a type's or an enum's name after its keyword; else the name
-// before a method's parameter list; else a last name (a property or a field
-// with no initializer).
-func declarators(head []cslex.Token) []int {
-	var out []int
-	depth, assigned := 0, false
+// assigns reports whether head holds an = at depth 0: a field's or a
+// variable's initializer.
+func assigns(head []cslex.Token) bool { return assignAt(head) < len(head) }
+
+// assignAt is the index of head's first = at depth 0, or len(head).
+func assignAt(head []cslex.Token) int {
+	depth := 0
 	for i, t := range head {
 		switch {
-		case depth == 0 && assignment(head[i:]) && i > 0 && head[i-1].Kind == cslex.Ident && (!assigned || i > 1 && head[i-2].Is(cslex.Punct, ",")):
-			out, assigned = append(out, i-1), true
+		case depth == 0 && assignment(head[i:]):
+			return i
 		case opener(t):
 			depth++
 		case closer(t):
 			depth--
 		}
 	}
-	if assigned {
-		return out
-	}
+	return len(head)
+}
+
+// mentions returns the indexes at which head names symbol in its
+// declaration part: anywhere before its first = at depth 0, and after it as
+// another declarator (", name ="). Any such mention is a declaration
+// candidate, so no form the reader does not parse can hide one.
+func mentions(head []cslex.Token, symbol string) []int {
+	var out []int
+	eq := assignAt(head)
 	for i, t := range head {
-		if i+1 < len(head) && (slices.ContainsFunc(scopeKeywords, t.Keyword) || t.Keyword("enum")) && head[i+1].Kind == cslex.Ident {
-			return []int{i + 1}
+		after := i > eq && i > 0 && head[i-1].Is(cslex.Punct, ",") && assignment(head[i+1:])
+		if t.Is(cslex.Ident, symbol) && (i < eq || after) {
+			out = append(out, i)
 		}
 	}
-	if i := slices.IndexFunc(head, func(t cslex.Token) bool { return t.Is(cslex.Punct, "(") }); i > 0 && head[i-1].Kind == cslex.Ident {
-		return []int{i - 1}
+	return out
+}
+
+// single reports whether a field head declares one variable: no comma at
+// depth 0 of brackets and angle brackets before its =, and no ", name =" at
+// depth 0 after it.
+func single(head []cslex.Token) bool {
+	eq := assignAt(head)
+	depth := 0
+	for i, t := range head {
+		switch {
+		case opener(t) || i < eq && t.Is(cslex.Punct, "<"):
+			depth++
+		case closer(t) || i < eq && t.Is(cslex.Punct, ">"):
+			depth--
+		case depth == 0 && t.Is(cslex.Punct, ",") && (i < eq || i+2 < len(head) && head[i+1].Kind == cslex.Ident && assignment(head[i+2:])):
+			return false
+		}
 	}
-	if n := len(head); n > 1 && head[n-1].Kind == cslex.Ident {
-		return []int{n - 1}
+	return true
+}
+
+// parameterList is the index of the ( that opens a method head's
+// parameters: the first at depth 0, before any =, after a name that is no
+// modifier or after a name's type parameters; -1 when head has none.
+func parameterList(head []cslex.Token) int {
+	depth := 0
+	for i, t := range head[:assignAt(head)] {
+		switch {
+		case depth == 0 && t.Is(cslex.Punct, "(") && i > 0 && (head[i-1].Is(cslex.Punct, ">") || head[i-1].Kind == cslex.Ident && !isModifier(head[i-1])):
+			return i
+		case opener(t):
+			depth++
+		case closer(t):
+			depth--
+		}
 	}
-	return nil
+	return -1
 }

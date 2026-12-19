@@ -110,7 +110,7 @@ func TestLexStepsGrowLinearly(t *testing.T) {
 		"one string":         func(n int) string { return `"` + strings.Repeat("a", n) + `"` },
 		"one verbatim":       func(n int) string { return `@"` + strings.Repeat("a\n", n) + `"` },
 		"one comment":        func(n int) string { return "/*" + strings.Repeat("a", n) + "*/" },
-		"one hole's depth":   func(n int) string { return `$"{` + strings.Repeat("(", n) + strings.Repeat(")", n) + `}"` },
+		"one hole's depth":   func(n int) string { return `$"{` + strings.Repeat("(", n) + "x" + strings.Repeat(")", n) + `}"` },
 		"one format":         func(n int) string { return `$"{x:` + strings.Repeat("a", n) + `}"` },
 		"one directive line": func(n int) string { return "#region " + strings.Repeat("a", n) },
 	} {
@@ -122,6 +122,9 @@ func TestLexStepsGrowLinearly(t *testing.T) {
 			}
 			if b > 2*a+16 {
 				t.Errorf("steps %d, then %d at twice the length: more than double", a, b)
+			}
+			if b < a+4096 {
+				t.Errorf("steps %d, then %d at 4096 more units: the scan is not counted", a, b)
 			}
 		})
 	}

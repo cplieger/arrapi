@@ -85,32 +85,17 @@ type decl struct {
 	first, at, end int
 }
 
-// fieldModifiers may open a field's or an enum's head.
-var fieldModifiers = []string{"public", "private", "internal", "protected", "static", "readonly", "new", "const", "volatile", "unsafe"}
-
 // aliased are the names the declaration grammar reads; a using alias of one
 // would give the name another meaning.
 var aliased = []string{"Regex", "RegexReplace", "RegexOptions", "HashSet", "Dictionary", "StringComparer"}
 
-// findDecl finds symbol's one declaration among the file's members, whatever
-// its type: two refuse the symbol, and the one must have a type of kind
-// right after its modifiers and a supported form, a field initializer's =
-// (an enum: its body).
+// findDecl finds symbol's one declaration among the file's members: every
+// member head that mentions it in its declaration part is a candidate,
+// whatever its form, so two refuse the symbol. The one must declare it alone,
+// with a type of kind right after its modifiers and a supported form: a
+// field initializer's = (an enum: its body).
 func findDecl(toks []cslex.Token, symbol, kind string) (decl, error) {
-	r := &tokReader{toks: toks}
-	var found []decl
-	err := r.walkMembers(func(m csMember) (bool, error) {
-		head := toks[m.head:m.end]
-		if len(head) > 2 && head[0].Keyword("using") && slices.ContainsFunc(aliased, func(n string) bool { return head[1].Is(cslex.Ident, n) }) && assignment(head[2:]) {
-			return false, fail(head[0], "a using alias of a name the reader interprets")
-		}
-		for _, i := range declarators(head) {
-			if head[i].Is(cslex.Ident, symbol) {
-				found = append(found, decl{first: m.head, at: m.head + i + 1, end: m.end})
-			}
-		}
-		return false, nil
-	})
+	found, err := candidates(toks, symbol)
 	switch {
 	case err != nil:
 		return decl{}, err
@@ -120,7 +105,7 @@ func findDecl(toks []cslex.Token, symbol, kind string) (decl, error) {
 		return decl{}, fail(toks[found[1].at-1], "declared more than once")
 	}
 	d := found[0]
-	for d.first < d.at-1 && slices.ContainsFunc(fieldModifiers, toks[d.first].Keyword) {
+	for d.first < d.at-1 && isModifier(toks[d.first]) {
 		d.first++
 	}
 	for _, typ := range declTypes[kind] {
@@ -129,13 +114,40 @@ func findDecl(toks []cslex.Token, symbol, kind string) (decl, error) {
 			d.typ = text
 		}
 	}
-	if d.typ == "" {
+	var form bool
+	switch {
+	case d.typ == "":
 		return decl{}, errRenamed
+	case kind == kindEnum:
+		form = d.at == d.end && toks[d.end].Is(cslex.Punct, "{")
+	default:
+		form = assignment(toks[d.at:d.end]) && single(toks[d.first:d.end])
 	}
-	if kind == kindEnum && !(d.at == d.end && toks[d.end].Is(cslex.Punct, "{")) || kind != kindEnum && !assignment(toks[d.at:d.end]) {
+	if !form {
 		return decl{}, fail(toks[d.at-1], "declared in a form that is not read")
 	}
 	return d, nil
+}
+
+// candidates are the mentions of symbol in the declaration parts of the
+// file's member heads; a using alias of a name the grammar reads is refused.
+func candidates(toks []cslex.Token, symbol string) ([]decl, error) {
+	r := &tokReader{toks: toks}
+	var found []decl
+	err := r.walkMembers(func(m csMember) (bool, error) {
+		head := toks[m.head:m.end]
+		if alias := head; len(alias) > 1 && alias[0].Keyword("global") {
+			head = alias[1:]
+		}
+		if len(head) > 2 && head[0].Keyword("using") && slices.ContainsFunc(aliased, func(n string) bool { return head[1].Is(cslex.Ident, n) }) && assignment(head[2:]) {
+			return false, fail(head[0], "a using alias of a name the reader interprets")
+		}
+		for _, i := range mentions(toks[m.head:m.end], symbol) {
+			found = append(found, decl{first: m.head, at: m.head + i + 1, end: m.end})
+		}
+		return false, nil
+	})
+	return found, err
 }
 
 // matchType reports whether toks[at:] opens the type that words spell, with

@@ -86,18 +86,17 @@ type fixtureReader struct {
 	tokReader
 }
 
-// field is a member's name in the type body that declares it.
+// field is a member's name in the type that declares it.
 type field struct {
-	name  string
-	scope int
+	name, scope string
 }
 
 // source is a TestCaseSource that marks out[method], named by name in the
-// type body scope.
+// type scope.
 type source struct {
+	scope  string
 	name   cslex.Token
 	method int
-	scope  int
 }
 
 // attrs is what a member's attribute lists hold: its test case rows, the
@@ -115,8 +114,6 @@ var (
 	// see.
 	methodProducers = []string{"Theory", "Combinatorial", "Pairwise", "Sequential"}
 	paramProducers  = []string{"Values", "Range", "Random", "ValueSource"}
-	// methodModifiers may open a test method's head.
-	methodModifiers = []string{"public", "private", "internal", "protected", "static", "async", "virtual", "override", "sealed", "new", "unsafe"}
 )
 
 // member reads m's attribute lists and its parameters' and, for a test
@@ -147,23 +144,14 @@ func (f *fixtureReader) member(m csMember) (bool, error) {
 }
 
 // paramAttributes reads the attribute lists that open each parameter of m's
-// parameter list: its head's first ( at depth 0 before any =.
+// parameter list, if it has one.
 func (f *fixtureReader) paramAttributes(m csMember) error {
-	depth := 0
-	for f.pos = m.head; f.pos < m.end; f.pos++ {
-		t := f.toks[f.pos]
-		switch {
-		case depth == 0 && assignment(f.toks[f.pos:m.end]):
-			return nil
-		case depth == 0 && t.Is(cslex.Punct, "("):
-			return f.parameters()
-		case opener(t):
-			depth++
-		case closer(t):
-			depth--
-		}
+	open := parameterList(f.toks[m.head:m.end])
+	if open < 0 {
+		return nil
 	}
-	return nil
+	f.pos = m.head + open
+	return f.parameters()
 }
 
 // parameters reads, from the ( at pos to its ), the attribute lists at the
@@ -189,7 +177,6 @@ func (f *fixtureReader) parameters() error {
 	}
 }
 
-// usingAlias reports whether head is a using alias directive.
 func usingAlias(head []cslex.Token) bool {
 	if len(head) > 1 && head[0].Keyword("global") {
 		head = head[1:]
@@ -222,11 +209,10 @@ func isBrackets(t []cslex.Token) bool {
 	return len(t) == 2 && t[0].Is(cslex.Punct, "[") && t[1].Is(cslex.Punct, "]")
 }
 
-// staticModifiers reports whether mods are modifiers, static among them.
 func staticModifiers(mods []cslex.Token) bool {
 	static := false
 	for _, t := range mods {
-		if !slices.ContainsFunc(typeModifiers, t.Keyword) {
+		if !isModifier(t) {
 			return false
 		}
 		static = static || t.Keyword("static")
@@ -234,7 +220,6 @@ func staticModifiers(mods []cslex.Token) bool {
 	return static
 }
 
-// resolve adds each test case source's rows to its method.
 func (f *fixtureReader) resolve() error {
 	for _, src := range f.sources {
 		rows, err := f.sourceRows(src)
@@ -267,10 +252,14 @@ func (f *fixtureReader) sourceRows(src source) ([][]json.RawMessage, error) {
 	rows := [][]json.RawMessage{}
 	for _, e := range initializer(body) {
 		args := [][]cslex.Token{e}
-		if inner, ok := objectArray(e); ok {
+		inner, ok := objectArray(e)
+		switch bare := unwrap(e); {
+		case len(e) == 0:
+			return nil, fail(src.name, "an empty test case source element")
+		case ok:
 			args = initializer(inner)
-		} else if e[0].Keyword("new") {
-			return nil, fail(e[0], "a test case source element that is not read")
+		case bare[0].Keyword("new"):
+			return nil, fail(bare[0], "a test case source element that is not read")
 		}
 		row, err := f.row(src.name, args)
 		if err != nil {
@@ -279,6 +268,18 @@ func (f *fixtureReader) sourceRows(src source) ([][]json.RawMessage, error) {
 		rows = append(rows, row)
 	}
 	return rows, nil
+}
+
+// unwrap strips the parentheses that enclose all of e.
+func unwrap(e []cslex.Token) []cslex.Token {
+	for len(e) > 2 && e[0].Is(cslex.Punct, "(") {
+		r := &tokReader{toks: e, pos: 1}
+		if _, err := r.until(")"); err != nil || r.pos != len(e) {
+			break
+		}
+		e = e[1 : len(e)-1]
+	}
+	return e
 }
 
 // initializer is a collection initializer's elements: an optional comma
@@ -496,7 +497,7 @@ func (f *fixtureReader) literalArg(name cslex.Token, arg []cslex.Token) (json.Ra
 
 // testMethod reads the method that a's test cases or sources mark, at its
 // head's end; a source's rows are added once the whole file is read.
-func (f *fixtureReader) testMethod(a *attrs, head []cslex.Token, scope int) error {
+func (f *fixtureReader) testMethod(a *attrs, head []cslex.Token, scope string) error {
 	switch {
 	case len(head) == 0:
 		return fail(f.peek(), "test cases with no method after them")
@@ -523,7 +524,7 @@ func (f *fixtureReader) testMethod(a *attrs, head []cslex.Token, scope int) erro
 // that ends the head. It returns the name.
 func methodName(head []cslex.Token) (string, bool) {
 	i := 0
-	for i < len(head) && slices.ContainsFunc(methodModifiers, head[i].Keyword) {
+	for i < len(head) && isModifier(head[i]) {
 		i++
 	}
 	if i == len(head) || head[i].Kind != cslex.Ident {

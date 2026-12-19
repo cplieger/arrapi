@@ -74,7 +74,7 @@ func Parse(src []byte) (map[string]Decl, error) {
 	}
 	out := map[string]Decl{}
 	for i := 0; i+1 < len(toks); i++ {
-		if i+2 < len(toks) && toks[i].Keyword("using") && slices.ContainsFunc(aliased, func(n string) bool { return toks[i+1].Is(cslex.Ident, n) }) && toks[i+2].Is(cslex.Punct, "=") {
+		if aliasAt(toks, i) {
 			return nil, failAt(toks[i], "a using alias of a name the reader interprets")
 		}
 		name, init, provides, err := opening(toks, i)
@@ -105,6 +105,12 @@ func Parse(src []byte) (map[string]Decl, error) {
 // aliased are the names the grammar reads; a using alias of one would give
 // the name another meaning.
 var aliased = []string{typeRegex, typeRegexReplace, "RegexOptions", typeDictionary, "IDictionary", "StringComparer"}
+
+// aliasAt reports whether toks[i:] opens a using alias of a name the
+// grammar reads.
+func aliasAt(toks []cslex.Token, i int) bool {
+	return i+2 < len(toks) && toks[i].Keyword("using") && slices.ContainsFunc(aliased, func(n string) bool { return toks[i+1].Is(cslex.Ident, n) }) && toks[i+2].Is(cslex.Punct, "=")
+}
 
 func failAt(t cslex.Token, what string) error { return &cslex.Error{Line: t.Line, What: what} }
 

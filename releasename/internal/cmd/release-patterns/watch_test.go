@@ -459,6 +459,16 @@ func TestNoticeLogicOutsideImportedSymbols(t *testing.T) {
 			t.Errorf("got %v", ids(got))
 		}
 	})
+	t.Run("a sibling variable of an imported declaration stays visible", func(t *testing.T) {
+		u := newWatchUpstream()
+		src := strings.Replace(watchParser, "RegexOptions.IgnoreCase);", "RegexOptions.IgnoreCase), HelperRegex = new(@\"a\");", 1)
+		u.put(sonarrRp, recordedP, parserPath, src)
+		u.atHead(sonarrRp, parserPath, strings.Replace(src, `new(@"a")`, `new(@"b")`, 1))
+		got := runNotices(t, u)
+		if len(got) != 1 || !strings.Contains(got[0].Body, `HelperRegex = new(@"b");`) {
+			t.Errorf("got %v", got)
+		}
+	})
 	t.Run("an imported declaration with no terminator stays visible", func(t *testing.T) {
 		u := newWatchUpstream()
 		src := strings.Replace(watchParser, "RegexOptions.IgnoreCase);", "RegexOptions.IgnoreCase)", 1)

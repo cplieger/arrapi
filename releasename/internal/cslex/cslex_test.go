@@ -119,6 +119,9 @@ func TestLexRefuses(t *testing.T) {
 		{"two characters", `'ab'`, "line 1: unterminated character literal"},
 		{"a lone } in an interpolated string", `$"a}b"`, "line 1: an interpolated string holds a lone }"},
 		{"a { in a format", `$"{x:{}"`, "line 1: an interpolation format holds a { or a quote"},
+		{"a doubled { in a format", `$"{x:{{a}"`, "line 1: an interpolation format holds a { or a quote"},
+		{"a hex literal with no digits", "0x", "line 1: a numeric literal with no digits"},
+		{"a binary literal with no digits", "0b_", "line 1: a numeric literal with no digits"},
 		{"a quote in a format", `$"{x:a"b}"`, "line 1: an interpolation format holds a { or a quote"},
 		{"a } after a format's end", `$"{x:a}}b}"`, "line 1: an interpolated string holds a lone }"},
 		{"an escape that yields a brace in a format", `$"{x:\x7B}"`, "line 1: an escape in an interpolated string yields a brace"},
@@ -185,9 +188,15 @@ func TestLineBreak(t *testing.T) {
 		name, s string
 		want    int
 	}{
-		{"CR LF", "\r\nx", 2}, {"CR", "\rx", 1}, {"LF", "\nx", 1}, {"next line", "\u0085x", 2},
-		{"line separator", "\u2028x", 3}, {"paragraph separator", "\u2029x", 3},
-		{"a break later", "x\n", 0}, {"nothing", "", 0}, {"a neighbour of U+2028", "\u2027", 0},
+		{"CR LF", "\r\nx", 2},
+		{"CR", "\rx", 1},
+		{"LF", "\nx", 1},
+		{"next line", "\u0085x", 2},
+		{"line separator", "\u2028x", 3},
+		{"paragraph separator", "\u2029x", 3},
+		{"a break later", "x\n", 0},
+		{"nothing", "", 0},
+		{"a neighbour of U+2028", "\u2027", 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if got := LineBreak(c.s); got != c.want {

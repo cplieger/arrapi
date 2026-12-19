@@ -213,21 +213,30 @@ func (l *lexer) token(rest string, r rune, w int) error {
 		n := l.identLen(rest[1:])
 		l.emit(Ident, rest[1:1+n], l.pos, l.pos+1+n, true)
 	case isDigit(r) || r == '.' && len(rest) > 1 && isDec(rest[1]) && !l.after('.'):
-		n, ok := l.number(rest)
-		if !ok {
-			return l.fail(l.pos, "a numeric literal whose digits end in _")
+		n, refusal := l.number(rest)
+		if refusal != "" {
+			return l.fail(l.pos, refusal)
 		}
 		l.emit(Number, rest[:n], l.pos, l.pos+n, false)
 	case isIdentStart(r):
 		n := l.identLen(rest)
 		l.emit(Ident, rest[:n], l.pos, l.pos+n, false)
+	default:
+		return l.punct(rest, r, w)
+	}
+	return nil
+}
+
+// punct emits the punctuation rune r of width w at pos, refusing a Unicode
+// escape and a formatting character, which could hide an identifier.
+func (l *lexer) punct(rest string, r rune, w int) error {
+	switch {
 	case r == '\\' && len(rest) > 1 && (rest[1] == 'u' || rest[1] == 'U'):
 		return l.fail(l.pos, "a Unicode escape in an identifier is not read")
 	case unicode.Is(unicode.Cf, r):
 		return l.fail(l.pos, "a formatting character in code is not read")
-	default:
-		l.emit(Punct, rest[:w], l.pos, l.pos+w, false)
 	}
+	l.emit(Punct, rest[:w], l.pos, l.pos+w, false)
 	return nil
 }
 
@@ -257,27 +266,25 @@ func (l *lexer) literal(rest string, r rune) (opens bool, err error) {
 	return false, nil
 }
 
-// interpolated reports whether s opens an interpolated string.
 func interpolated(s string) bool {
 	return strings.HasPrefix(s, `$"`) || strings.HasPrefix(s, `$@"`) || strings.HasPrefix(s, `@$"`)
 }
 
-// str emits the string at pos ending at end.
 func (l *lexer) str(value string, end int) error {
-	if _, err := l.stringEnd(l.pos, end); err != nil {
+	if _, err := l.stringEnd(literalAt{open: l.pos}, end); err != nil {
 		return err
 	}
 	l.emit(String, value, l.pos, end, false)
 	return nil
 }
 
-// stringEnd is the length of the string from start to end, refusing a
-// UTF-8 string's suffix after it.
-func (l *lexer) stringEnd(start, end int) (int, error) {
+// stringEnd is the length of s's string, which ends at end, refusing a UTF-8
+// string's suffix after it.
+func (l *lexer) stringEnd(s literalAt, end int) (int, error) {
 	if strings.HasPrefix(l.src[end:], "u8") || strings.HasPrefix(l.src[end:], "U8") {
-		return 0, l.fail(start, "UTF-8 string literals are not read")
+		return 0, l.fail(s.open, "UTF-8 string literals are not read")
 	}
-	return end - start, nil
+	return end - s.open, nil
 }
 
 // after reports whether the byte before pos is c.
@@ -346,8 +353,8 @@ func (l *lexer) regular(open int) (value string, end int, err error) {
 	var units []uint16
 	for i := open + 1; i < len(l.src); {
 		l.steps++
-		switch {
-		case l.src[i] == '"':
+		switch l.src[i] {
+		case '"':
 			value, ok := decode(units)
 			if !ok {
 				return "", 0, l.fail(open, "a string holds a lone surrogate")
@@ -528,14 +535,13 @@ func (l *lexer) interpolatedAt(open int) (int, error) {
 	return 0, l.fail(open, "unterminated interpolated string")
 }
 
-// literalAt is the string literal a scan is in: the offset it opens at,
-// whose line a refusal names, and whether it is verbatim.
+// literalAt is the string literal a scan is in: the offset it opens at, for
+// the refusals that name its line, and whether it is verbatim.
 type literalAt struct {
 	open     int
 	verbatim bool
 }
 
-// isBrace reports whether u is { or }.
 func isBrace(u uint16) bool { return u == '{' || u == '}' }
 
 // textUnit reads one character of s's text at i, appending its UTF-16
@@ -626,13 +632,13 @@ func (l *lexer) skipInHole(i int) (n int, err error) {
 		if end < 0 {
 			return 0, l.fail(i, "unterminated verbatim string")
 		}
-		return l.stringEnd(i, end)
+		return l.stringEnd(literalAt{open: i}, end)
 	case r == '"':
 		_, end, err := l.regular(i)
 		if err != nil {
 			return 0, err
 		}
-		return l.stringEnd(i, end)
+		return l.stringEnd(literalAt{open: i}, end)
 	case r == '\'':
 		_, end, err := l.charAt(i)
 		return end - i, err
@@ -720,35 +726,43 @@ func allHex(s string) bool {
 }
 
 // number is the length of the numeric literal at the start of s, which
-// starts with an ASCII digit or a dot before one; ok is false when one of
-// its digit runs ends in _.
-func (l *lexer) number(s string) (n int, ok bool) {
+// starts with an ASCII digit or a dot before one, with a refusal when a
+// digit run is empty or ends in _.
+func (l *lexer) number(s string) (n int, refusal string) {
+	const trailing = "a numeric literal whose digits end in _"
 	if len(s) > 1 && s[0] == '0' && strings.IndexByte("xXbB", s[1]) >= 0 {
 		digit := isHex
 		if s[1]|0x20 == 'b' {
 			digit = func(c byte) bool { return c == '0' || c == '1' }
 		}
-		i := l.digits(s, 2, digit)
-		return suffix(s, i, "ul"), i > 2 && s[i-1] != '_'
+		switch i := l.digits(s, 2, digit); {
+		case strings.Trim(s[2:i], "_") == "":
+			return 0, "a numeric literal with no digits"
+		case s[i-1] == '_':
+			return 0, trailing
+		default:
+			return suffix(s, i, "ul"), ""
+		}
 	}
+	allowed := "uldfm"
 	i := l.digits(s, 0, isDec)
-	ok, real := i == 0 || s[i-1] != '_', false
+	ends := []int{i}
 	if i+1 < len(s) && s[i] == '.' && isDec(s[i+1]) {
-		i, real = l.digits(s, i+1, isDec), true
-		ok = ok && s[i-1] != '_'
+		i, allowed = l.digits(s, i+1, isDec), "dfm"
+		ends = append(ends, i)
 	}
 	if j := exponent(s, i); j > i {
-		i, real = l.digits(s, j, isDec), true
-		ok = ok && s[i-1] != '_'
+		i, allowed = l.digits(s, j, isDec), "dfm"
+		ends = append(ends, i)
 	}
-	if real {
-		return suffix(s, i, "dfm"), ok
+	for _, e := range ends {
+		if e > 0 && s[e-1] == '_' {
+			return 0, trailing
+		}
 	}
-	return suffix(s, i, "uldfm"), ok
+	return suffix(s, i, allowed), ""
 }
 
-// digits is the offset after the digits digit takes, and underscores, from i
-// on.
 func (l *lexer) digits(s string, i int, digit func(byte) bool) int {
 	for i < len(s) && (digit(s[i]) || s[i] == '_') {
 		l.steps++
