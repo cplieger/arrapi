@@ -270,13 +270,14 @@ type Info struct {
 	SeasonTitle     bool // v5: the name read by ParseSeasonTitle as a season's own title
 }
 
-// Read reads name with set. ctx bounds the call and should carry a deadline:
-// a set's first call compiles its rules first, which ctx does not interrupt
-// (a ctx done before the call skips it), and a match in flight can overrun
-// ctx by about 200 ms (one engine call's timeout plus the engine's clock
-// tick). A daily reading's cutoff uses the host's local clock, as the set's
-// Sonarr line does on its own host. A set this package does not carry reads
-// as the zero SetReading.
+// Read reads name with set. A name Refuses refuses, or a ctx done before the
+// call, is refused before any work. Otherwise a set's first call compiles its
+// rules, which ctx does not interrupt; then the reading runs under ctx, which
+// should carry a deadline, and under the set's budget of 250 ms, and a match
+// in flight can run about 200 ms past either (one engine call's timeout plus
+// the engine's clock tick). A daily reading's cutoff uses the host's local
+// clock, as the set's Sonarr line does on its own host. A set this package
+// does not carry reads as the zero SetReading.
 func Read(ctx context.Context, set Set, name string) SetReading {
 	port, ok := ports[set]
 	if !ok {
@@ -326,9 +327,9 @@ func titleKeyOf(ctx context.Context, port porter, title string, budget time.Dura
 	return key, nil
 }
 
-// timed is the call Read and TitleKey share: the up-front refusals, a done
-// ctx before the set's first-use compile, then work under one clock, whose
-// end is checked once more after work returns.
+// timed is the call Read and TitleKey share. The clock starts after the
+// set's first-use compile, so the budget bounds the work alone, and it is
+// checked once more after the work, which can return with no engine call.
 func timed(ctx context.Context, port porter, name string, budget time.Duration, work func(*clock) error) (ReadReason, bool) {
 	if reason, refused := Refuses(name); refused {
 		return reason, true

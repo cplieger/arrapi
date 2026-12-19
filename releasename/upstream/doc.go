@@ -7,8 +7,8 @@
 // edition patterns and TRaSH-Guides' streaming and codec custom formats,
 // imported as published into patterns_gen.go by the release-patterns
 // generator and run by netregex with .NET's match semantics, plus a few
-// height spellings of its own: a bare bd720, bd1080 or bd2160, 640x480p,
-// 3840x2160p and an upper-case 848X480.
+// height spellings of its own: BD720p, a bare bd720, bd1080 or bd2160,
+// 640x480p and 3840x2160p.
 //
 // The package is licensed GPL-3.0-or-later; the files holding Sonarr's or
 // Radarr's patterns or a port of their code also carry their GPL-3.0-only

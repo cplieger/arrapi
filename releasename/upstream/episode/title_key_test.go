@@ -113,6 +113,11 @@ func TestRemoveDiacritics(t *testing.T) {
 	}
 }
 
+func isRefusal(err error, want ReadReason) bool {
+	re, ok := errors.AsType[*RefusalError](err)
+	return ok && re.Reason == want
+}
+
 // fakePort records whether a call compiled its rules and runs work inside
 // a read or a title key, with no engine call.
 type fakePort struct {

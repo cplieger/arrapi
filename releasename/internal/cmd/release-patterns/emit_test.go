@@ -8,8 +8,6 @@ import (
 	"testing"
 )
 
-// TestReadConstNamesSkipsEmptyBlocks: a const () declaration holds no type
-// to read, and the typed block after it is still read.
 func TestReadConstNamesSkipsEmptyBlocks(t *testing.T) {
 	name := filepath.Join(t.TempDir(), "types.go")
 	src := "package releasename\n\ntype Codec uint8\n\nconst ()\n\nconst (\n\tCodecA Codec = 1 << iota\n\tCodecB\n)\n"

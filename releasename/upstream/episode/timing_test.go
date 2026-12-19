@@ -13,13 +13,11 @@ import "testing"
 // TestReadLongNames reads maxLenNames on both sets with the production match
 // timeout and set budget: none may run out of time.
 func TestReadLongNames(t *testing.T) {
-	for _, tc := range maxLenNames {
-		for set, want := range map[Set]Outcome{SetSonarrV4: tc.v4, SetSonarrV5: tc.v5} {
-			if got := Read(t.Context(), set, tc.name); got.Outcome != want {
-				t.Errorf("%v %q: outcome %v %v, want %v", set, tc.name, got.Outcome, got.Refusal, want)
-			}
+	for i, tc := range maxLenNames {
+		for _, set := range []Set{SetSonarrV4, SetSonarrV5} {
+			checkMaxLen(t, i, set, Read(t.Context(), set, tc.name))
 			if key, err := TitleKey(t.Context(), set, tc.name); err != nil || key == "" {
-				t.Errorf("%v %q: TitleKey %q, %v", set, tc.name, key, err)
+				t.Errorf("%v row %d: TitleKey %q, %v", set, i, key, err)
 			}
 		}
 	}

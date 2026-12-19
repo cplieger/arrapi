@@ -462,8 +462,8 @@ func (t *kindTables) patternHeight(s string) releasename.Resolution {
 func (t *kindTables) spelledHeight(s string) releasename.Resolution {
 	lower := strings.ToLower(s)
 	if t.animeBluray.MatchString(s) || t.animeWebDL.MatchString(s) {
-		// A bare bd1080 is a tag only with no letter beside it: BD1080AF is
-		// a checksum.
+		// A bare bd1080 is a tag only with no letter or digit of any script
+		// beside it, after its optional p: BD1080AF is a checksum.
 		for _, h := range animeHeights {
 			if n := strconv.Itoa(int(h)); spells(lower, n+"p", false, unicode.IsDigit) || h != releasename.R480p && spells(lower, "bd"+n, true, alnum) {
 				return h
@@ -483,8 +483,6 @@ func (t *kindTables) spelledHeight(s string) releasename.Resolution {
 	return 0
 }
 
-// spells reports whether s holds tok, followed by a p when p allows one,
-// with no rune joins accepts right before or after it.
 func spells(s, tok string, p bool, joins func(rune) bool) bool {
 	for i := 0; ; {
 		j := strings.Index(s[i:], tok)

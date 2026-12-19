@@ -57,8 +57,6 @@ func codecFile(f *fixture) map[string]any {
 	return codecRow(f)["files"].(map[string]any)["sonarr"].(map[string]any)
 }
 
-// emittedFamily holds the generated table to exactly one codec/wide row with
-// releasename.CodecWide, no label and one spec: the title pattern \bwide265\b.
 func emittedFamily(t *testing.T, f *fixture) {
 	t.Helper()
 	var rows []tableRow
@@ -124,8 +122,6 @@ func TestGenerateCodecFamilyAfterItsPolicy(t *testing.T) {
 	emittedFamily(t, f)
 }
 
-// TestGenerateRefusesCodecRows: each wrong codec row or Source condition is
-// refused, and nothing is written.
 func TestGenerateRefusesCodecRows(t *testing.T) {
 	spec := func(f *fixture, old, new string) {
 		f.files[trashRepo+"/"+codecPath] = strings.Replace(fixtureCodecCF, old, new, 1)

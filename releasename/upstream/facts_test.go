@@ -156,8 +156,7 @@ func TestReadFactsParsed(t *testing.T) {
 	}
 }
 
-// TestCodecFamilyIsOneSpec: a codec row with no spec, or two, stops the
-// package with the table's message, never an index panic.
+// TestCodecFamilyIsOneSpec: the table's message, never an index panic.
 func TestCodecFamilyIsOneSpec(t *testing.T) {
 	spec := table.Spec{Kind: "title", Pattern: "x"}
 	for _, specs := range [][]table.Spec{nil, {spec, spec}} {

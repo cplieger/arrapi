@@ -13,8 +13,6 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
-
-	"github.com/dlclark/regexp2/v2"
 )
 
 func mustChoose(t *testing.T, set Set, name string) (SetReading, Reading) {
@@ -465,26 +463,23 @@ func TestReadRefusals(t *testing.T) {
 // engine call after the budget ends is never started.
 func TestBudget(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		for _, tc := range []struct {
-			sleep   time.Duration
-			refused bool
-		}{{2 * time.Nanosecond, true}, {time.Nanosecond, false}} {
-			p := &fakePort{work: func() { time.Sleep(tc.sleep) }}
-			if got := readSet(t.Context(), SetSonarrV4, p, "Show", time.Nanosecond); (got.Outcome == OutcomeRefused && got.Refusal == ReasonBudget) != tc.refused {
-				t.Errorf("Read, work of %v: outcome %v %v, want refused for budget %t", tc.sleep, got.Outcome, got.Refusal, tc.refused)
-			}
-			_, err := titleKeyOf(t.Context(), p, "Show", time.Nanosecond)
-			if re, ok := errors.AsType[*RefusalError](err); (ok && re.Reason == ReasonBudget) != tc.refused {
-				t.Errorf("TitleKey, work of %v: %v, want refused for budget %t", tc.sleep, err, tc.refused)
-			}
+		past := &fakePort{work: func() { time.Sleep(2 * time.Nanosecond) }}
+		if got := readSet(t.Context(), SetSonarrV4, past, "Show", time.Nanosecond); got.Outcome != OutcomeRefused || got.Refusal != ReasonBudget {
+			t.Errorf("Read past the budget: outcome %v %v, want refused for budget", got.Outcome, got.Refusal)
 		}
-		re, err := compile(&pattern{expr: `Show`}, regexp2.DefaultMatchTimeout)
-		if err != nil {
-			t.Fatal(err)
+		if _, err := titleKeyOf(t.Context(), past, "Show", time.Nanosecond); !isRefusal(err, ReasonBudget) {
+			t.Errorf("TitleKey past the budget: %v, want a refusal for budget", err)
+		}
+		at := &fakePort{work: func() { time.Sleep(time.Nanosecond) }}
+		if got := readSet(t.Context(), SetSonarrV4, at, "Show", time.Nanosecond); got.Outcome != OutcomeRead {
+			t.Errorf("Read at the budget: outcome %v %v, want read", got.Outcome, got.Refusal)
+		}
+		if key, err := titleKeyOf(t.Context(), at, "Show", time.Nanosecond); key != "key" || err != nil {
+			t.Errorf("TitleKey at the budget: %q, %v; want the key", key, err)
 		}
 		c := newClock(t.Context(), time.Nanosecond)
 		time.Sleep(2 * time.Nanosecond)
-		if _, err := c.matches(re, newText("Show")); !errors.Is(err, errBudget) {
+		if _, err := c.matches(nil, newText("Show")); !errors.Is(err, errBudget) {
 			t.Errorf("an engine call after the budget: %v, want errBudget", err)
 		}
 	})

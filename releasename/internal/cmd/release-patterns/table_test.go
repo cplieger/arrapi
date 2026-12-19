@@ -24,7 +24,6 @@ func committedTable(t *testing.T, name string) []tableRow {
 	return readTable(t, rootPath(repoRoot, generated), name)
 }
 
-// readTable reads the rows of the table variable name in the Go file file.
 func readTable(t *testing.T, file, name string) []tableRow {
 	t.Helper()
 	fset := token.NewFileSet()
@@ -58,8 +57,6 @@ func readTable(t *testing.T, file, name string) []tableRow {
 	return nil
 }
 
-// readList reads the rows of a composite literal's source text, such as a
-// row's Specs field.
 func readList(t *testing.T, src string) []tableRow {
 	t.Helper()
 	fset := token.NewFileSet()

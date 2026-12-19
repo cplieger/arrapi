@@ -558,8 +558,6 @@ func (f *fixtureReader) block() ([]string, error) {
 	}
 }
 
-// writes reports whether toks[i] is an assignment, a compound assignment,
-// ++ or --.
 func writes(toks []cslex.Token, i int) bool {
 	glued := func(a int) bool { return a >= 0 && a+1 < len(toks) && toks[a].End == toks[a+1].Start }
 	t := toks[i]
@@ -580,7 +578,6 @@ func writes(toks []cslex.Token, i int) bool {
 	return false
 }
 
-// namedArgument reports whether toks[i] is the colon of a named argument.
 func namedArgument(toks []cslex.Token, i int) bool {
 	if !toks[i].Is(cslex.Punct, ":") || i < 2 || toks[i-1].Kind != cslex.Ident {
 		return false
