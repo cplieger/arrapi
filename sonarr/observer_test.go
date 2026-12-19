@@ -2,12 +2,15 @@ package sonarr
 
 import (
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/cplieger/arrapi/v4"
@@ -417,16 +420,23 @@ func TestObserverReportsTheBlockedV5Probe(t *testing.T) {
 		se, ok := errors.AsType[*arrapi.StatusError](e)
 		return ok && se.Code == http.StatusNotFound && se.Path == "/api/v5/system/status"
 	}
-	for name, hidden := range map[string]bool{"announced": false, "/api hidden": true} {
+	for name, tc := range map[string]struct {
+		hidden   bool
+		requests []string
+	}{
+		"announced":   {false, detectV5},
+		"/api hidden": {true, []string{"GET /api", "GET /api/v5/system/status", "GET /api/v3/system/status"}},
+	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFake().sonarr5(v5)
-			if hidden {
+			if tc.hidden {
 				f.on("GET /api", ans(404, v5, ""))
 			}
 			f.on("GET /api/v5/system/status", ans(404, v5, ""))
 			w := &watcher{}
 			_, err := newClient(t, f, WithObserver(w.observer())).Info(t.Context())
 			wantUnsupported(t, err, arrapi.ReasonV5Unreachable)
+			wantRequests(t, f, tc.requests...)
 			if ue, _ := errors.AsType[*arrapi.UnsupportedAPIError](err); ue.Err != nil {
 				t.Errorf("UnsupportedAPIError.Err = %v, want nil", ue.Err)
 			}
@@ -441,11 +451,53 @@ func TestObserverReportsTheBlockedV5Probe(t *testing.T) {
 }
 
 func TestDetectEndsOnA404FromAnotherVersion(t *testing.T) {
-	f := newFake().sonarr5(v5)
-	f.on("GET /api/v5/system/status", ans(404, v4, ""))
-	_, err := newClient(t, f).Info(t.Context())
-	if _, ok := errors.AsType[*arrapi.ServerChangedError](err); !ok {
-		t.Fatalf("err = %v, want a *arrapi.ServerChangedError", err)
+	for name, hidden := range map[string]bool{"announced": false, "/api hidden": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake().sonarr5(v5)
+			if hidden {
+				f.on("GET /api", ans(404, v5, ""))
+			}
+			f.on("GET /api/v5/system/status", ans(404, v4, ""))
+			_, err := newClient(t, f).Info(t.Context())
+			if _, ok := errors.AsType[*arrapi.ServerChangedError](err); !ok {
+				t.Fatalf("err = %v, want a *arrapi.ServerChangedError", err)
+			}
+			wantRequests(t, f, "GET /api", "GET /api/v5/system/status")
+		})
 	}
-	wantRequests(t, f, "GET /api", "GET /api/v5/system/status")
+}
+
+// urlErrBody stalls until its request's context ends, then fails as a *url.Error naming
+// the request URL, a cause httpclient.LogSafeError reduces.
+type urlErrBody struct{ req *http.Request }
+
+func (b urlErrBody) Read([]byte) (int, error) {
+	<-b.req.Context().Done()
+	return 0, &url.Error{Op: "read", URL: b.req.URL.String(), Err: b.req.Context().Err()}
+}
+
+// TestObserverRecordsCarryTheAttemptTimeout pins the per-attempt timeout mark on the
+// records of a read whose accepted body stalls past WithTimeout, as on its error.
+func TestObserverRecordsCarryTheAttemptTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFake().sonarr4(v4)
+		rt := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			resp, err := f.RoundTrip(req)
+			if err == nil && req.Method+" "+req.URL.Path == v4Series {
+				resp.Body = io.NopCloser(urlErrBody{req})
+			}
+			return resp, err
+		})
+		w := &watcher{}
+		c := newClient(t, f, WithHTTPClient(&http.Client{Transport: rt}), WithMaxAttempts(1), WithTimeout(10*time.Millisecond), WithObserver(w.observer()))
+		if _, err := c.Series(t.Context()); !httpclient.IsAttemptTimeout(err) {
+			t.Fatalf("Series = %v, want the attempt-timeout mark", err)
+		}
+		a, o := w.attempts[len(w.attempts)-1], w.lastOutcome(t)
+		for what, err := range map[string]error{"Attempt.Err": a.Err, "Outcome.Err": o.Err} {
+			if _, raw := errors.AsType[*url.Error](err); !httpclient.IsAttemptTimeout(err) || raw {
+				t.Errorf("%s = %v, want the mark over the reduced body-read error", what, err)
+			}
+		}
+	})
 }

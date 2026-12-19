@@ -125,7 +125,7 @@ func (p *prober) announced(ctx context.Context, ev evidence) (*transport.Detecti
 	var st StatusDoc
 	o := p.probe(ctx, path, shown, &st)
 	if o.is404() {
-		if n, _ := generation(ev.current); p.app == arrapi.AppSonarr && n >= 5 {
+		if p.app == arrapi.AppSonarr && ev.current == string(arrapi.APIv5) {
 			return nil, &arrapi.UnsupportedAPIError{
 				Reason: arrapi.ReasonV5Unreachable, Want: p.app, Path: shown,
 				Current: present(p.t, ev.current), Deprecated: presentAll(p.t, ev.deprecated),
@@ -152,17 +152,16 @@ func (p *prober) hidden(ctx context.Context) (*transport.Detection, error) {
 	if o.is404() {
 		return nil, o.err
 	}
-	return p.status(o, st, pathV3Status, evidence{current: "v3"})
+	return p.status(o, st, pathV3Status, evidence{current: "v3", v5Missing: p.app == arrapi.AppSonarr})
 }
 
-// path is the status path as an error shows it.
-func (p *prober) status(o *probeOutcome, st StatusDoc, path string, ev evidence) (*transport.Detection, error) {
+func (p *prober) status(o *probeOutcome, st StatusDoc, shown string, ev evidence) (*transport.Detection, error) {
 	if !o.verdictAccept() {
 		return nil, o.err
 	}
 	refuse := func(reason arrapi.UnsupportedReason) error {
 		e := &arrapi.UnsupportedAPIError{
-			Reason: reason, Want: p.app, Path: path,
+			Reason: reason, Want: p.app, Path: shown,
 			App: present(p.t, st.AppName), Version: present(p.t, st.Version),
 		}
 		if ev.announced {
@@ -176,7 +175,7 @@ func (p *prober) status(o *probeOutcome, st StatusDoc, path string, ev evidence)
 		if o.last.CutJSON {
 			reason = arrapi.ReasonDamagedAnswer
 		}
-		return nil, &arrapi.UnsupportedAPIError{Reason: reason, Want: p.app, Path: path, Err: o.err}
+		return nil, &arrapi.UnsupportedAPIError{Reason: reason, Want: p.app, Path: shown, Err: o.err}
 	case !transport.ASCIIEqualFold(st.AppName, p.app):
 		return nil, refuse(arrapi.ReasonWrongApp)
 	case o.meta.AppVersion == "":

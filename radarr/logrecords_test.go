@@ -57,6 +57,15 @@ func wantErrorAttr(t *testing.T, rec map[string]any, class, want string, logged 
 
 var loggedErrorText = map[string]bool{"by default": false, "WithLoggedErrorText": true}
 
+// logMode is the option of a logging mode: WithLoggedErrorText(true), or none, so the
+// default mode runs on the real default.
+func logMode(logged bool) Option {
+	if logged {
+		return WithLoggedErrorText(true)
+	}
+	return func(*options) {}
+}
+
 // TestReadRecordsCarryNoServerText: a read answered 503 twice writes a retry record
 // and an exhaustion record, each naming the app, the path and the status; the server's
 // message or body reaches neither in either logging mode, because a *arrapi.StatusError
@@ -72,7 +81,7 @@ func TestReadRecordsCarryNoServerText(t *testing.T) {
 				out, logger := jsonLog()
 				f := newFake().radarr(vRadarr)
 				f.on(movies, ans(http.StatusServiceUnavailable, vRadarr, body))
-				c := newClient(t, f, WithMaxAttempts(2), logger, WithLoggedErrorText(logged))
+				c := newClient(t, f, WithMaxAttempts(2), logger, logMode(logged))
 				if _, err := c.Movies(t.Context()); err == nil {
 					t.Fatal("Movies succeeded on a 503")
 				}
@@ -120,7 +129,7 @@ func TestCommandRecordIncludesUnclassifiedBodyReadTextOnlyInTextMode(t *testing.
 			f := newFake().radarr(vRadarr)
 			f.on(command, ans(http.StatusCreated, vRadarr, `{"id":77}`))
 			rt := failingBody{f: f, route: command, err: quoted}
-			c := newClient(t, f, WithHTTPClient(&http.Client{Transport: rt}), logger, WithLoggedErrorText(logged))
+			c := newClient(t, f, WithHTTPClient(&http.Client{Transport: rt}), logger, logMode(logged))
 			if id, err := c.MoviesSearch(t.Context(), []int{41}); id != 0 || err != nil {
 				t.Fatalf("MoviesSearch = (%d, %v), want (0, nil)", id, err)
 			}
@@ -145,7 +154,7 @@ func TestDetectedRecordCarriesNoServerText(t *testing.T) {
 			out, logger := jsonLog()
 			f := newFake().radarr(vRadarr)
 			f.on("GET /api/v3/system/status", ans(http.StatusOK, vRadarr, statusBody("Radarr", vRadarr+" "+serverMarker)))
-			c := newClient(t, f, logger, WithLoggedErrorText(logged))
+			c := newClient(t, f, logger, logMode(logged))
 			if _, err := c.Movies(t.Context()); err != nil {
 				t.Fatalf("Movies: %v", err)
 			}

@@ -13,6 +13,7 @@ type evidence struct {
 	current    string   // /api "current", or the answering status path's generation
 	deprecated []string // well-formed tokens only; nil when /api was hidden
 	announced  bool     // /api was readable
+	v5Missing  bool     // a Sonarr /api/v5 status probe ended on a 404 before this answer
 }
 
 // selection is the engine a detection chose.
@@ -57,13 +58,11 @@ func selectEngine(want string, ev evidence, major int) (selection, arrapi.Unsupp
 	switch {
 	case ev.lists("v5") && major >= 5:
 		return selection{api: arrapi.APIv5, deprecated: ev.current != "v5"}, 0
-	case !ev.announced && ev.current == "v5":
-		return selection{}, arrapi.ReasonUnsupportedVersion
 	case ev.current == "v3" && major == 4:
 		return selection{api: arrapi.APIv3}, 0
-	case !ev.announced && ev.current == "v3" && major >= 5:
+	case ev.v5Missing && major >= 5:
 		return selection{}, arrapi.ReasonV5Unreachable
-	case ev.current == "v3":
+	case ev.lists("v5") || ev.current == "v3":
 		return selection{}, arrapi.ReasonUnsupportedVersion
 	}
 	return selection{}, arrapi.ReasonUnknownGeneration

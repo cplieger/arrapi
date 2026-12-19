@@ -37,9 +37,9 @@ func holdsType[T error](err error) bool {
 	return ok
 }
 
-// The walk finds the exported httpclient types Unwrap exposes, and the named errors.As checks
-// find boxed types it misses, so a type a later httpclient release boxes needs a named
-// check here and in radarr's copy.
+// TestSelectedFailuresUseArrapiErrorTypes needs its named errors.As checks beside the
+// walk: the walk finds only the httpclient types Unwrap exposes, so a type a later
+// httpclient release boxes needs a named check here and in radarr's copy.
 func TestSelectedFailuresUseArrapiErrorTypes(t *testing.T) {
 	for name, tc := range map[string]struct {
 		run  func(*testing.T) error

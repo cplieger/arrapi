@@ -157,27 +157,21 @@ func TestDetectRefusesAnnouncedAPIv5Blocked(t *testing.T) {
 // redact, and that a wrong application keeps its true generic line under a key that
 // redacts App; each check still names the same fix.
 func TestDetectV5UnreachableClaimsFromThePath(t *testing.T) {
-	for name, tc := range map[string]struct {
-		key, current, wantCurrent, want string
-	}{
-		"a key that is the announced generation":          {"v5", "v5", "[redacted]", "the server announces API v5 but /api/v5/system/status answers 404: let /api/v5 through the reverse proxy"},
-		"an announced generation arrapi does not declare": {testKeyText, "v6", "v6", "the server announces an API generation arrapi does not declare, and its status path answers 404"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newFake()
-			serveSonarr5(f, v5)
-			f.on("GET /api", ans(200, v5, apiBody(tc.current, "v3")))
-			f.on("GET /api/"+tc.current+"/system/status", ans(404, "", "blocked"))
-			_, err := run(t, newClientKey(t, f, masked.NewSecret(tc.key), transport.Config{}), arrapi.AppSonarr)
-			e := wantUnsupported(t, err, arrapi.ReasonV5Unreachable)
-			if e.Current != tc.wantCurrent || !strings.HasSuffix(e.Error(), tc.want) || strings.Contains(e.Error(), "/api/v3") {
-				t.Errorf("Current %q, Error() %q; want %q and the claim %q", e.Current, e.Error(), tc.wantCurrent, tc.want)
-			}
-			if ce, ok := errors.AsType[*arrapi.CheckError](CheckFailure(t.Context(), err)); !ok || ce.Reason != arrapi.CheckUnsupported {
-				t.Errorf("CheckFailure = %v, want CheckUnsupported", ce)
-			}
-		})
-	}
+	t.Run("a key that is the announced generation", func(t *testing.T) {
+		f := newFake()
+		serveSonarr5(f, v5)
+		f.on("GET /api", ans(200, v5, apiBody("v5", "v3")))
+		f.on("GET /api/v5/system/status", ans(404, "", "blocked"))
+		_, err := run(t, newClientKey(t, f, masked.NewSecret("v5"), transport.Config{}), arrapi.AppSonarr)
+		e := wantUnsupported(t, err, arrapi.ReasonV5Unreachable)
+		const want = "the server announces API v5 but /api/v5/system/status answers 404: let /api/v5 through the reverse proxy"
+		if e.Current != "[redacted]" || !strings.HasSuffix(e.Error(), want) {
+			t.Errorf("Current %q, Error() %q; want [redacted] and the claim %q", e.Current, e.Error(), want)
+		}
+		if ce, ok := errors.AsType[*arrapi.CheckError](CheckFailure(t.Context(), err)); !ok || ce.Reason != arrapi.CheckUnsupported {
+			t.Errorf("CheckFailure = %v, want CheckUnsupported", ce)
+		}
+	})
 	t.Run("a key that is the other application's name", func(t *testing.T) {
 		f := newFake()
 		serveRadarr(f, v5)
@@ -190,6 +184,28 @@ func TestDetectV5UnreachableClaimsFromThePath(t *testing.T) {
 			t.Errorf("CheckFailure = %v, want CheckWrongApp", ce)
 		}
 	})
+}
+
+// TestDetectAnnouncedGenerationAboveV5Answering404 pins that a 404 from the status
+// path of an announced generation above v5 is that 404, its path masked, even with v5
+// listed: no /api/v5 was probed, so it says nothing about v5.
+func TestDetectAnnouncedGenerationAboveV5Answering404(t *testing.T) {
+	f := newFake()
+	serveSonarr5(f, v5)
+	f.on("GET /api", ans(200, v5, apiBody("v6", "v5")))
+	f.on("GET /api/v6/system/status", ans(404, "", "blocked"))
+	_, err := run(t, newClient(t, f, transport.Config{}), arrapi.AppSonarr)
+	se, ok := errors.AsType[*arrapi.StatusError](err)
+	if !ok || se.Code != http.StatusNotFound || se.Path != shownOtherStatus {
+		t.Fatalf("err = %v, want the probe's 404 *StatusError at %s", err, shownOtherStatus)
+	}
+	if _, ok := errors.AsType[*arrapi.UnsupportedAPIError](err); ok {
+		t.Errorf("err = %v holds an *UnsupportedAPIError, want the 404 alone", err)
+	}
+	if ce, ok := errors.AsType[*arrapi.CheckError](CheckFailure(t.Context(), err)); !ok || ce.Reason != arrapi.CheckBasePath {
+		t.Errorf("CheckFailure = %v, want CheckBasePath", ce)
+	}
+	wantRequests(t, f, "GET /api", "GET /api/v6/system/status")
 }
 
 func TestDetectProxyHidesAPI(t *testing.T) {
