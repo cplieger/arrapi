@@ -147,16 +147,16 @@ func fixtureManifest() map[string]any {
 		},
 		"symbols": []any{
 			map[string]any{
-				"id": "source/episode", "upstream": "sonarr", "path": parserPath, "symbol": "SourceRegex",
+				"id": "source/episode", "upstream": "sonarr", "path": parserPath, "owner": "Arr.QualityParser", "symbol": "SourceRegex",
 				"kind": "regex", "options": []string{"IgnoreCase", "IgnorePatternWhitespace"},
 				"groups": map[string]string{"disc": "Disc", "stream": "Stream"},
 			},
 			map[string]any{
-				"id": "group/release/episode", "upstream": "sonarr", "path": parserPath, "symbol": "CrewRegex",
+				"id": "group/release/episode", "upstream": "sonarr", "path": parserPath, "owner": "Arr.QualityParser", "symbol": "CrewRegex",
 				"kind": "regex", "options": []string{"IgnoreCase"}, "override": "overrideCrew",
 			},
 			map[string]any{
-				"id": "source-enum/episode", "upstream": "sonarr", "path": enumPath, "symbol": "QualitySource",
+				"id": "source-enum/episode", "upstream": "sonarr", "path": enumPath, "owner": "Arr", "symbol": "QualitySource",
 				"kind": "enum", "members": map[string][]string{"Unknown": {"SourceUnknown"}, "Online": {"Stream"}},
 			},
 		},

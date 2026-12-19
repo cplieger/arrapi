@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/arrapi/v4/releasename/internal/cslex"
 	"github.com/cplieger/arrapi/v4/releasename/upstream/episode/internal/extract"
 	"github.com/dlclark/regexp2/v2"
 )
@@ -81,15 +82,29 @@ type lineSpec struct {
 	own     []extract.Field   // the fields only this line fills
 }
 
+// donorOwners are the namespace and type that declare each donor file's
+// read fields, the same on both lines.
+var donorOwners = map[string]string{
+	"Parser.cs":                               "NzbDrone.Core.Parser.Parser",
+	"ParserCommon.cs":                         "NzbDrone.Core.Parser.ParserCommon",
+	"QualityParser.cs":                        "NzbDrone.Core.Parser.QualityParser",
+	"FileExtensions.cs":                       "NzbDrone.Core.MediaFiles.FileExtensions",
+	"MediaFileExtensions.cs":                  "NzbDrone.Core.MediaFiles.MediaFileExtensions",
+	"AdditionalDiacriticsProvider.cs":         "NzbDrone.Common.Globalization.AdditionalDiacriticsProvider",
+	"diacritical/DefaultDiacriticProvider.cs": "Diacritical.DefaultDiacriticProvider",
+}
+
 // sonarrSpec is a line's spec: its header (the licence lines, then the lines
 // naming its donor files and the dated notice of the marked copies), its
-// fields where it declares them, then the fields only it fills.
+// fields where it declares them, then the fields only it fills, each owned
+// as donorOwners says for its file.
 func sonarrSpec(l lineSpec) tableSpec {
-	fields := slices.Clone(sonarrFields)
+	fields := slices.Concat(sonarrFields, l.own)
 	for i := range fields {
 		if f, ok := l.moved[fields[i].Decl]; ok {
 			fields[i].File = f
 		}
+		fields[i].Owner = donorOwners[fields[i].File]
 	}
 	return tableSpec{
 		tbl:    l.tbl,
@@ -106,7 +121,7 @@ func sonarrSpec(l lineSpec) tableSpec {
 			"testdata/markers.txt as groups _m<N>.",
 		}),
 		oracle: []string{"sonarr-" + l.line + ".tsv", "sonarr2-" + l.line + ".tsv"},
-		fields: append(fields, l.own...),
+		fields: fields,
 	}
 }
 
@@ -219,7 +234,7 @@ func TestRuleTables(t *testing.T) {
 					t.Fatalf("%s: %v", f.File, err)
 				}
 			}
-			for _, r := range decls["Parser.cs"]["ReportTitleRegex"].Regexes {
+			for _, r := range decls["Parser.cs"][donorOwners["Parser.cs"]+".ReportTitleRegex"].Regexes {
 				used[r.Pattern] = true
 			}
 			got, err := extract.Render(&extract.Table{
@@ -424,5 +439,47 @@ func TestParseTemplate(t *testing.T) {
 		if _, err := parseTemplate(re, tmpl); err == nil {
 			t.Errorf("%s: accepted", tmpl)
 		}
+	}
+}
+
+// TestDonorOperatorsEndAtTheirBlocks: Sonarr's Quality.cs writes a block
+// bodied operator == and then operator != on both lines, and the member walk
+// ends each at its own block, so neither the second operator nor the
+// property after it is read as part of the first.
+func TestDonorOperatorsEndAtTheirBlocks(t *testing.T) {
+	for _, set := range []string{"sonarr-v4", "sonarr-v5"} {
+		t.Run(set, func(t *testing.T) {
+			src, err := os.ReadFile(filepath.Join("testdata", set, "Quality.cs"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			s, err := cslex.Lex(src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			code, err := s.Code()
+			if err != nil {
+				t.Fatal(err)
+			}
+			members, err := cslex.Members(code)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var heads []string
+			for _, m := range members {
+				if m.Owner == "NzbDrone.Core.Qualities.Quality" {
+					var b strings.Builder
+					for _, tok := range code[m.Head:m.End] {
+						b.WriteString(tok.Text)
+					}
+					heads = append(heads, b.String())
+				}
+			}
+			want := []string{"publicstaticbooloperator==(Qualityleft,Qualityright)", "publicstaticbooloperator!=(Qualityleft,Qualityright)", "publicstaticQualityUnknown"}
+			at := slices.Index(heads, want[0])
+			if at < 0 || at+len(want) > len(heads) || !slices.Equal(heads[at:at+len(want)], want) {
+				t.Errorf("members from operator ==: %q, want %q", heads[max(at, 0):min(max(at, 0)+len(want), len(heads))], want)
+			}
+		})
 	}
 }

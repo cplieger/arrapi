@@ -56,7 +56,7 @@ const watchEnum = `namespace Arr
 func watchManifest() map[string]any {
 	enum := func(upstream, kind string) map[string]any {
 		return map[string]any{
-			"id": "source-enum/" + kind, "upstream": upstream, "path": enumPath, "symbol": "QualitySource",
+			"id": "source-enum/" + kind, "upstream": upstream, "path": enumPath, "owner": "Arr", "symbol": "QualitySource",
 			"kind": "enum", "members": map[string][]string{"Unknown": {"SourceUnknown"}, "Online": {"Stream"}},
 		}
 	}
@@ -72,7 +72,7 @@ func watchManifest() map[string]any {
 		},
 		"symbols": []any{
 			map[string]any{
-				"id": "source/episode", "upstream": "sonarr", "path": parserPath, "symbol": "SourceRegex",
+				"id": "source/episode", "upstream": "sonarr", "path": parserPath, "owner": "Arr.QualityParser", "symbol": "SourceRegex",
 				"kind": "regex", "options": []string{"IgnoreCase"}, "groups": map[string]string{"stream": "Stream"},
 			},
 			enum("sonarr", "episode"), enum("radarr", "movie"),
@@ -486,6 +486,25 @@ func TestNoticeLogicOutsideImportedSymbols(t *testing.T) {
 		got := runNotices(t, u)
 		if len(got) != 1 || !strings.Contains(got[0].Body, "+ return name.Trim().ToLower();") {
 			t.Errorf("got %v", got)
+		}
+	})
+	t.Run("an imported declaration the importer refuses stays visible", func(t *testing.T) {
+		u := newWatchUpstream()
+		joined := func(s string) string {
+			return strings.Replace(watchParser, `X))\b",`, `X))\b" + "`+s+`",`, 1)
+		}
+		u.put(sonarrRp, recordedP, parserPath, joined("a"))
+		u.atHead(sonarrRp, parserPath, joined("b"))
+		got := runNotices(t, u)
+		if len(got) != 1 || !strings.Contains(got[0].Body, `+ private static readonly Regex SourceRegex = new(@"\b(?:(?<stream>STREAM[-_. ]X))\b" + "b",`) {
+			t.Errorf("got %v", got)
+		}
+	})
+	t.Run("an enum's optional semicolon changes nothing", func(t *testing.T) {
+		u := newWatchUpstream()
+		u.atHead(sonarrRp, enumPath, strings.Replace(watchEnum, "        Online\n    }\n", "        Online\n    };\n", 1))
+		if got := runNotices(t, u); len(got) != 0 {
+			t.Errorf("got %v", ids(got))
 		}
 	})
 	t.Run("a file with a conditional directive is compared by its bytes", func(t *testing.T) {

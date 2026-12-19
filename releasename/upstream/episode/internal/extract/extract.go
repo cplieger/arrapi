@@ -3,7 +3,7 @@
 
 // Package extract reads the regular expressions and fixed arrays a Sonarr C#
 // donor file declares, and renders them as the Go rule table the episode
-// reader runs. It reads only declarations of the form
+// reader runs. It reads only members (cslex.Members) of the form
 // `static readonly <type> <Name> = <initializer>;` of type Regex,
 // RegexReplace, string[] or a dictionary, whose initializer is a
 // `new Regex(...)`, `new RegexReplace(...)`, target-typed `new (...)`, an array
@@ -60,9 +60,10 @@ func readType(t cslex.Token) bool {
 	return t.Keyword(typeString) || t.Is(cslex.Ident, typeRegex) || t.Is(cslex.Ident, typeRegexReplace) || t.Is(cslex.Ident, typeDictionary)
 }
 
-// Parse returns every declaration of a read type in src, by name. A file
-// with a conditional directive is refused. Every refusal is a line and fixed
-// words.
+// Parse returns every declaration of a read type in src, keyed by its owner
+// (the dotted namespace and type path that declares it), a dot and its name.
+// A file with a conditional directive is refused. Every refusal is a line
+// and fixed words.
 func Parse(src []byte) (map[string]Decl, error) {
 	s, err := cslex.Lex(src)
 	if err != nil {
@@ -72,15 +73,23 @@ func Parse(src []byte) (map[string]Decl, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]Decl{}
-	for i := 0; i+1 < len(toks); i++ {
+	for i := range toks {
 		if aliasAt(toks, i) {
 			return nil, failAt(toks[i], "a using alias of a name the reader interprets")
 		}
-		name, init, provides, err := opening(toks, i)
-		if err != nil {
-			return nil, err
+		if i+1 < len(toks) && toks[i].Is(cslex.Ident, "Provide") && toks[i+1].Is(cslex.Punct, "(") {
+			if _, ok := provider(toks, i); !ok {
+				return nil, failAt(toks[i], "a Provide that is not `"+providerForm+" ... }`")
+			}
 		}
+	}
+	members, err := cslex.Members(toks)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]Decl{}
+	for _, m := range members {
+		name, init, provides := opening(toks, m)
 		if init == 0 {
 			continue
 		}
@@ -92,12 +101,12 @@ func Parse(src []byte) (map[string]Decl, error) {
 		if err != nil {
 			return nil, atLine(err, name)
 		}
-		if _, dup := out[name.Text]; dup {
+		key := m.Owner + "." + name.Text
+		if _, dup := out[key]; dup {
 			return nil, failAt(name, "a name declared twice")
 		}
 		d.Name, d.Line = name.Text, name.Line
-		out[d.Name] = d
-		i = p.pos
+		out[key] = d
 	}
 	return out, nil
 }
@@ -129,34 +138,37 @@ func atLine(err error, t cslex.Token) error {
 	return failAt(t, err.Error())
 }
 
-// opening reads what toks[i] opens: a read declaration or a provider, with
-// the name token and the initializer's first index; init is 0 for neither. A
-// Provide call or declaration of any other form than providerForm is an
-// error.
-func opening(toks []cslex.Token, i int) (name cslex.Token, init int, provides bool, err error) {
-	if name, init, ok := declaration(toks, i); ok {
-		return name, init, false, nil
+// opening reads what member m opens: a read declaration or the provider,
+// with the name token and the initializer's first index; init is 0 for
+// neither.
+func opening(toks []cslex.Token, m cslex.Member) (name cslex.Token, init int, provides bool) {
+	if name, init, ok := declaration(toks, m); ok {
+		return name, init, false
 	}
-	if !toks[i].Is(cslex.Ident, "Provide") || !toks[i+1].Is(cslex.Punct, "(") {
-		return cslex.Token{}, 0, false, nil
+	if at := m.Head + providerName; at < m.End {
+		if init, ok := provider(toks, at); ok {
+			return toks[at], init, true
+		}
 	}
-	if init, ok := provider(toks, i); ok {
-		return toks[i], init, true, nil
-	}
-	return cslex.Token{}, 0, false, failAt(toks[i], "a Provide that is not `"+providerForm+" ... }`")
+	return cslex.Token{}, 0, false
 }
 
-// declaration reports whether toks[i:] opens `static readonly <type> <name> =`
-// of a read type, with the name token and the initializer's first index.
-func declaration(toks []cslex.Token, i int) (cslex.Token, int, bool) {
-	if !toks[i].Keyword("static") || !toks[i+1].Keyword("readonly") {
+// declaration reports whether m's head is `static readonly <type> <name> =`
+// of a read type after its other modifiers, with the name token and the
+// initializer's first index.
+func declaration(toks []cslex.Token, m cslex.Member) (cslex.Token, int, bool) {
+	i := m.Head
+	for i < m.End && cslex.Modifier(toks[i]) && !toks[i].Keyword("static") {
+		i++
+	}
+	if i+2 >= m.End || !toks[i].Keyword("static") || !toks[i+1].Keyword("readonly") {
 		return cslex.Token{}, 0, false
 	}
 	j := i + 2
-	for j < len(toks) && j < i+maxDeclaration && !toks[j].Is(cslex.Punct, "=") && !toks[j].Is(cslex.Punct, ";") {
+	for j < m.End && !cslex.Assignment(toks, j) {
 		j++
 	}
-	if j >= len(toks) || !toks[j].Is(cslex.Punct, "=") || j-i < 4 {
+	if j == m.End || j-i < 4 {
 		return cslex.Token{}, 0, false
 	}
 	name := toks[j-1]
@@ -165,10 +177,6 @@ func declaration(toks []cslex.Token, i int) (cslex.Token, int, bool) {
 	}
 	return name, j + 1, true
 }
-
-// maxDeclaration bounds the tokens from static to a read declaration's =:
-// every read form needs fewer.
-const maxDeclaration = 16
 
 // providerForm is the one Provide the table reads, up to its initializer.
 const providerForm = "public IDictionary<char, string> Provide() { return"

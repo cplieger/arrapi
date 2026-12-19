@@ -68,9 +68,15 @@ func extractFixture(src []byte) ([]fixtureMethod, error) {
 	if err != nil {
 		return nil, err
 	}
-	f := &fixtureReader{toks: toks, src: src, fields: map[field][]int{}}
-	if err := f.walkMembers(f.member); err != nil {
+	members, err := cslex.Members(toks)
+	if err != nil {
 		return nil, err
+	}
+	f := &fixtureReader{toks: toks, src: src, fields: map[field][]int{}, members: members}
+	for _, m := range members {
+		if err := f.member(m); err != nil {
+			return nil, err
+		}
 	}
 	if err := f.resolve(); err != nil {
 		return nil, err
@@ -83,6 +89,7 @@ type fixtureReader struct {
 	src     []byte
 	out     []fixtureMethod
 	sources []source
+	members []cslex.Member
 	tokReader
 }
 
@@ -118,39 +125,39 @@ var (
 
 // member reads m's attribute lists and its parameters' and, for a test
 // method, its body; it records a static object[] field for the sources.
-func (f *fixtureReader) member(m csMember) (bool, error) {
+func (f *fixtureReader) member(m cslex.Member) error {
 	var a attrs
-	for f.pos = m.attrs; f.pos < m.head; {
+	for f.pos = m.Attrs; f.pos < m.Head; {
 		if err := f.attributeList(&a, false); err != nil {
-			return false, err
+			return err
 		}
 	}
 	if err := f.paramAttributes(m); err != nil {
-		return false, err
+		return err
 	}
-	head := f.toks[m.head:m.end]
-	f.pos = m.end
+	head := f.toks[m.Head:m.End]
+	f.pos = m.End
 	switch {
 	case len(a.cases) > 0 || len(a.sources) > 0:
-		return true, f.testMethod(&a, head, m.scope)
+		return f.testMethod(&a, head, m.Owner)
 	case usingAlias(head):
-		return false, fail(head[0], "a using alias in a fixture file is not read")
+		return fail(head[0], "a using alias in a fixture file is not read")
 	}
 	if name, ok := arrayField(head); ok && f.peek().Is(cslex.Punct, "{") {
-		key := field{name: name, scope: m.scope}
-		f.fields[key] = append(f.fields[key], m.end)
+		key := field{name: name, scope: m.Owner}
+		f.fields[key] = append(f.fields[key], m.End)
 	}
-	return false, nil
+	return nil
 }
 
 // paramAttributes reads the attribute lists that open each parameter of m's
 // parameter list, if it has one.
-func (f *fixtureReader) paramAttributes(m csMember) error {
-	open := parameterList(f.toks[m.head:m.end])
+func (f *fixtureReader) paramAttributes(m cslex.Member) error {
+	open := parameterList(f.toks[m.Head:m.End], f.toks[m.Head:])
 	if open < 0 {
 		return nil
 	}
-	f.pos = m.head + open
+	f.pos = m.Head + open
 	return f.parameters()
 }
 
@@ -212,7 +219,7 @@ func isBrackets(t []cslex.Token) bool {
 func staticModifiers(mods []cslex.Token) bool {
 	static := false
 	for _, t := range mods {
-		if !isModifier(t) {
+		if !cslex.Modifier(t) {
 			return false
 		}
 		static = static || t.Keyword("static")
@@ -234,12 +241,24 @@ func (f *fixtureReader) resolve() error {
 // sourceRows reads the rows of the static object[] field that src names in
 // its method's type body, an initializer that is one array: each element one
 // row, whose arguments an element new object[] { ... } holds; any other
-// element but another new is the row's one argument. A trailing comma is
-// read at both levels.
+// element is the row's one argument, and a nested new in an element is
+// refused. The rows are the literal initializer's, so a field its type
+// assigns anywhere else is refused. A trailing comma is read at both levels.
 func (f *fixtureReader) sourceRows(src source) ([][]json.RawMessage, error) {
 	at := f.fields[field{name: src.name.Text, scope: src.scope}]
 	if len(at) != 1 {
 		return nil, fail(src.name, "a test case source that is not one static object[] field of its type")
+	}
+	assigned := 0
+	for _, m := range f.members {
+		for i := m.Head; m.Owner == src.scope && i < m.Next; i++ {
+			if f.toks[i].Is(cslex.Ident, src.name.Text) && cslex.Assignment(f.toks, i+1) {
+				assigned++
+			}
+		}
+	}
+	if assigned != 1 {
+		return nil, fail(src.name, "a test case source assigned outside its initializer")
 	}
 	f.pos = at[0] + 1
 	body, err := f.until("}")
@@ -469,7 +488,7 @@ func (f *fixtureReader) literalArg(name cslex.Token, arg []cslex.Token) (json.Ra
 		return compactJSON(arg[0].Text)
 	case len(arg) == 1 && arg[0].Keyword("null"):
 		return json.RawMessage("null"), nil
-	case arg[0].Kind == cslex.Ident && assignment(arg[1:]):
+	case arg[0].Kind == cslex.Ident && cslex.Assignment(arg, 1):
 		return nil, fail(arg[0], "a named test case property is not read")
 	}
 	for _, t := range arg {
@@ -512,7 +531,7 @@ func (f *fixtureReader) testMethod(a *attrs, head []cslex.Token, scope string) e
 // that ends the head. It returns the name.
 func methodName(head []cslex.Token) (string, bool) {
 	i := 0
-	for i < len(head) && isModifier(head[i]) {
+	for i < len(head) && cslex.Modifier(head[i]) {
 		i++
 	}
 	if i == len(head) || head[i].Kind != cslex.Ident {

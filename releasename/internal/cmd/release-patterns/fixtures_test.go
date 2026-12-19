@@ -240,15 +240,16 @@ func TestExtractFixtureRefuses(t *testing.T) {
 	}
 	const void = "public void m(string a)"
 	cases := []struct{ name, src, want string }{
-		{"rows with no method", "public class F\n{\n    [TestCase(\"a\")]\n}\n", "line 4: test cases with no method after them"},
-		{"rows at the end of the file", `[TestCase("a")]`, "line 1: test cases with no method after them"},
+		{"rows with no method", "public class F\n{\n    [TestCase(\"a\")]\n}\n", "line 4: attributes with no member after them"},
+		{"rows at the end of the file", `[TestCase("a")]`, "line 1: attributes with no member after them"},
+		{"rows before a lone semicolon", "public class F\n{\n    [TestCase(\"a\")]\n    ;\n}\n", "line 4: test cases with no method after them"},
 		{"concatenated argument", method(`[TestCase("a" + "b")]`, void), "line 3: a test case argument is not one literal"},
 		{"a named string argument", method(`[TestCase("a", Description = "b")]`, void), "line 3: a named test case property is not read"},
 		{"an interpolated argument", method(`[TestCase($"a{b}")]`, void), "line 3: a test case argument is not one literal"},
 		{"a generic argument", method(`[TestCase(typeof(List<int>))]`, void), "line 3: a test case argument holding < is not read"},
 		{"an empty argument", method(`[TestCase("a",)]`, void), "line 3: an empty test case argument"},
 		{"unterminated attribute", `[TestCase("a"`, "line 1: an unterminated attribute list"},
-		{"unterminated body", `[TestCase("a")] public void m() { x`, "line 1: an unterminated block"},
+		{"unterminated body", `public class F { [TestCase("a")] public void m() { x`, "line 1: an unterminated block"},
 		{"a verbatim TestCase", method(`[@TestCase("a")]`, void), "line 3: an attribute that names TestCase in a form that is not read"},
 		{"a verbatim TestCaseSource", method(`[@TestCaseSource(nameof(Cases))]`, void), "line 3: an attribute that names TestCase in a form that is not read"},
 		{"a qualification NUnit does not use", method(`[Framework.TestCase("a")]`, void), "line 3: an attribute that names TestCase in a form that is not read"},
@@ -282,6 +283,9 @@ func TestExtractFixtureRefuses(t *testing.T) {
 		{"a wrapped case data element", "public class F\n{\n    static object[] Cases = { (new TestCaseData(\"a\")) };\n    [TestCaseSource(\"Cases\")]\n    public void m(string a) { }\n}\n", "line 3: a test case source element that is not read"},
 		{"an empty source element", "public class F\n{\n    static object[] Cases = { , };\n    [TestCaseSource(\"Cases\")]\n    public void m(string a) { }\n}\n", "line 4: an empty test case source element"},
 		{"a Values parameter after a tuple return", method(`[Test]`, `public (int, int) m([Values(1, 2)] int a)`), "line 4: an attribute that makes test cases the reader cannot see"},
+		{"a top-level statement", "System.Console.WriteLine(\"setup\");\n" + method(`[TestCase("a")]`, void), "line 1: a statement or member outside a type"},
+		{"a test method outside every type", "[TestCase(\"a\")]\npublic void m(string a) { }\n", "line 2: a statement or member outside a type"},
+		{"a source a static constructor assigns", "public class F\n{\n    static object[] Cases = { \"old\" };\n    static F() { Cases = new object[] { \"old\", \"new\" }; }\n    [TestCaseSource(nameof(Cases))]\n    public void m(string a) { }\n}\n", "line 5: a test case source assigned outside its initializer"},
 		{"a source element that is not one literal", "public class F\n{\n    static object[] Cases = { new object[] { \"a\" + \"b\" } };\n    [TestCaseSource(\"Cases\")]\n    public void m(string a) { }\n}\n", "line 3: a test case argument is not one literal"},
 	}
 	for _, c := range cases {
@@ -291,5 +295,31 @@ func TestExtractFixtureRefuses(t *testing.T) {
 				t.Errorf("err = %v, want %q", err, c.want)
 			}
 		})
+	}
+}
+
+// TestExtractFixtureReadsPastOperators: block bodied operators end at their
+// blocks, so no test method after them is dropped from a read that succeeds.
+func TestExtractFixtureReadsPastOperators(t *testing.T) {
+	const src = `public class F
+{
+    public static bool operator ==(F a, F b) { return true; }
+    public static bool operator !=(F a, F b) { return false; }
+    [TestCase("a")]
+    public void first(string a) { Parser.Parse(a); }
+    private static int counter;
+    [TestCase("b")]
+    public void second(string b) { Parser.Parse(b); }
+}`
+	methods, err := extractFixture([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, m := range methods {
+		names = append(names, m.Name)
+	}
+	if want := []string{"first", "second"}; !slices.Equal(names, want) {
+		t.Errorf("methods %q, want %q", names, want)
 	}
 }
