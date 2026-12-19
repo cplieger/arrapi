@@ -41,9 +41,8 @@ func (e evidence) lists(tok string) bool {
 	return e.current == tok || slices.Contains(e.deprecated, tok)
 }
 
-// v5Unreachable is ReasonV5Unreachable's rule on both paths: a Sonarr client's v5
-// status probe ended on a 404, and /api announced v5 as current or the hidden path's
-// /api/v3 status answered at major 5 or later. major is that status's, nil at the 404.
+// v5Unreachable is ReasonV5Unreachable's rule; major is the answering status's, nil at
+// the 404.
 func (e evidence) v5Unreachable(app string, major *int) bool {
 	if app != arrapi.AppSonarr || e.missing != "v5" {
 		return false
@@ -51,7 +50,7 @@ func (e evidence) v5Unreachable(app string, major *int) bool {
 	if e.announced {
 		return e.current == "v5"
 	}
-	return major != nil && *major >= 5
+	return e.current == "v3" && major != nil && *major >= 5
 }
 
 // selectEngine applies the selection rule to a status answer from the application

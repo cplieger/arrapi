@@ -45,9 +45,10 @@ func (c *cache) run(ctx context.Context) (*transport.Detection, error) {
 	return d, err
 }
 
-// join leads or joins the lazy run. A waiter whose run failed on its leader's ended
-// context, or was stale when it joined, leads or joins the next run once, never a
-// run beside it; that next run's outcome is final.
+// join leads or joins the lazy run. A waiter claims once more when the run it joined
+// was stale at its join, or failed with its leader's context ended; a lazy one may
+// then take a detection installed since. That second claim's outcome is final, but a
+// success stale at that join is a *arrapi.ServerChangedError.
 func (c *cache) join(ctx context.Context, lazy bool) (*transport.Detection, bool, error) {
 	for again := true; ; again = false {
 		cur, f, joined, lead := c.claim(lazy)
@@ -63,14 +64,28 @@ func (c *cache) join(ctx context.Context, lazy bool) (*transport.Detection, bool
 		case <-ctx.Done():
 			return nil, true, ctx.Err()
 		}
-		// A run anchored before the epoch the waiter read tells the waiter nothing
-		// about the server it asked about: such a run failed, or passed its end check
-		// before the epoch moved.
-		stale := f.anchored && f.anchor < joined
-		if !again || !stale && (f.err == nil || !f.canceled) {
-			return f.det, true, f.err
+		if again && (f.stale(joined) || f.err != nil && f.canceled) {
+			if err := ctx.Err(); err != nil {
+				return nil, true, err
+			}
+			continue
 		}
+		d, err := c.outcome(f, joined)
+		return d, true, err
 	}
+}
+
+// stale reports whether f anchored before the epoch a waiter joined it at: such a run
+// tells the waiter nothing about the server it asked about, since it failed, or passed
+// its end check before the epoch moved.
+func (f *flight) stale(joined uint64) bool { return f.anchored && f.anchor < joined }
+
+// outcome is what a waiter's last claim, made at epoch joined, takes from f.
+func (c *cache) outcome(f *flight, joined uint64) (*transport.Detection, error) {
+	if f.err == nil && f.stale(joined) {
+		return nil, c.t.ChangedError(c.t.State(), f.det.Identity.AppVersion)
+	}
+	return f.det, f.err
 }
 
 // claim returns, under mu, the run in flight and the epoch the caller joins it at,

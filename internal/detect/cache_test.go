@@ -333,41 +333,66 @@ func TestCacheWaiterTakesASuccessItsLeaderOutlived(t *testing.T) {
 
 // TestCacheWaiterRerunsASuccessStaleWhenItJoined: the leader's run passes its end
 // check, an answer then moves the epoch, and a waiter joins before the run ends; the
-// run's detection was stale for that waiter, so the waiter leads the next run and
-// gets its detection, which is installed.
+// waiter claims once more and gets a detection of its own run.
 func TestCacheWaiterRerunsASuccessStaleWhenItJoined(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
+	type outcome struct {
+		d   *transport.Detection
+		err error
+	}
+	setup := func(t *testing.T) (*fakeServer, *transport.Client, *Session[engine], chan<- struct{}, chan outcome) {
 		f := newFake()
 		serveSonarr4(f, v4)
 		passed, release := make(chan struct{}), make(chan struct{})
-		h := &onDetected{reached: passed, release: release}
-		c := newClient(t, f, transport.Config{Logger: slog.New(h)})
-		cache := newCache(c, arrapi.AppSonarr)
-		type outcome struct {
-			d   *transport.Detection
-			err error
-		}
-		leader, waiter := make(chan outcome, 1), make(chan outcome, 1)
-		go func() { d, err := cache.run(t.Context()); leader <- outcome{d, err} }()
+		c := newClient(t, f, transport.Config{Logger: slog.New(&onDetected{reached: passed, release: release})})
+		s := newSession(c)
+		leader := make(chan outcome, 1)
+		go func() { d, err := s.cache.run(t.Context()); leader <- outcome{d, err} }()
 		<-passed
-		c.MarkUnknown(series)
-		go func() { d, err := cache.run(t.Context()); waiter <- outcome{d, err} }()
-		synctest.Wait()
-		close(release)
-		l, w := <-leader, <-waiter
-		if l.err != nil {
-			t.Fatalf("leader = %v, want its run's detection", l.err)
-		}
-		if w.err != nil || w.d == l.d || c.Current() != w.d {
-			t.Errorf("waiter = (%p, %v), want a detection of its own run, installed (Current %p), not the leader's %p",
-				w.d, w.err, c.Current(), l.d)
-		}
-		wantRequests(t, f, "GET /api", "GET /api/v3/system/status", "GET /api", "GET /api/v3/system/status")
+		return f, c, s, release, leader
+	}
+	t.Run("a run", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			f, c, s, release, leader := setup(t)
+			c.MarkUnknown(series)
+			waiter := make(chan outcome, 1)
+			go func() { d, err := s.cache.run(t.Context()); waiter <- outcome{d, err} }()
+			synctest.Wait()
+			close(release)
+			l, w := <-leader, <-waiter
+			if l.err != nil {
+				t.Fatalf("leader = %v, want its run's detection", l.err)
+			}
+			if w.err != nil || w.d == l.d || c.Current() != w.d {
+				t.Errorf("waiter = (%p, %v), want a detection of its own run, installed (Current %p), not the leader's %p",
+					w.d, w.err, c.Current(), l.d)
+			}
+			wantRequests(t, f, "GET /api", "GET /api/v3/system/status", "GET /api", "GET /api/v3/system/status")
+		})
+	})
+	t.Run("a lazy read after the server became Sonarr 5", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			f, c, s, release, leader := setup(t)
+			serveSonarr5(f, v5)
+			c.MarkUnknown(series)
+			read := make(chan error, 1)
+			var out []any
+			go func() { read <- s.Read(t.Context(), readSeries(&out)) }()
+			synctest.Wait()
+			close(release)
+			<-leader
+			if err := <-read; err != nil || out == nil {
+				t.Fatalf("Read = %v with %v, want the v5 series", err, out)
+			}
+			if d := c.Current(); d == nil || d.API != arrapi.APIv5 {
+				t.Errorf("installed detection = %+v, want API v5", d)
+			}
+			wantRequests(t, f, "GET /api", "GET /api/v3/system/status", "GET /api", "GET /api/v5/system/status", "GET /api/v5/series")
+		})
 	})
 }
 
-// onDetected holds the first "arrapi: detected" record, which a run writes after its
-// end check, until release closes.
+// onDetected holds the first "arrapi: detected" record until release closes: a run
+// writes it after its end check, so a test can move the epoch between the two.
 type onDetected struct {
 	reached chan<- struct{}
 	release <-chan struct{}
@@ -386,3 +411,63 @@ func (h *onDetected) Handle(_ context.Context, rec slog.Record) error {
 }
 func (h *onDetected) WithAttrs([]slog.Attr) slog.Handler { return h }
 func (h *onDetected) WithGroup(string) slog.Handler      { return h }
+
+// staleFlight records on f a success anchored one epoch before c's current one, as a
+// run whose end check passed before the epoch moved.
+func staleFlight(c *transport.Client, f *flight) {
+	e := c.State().Epoch - 1
+	f.det = &transport.Detection{Identity: transport.Identity{App: arrapi.AppSonarr, AppVersion: v4}, Epoch: e}
+	f.anchor, f.anchored = e, true
+}
+
+func setFlight(c *cache, f *flight) {
+	c.mu.Lock()
+	c.flight = f
+	c.mu.Unlock()
+}
+
+func TestCacheSecondClaimRefusesAStaleSuccess(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFake()
+		c := newClient(t, f, transport.Config{})
+		cache := newCache(c, arrapi.AppSonarr)
+		first, second := &flight{done: make(chan struct{})}, &flight{done: make(chan struct{})}
+		setFlight(cache, first)
+		c.MarkUnknown(series)
+		waiter := make(chan error, 1)
+		go func() { _, err := cache.run(t.Context()); waiter <- err }()
+		synctest.Wait()
+		staleFlight(c, first)
+		c.MarkUnknown(series)
+		setFlight(cache, second)
+		close(first.done)
+		synctest.Wait()
+		staleFlight(c, second)
+		setFlight(cache, nil)
+		close(second.done)
+		if _, ok := errors.AsType[*arrapi.ServerChangedError](<-waiter); !ok {
+			t.Error("the second claim took a success stale at its join, want a *arrapi.ServerChangedError")
+		}
+		wantRequests(t, f)
+	})
+}
+
+// TestCacheEndedWaiterClaimsNoMore: a waiter whose context has ended when the stale
+// run it joins has finished returns its context's error, whichever ready case its
+// select picks; the pick is random, so the case runs 32 times.
+func TestCacheEndedWaiterClaimsNoMore(t *testing.T) {
+	for range 32 {
+		c := newClient(t, newFake(), transport.Config{})
+		cache := newCache(c, arrapi.AppSonarr)
+		c.MarkUnknown(series)
+		run := &flight{done: make(chan struct{})}
+		staleFlight(c, run)
+		close(run.done)
+		setFlight(cache, run)
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if _, err := cache.run(ctx); !errors.Is(err, context.Canceled) {
+			t.Fatalf("waiter = %v, want context.Canceled", err)
+		}
+	}
+}

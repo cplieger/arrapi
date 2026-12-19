@@ -243,7 +243,6 @@ func TestCheckUnsupported(t *testing.T) {
 	noHeader := everywhere(newFake(), ans(404, "", ""))
 	noHeader.on("GET /api", ans(200, "", apiBody("v3")))
 	noHeader.on("GET /api/v3/system/status", ans(200, "", statusBody("Sonarr", v4)))
-	// announcing is a Sonarr at version v whose /api announces current and deprecated.
 	announcing := func(v, current string, deprecated ...string) *fake {
 		f := newFake()
 		f.reset(v)
