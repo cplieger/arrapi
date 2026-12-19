@@ -67,9 +67,8 @@ func rows(t *testing.T, m fixtureMethod) []string {
 	return out
 }
 
-// TestExtractFixtureMembers: every spelling of NUnit's test case attribute
-// and every argument form the donors use is read, and no method's rows reach
-// the next.
+// TestExtractFixtureMembers: NUnit's test case attribute spellings and the
+// donors' argument forms are read.
 func TestExtractFixtureMembers(t *testing.T) {
 	const src = `using NUnit.Framework; using FluentAssertions;
 using NzbDrone.Core.Parser;
@@ -136,9 +135,7 @@ public class F : CoreTest
 	}
 }
 
-// TestExtractFixtureSources: a source's rows join its method's own, two
-// methods may share one, each initializer form is read, and a row may give
-// a parameter that has a default.
+// TestExtractFixtureSources: the source forms the donors use are read.
 func TestExtractFixtureSources(t *testing.T) {
 	const src = `using NUnit.Framework;
 using NzbDrone.Core.Qualities;
@@ -217,8 +214,6 @@ public class F
 	}
 }
 
-// refusalCase is a fixture file the reader refuses, with the line and fixed
-// words it must give.
 type refusalCase struct{ name, src, want string }
 
 func checkRefusals(t *testing.T, cases []refusalCase) {
@@ -233,8 +228,8 @@ func checkRefusals(t *testing.T, cases []refusalCase) {
 	}
 }
 
-// testMember is one member of the class methodFile writes: its attribute
-// lists at line 4, then its head and body from line 5. An empty body is { }.
+// testMember is the one member of the class methodFile writes; an empty
+// body is { }.
 type testMember struct{ attrs, head, body string }
 
 func methodFile(m testMember) string {
@@ -244,8 +239,7 @@ func methodFile(m testMember) string {
 	return "using NUnit.Framework;\npublic class F\n{\n    " + m.attrs + "\n    " + m.head + " " + m.body + "\n}\n"
 }
 
-// TestExtractFixtureRefuses: a member whose rows the reader cannot read
-// whole is refused with a line and fixed words.
+// TestExtractFixtureRefuses: member refusals, each with its line.
 func TestExtractFixtureRefuses(t *testing.T) {
 	const void = "public void m(string a)"
 	const shape = "a fixture member that is not a void method or a static object[] field"
@@ -255,98 +249,98 @@ func TestExtractFixtureRefuses(t *testing.T) {
 	const producer = "an attribute that makes test cases the reader cannot see"
 	const other = "an attribute on a test case method is not read"
 	const setup = "a setup method that is not public, parameterless and empty"
-	row := func(attr, head string) string { return methodFile(testMember{attrs: attr, head: head}) }
 	checkRefusals(t, []refusalCase{
 		{"rows with no method", "public class F\n{\n    [TestCase(\"a\")]\n}\n", "line 4: attributes with no member after them"},
 		{"rows at the end of the file", `[TestCase("a")]`, "line 1: attributes with no member after them"},
 		{"rows before a lone semicolon (malformed)", "public class F\n{\n    [TestCase(\"a\")]\n    ;\n}\n", "line 4: " + shape},
 		{"unterminated attribute (malformed)", `[TestCase("a"`, "line 1: an unterminated attribute list"},
 		{"unterminated body (malformed)", `public class F { [TestCase("a")] public void m() { x`, "line 1: an unterminated block"},
-		{"conditional compilation", "#if DEBUG\nstatic void Log() { }\n#endif\n" + row(`[TestCase("a")]`, void), "line 1: conditional compilation is not read"},
+		{"conditional compilation", "#if DEBUG\nstatic void Log() { }\n#endif\n" + methodFile(testMember{attrs: `[TestCase("a")]`, head: void}), "line 1: conditional compilation is not read"},
 		{"a } that closes nothing (malformed)", "}", "line 1: a } that closes no block"},
-		{"a top-level statement", "System.Console.WriteLine(\"setup\");\n" + row(`[TestCase("a")]`, void), "line 1: a statement or member outside a type"},
+		{"a top-level statement", "using NUnit.Framework;\nSystem.Console.WriteLine(\"setup\");\npublic class F\n{\n    [TestCase(\"a\")]\n    public void m(string a) { }\n}\n", "line 2: a statement or member outside a type"},
 		{"a test method outside every type", "using NUnit.Framework;\n[TestCase(\"a\")]\nvoid m(string a) { }\n", "line 3: a statement or member outside a type"},
-		{"an alias", "using TC = NUnit.Framework.TestCaseAttribute;\n" + row(`[TestCase("a")]`, void), "line 1: a using alias in a fixture file is not read"},
-		{"a verbatim TestCase", row(`[@TestCase("a")]`, void), "line 4: " + names},
-		{"a verbatim TestCaseSource", row(`[@TestCaseSource("Cases")]`, void), "line 4: " + names},
-		{"a qualification NUnit does not use", row(`[Framework.TestCase("a")]`, void), "line 4: " + names},
-		{"a global TestCaseSource outside NUnit", row(`[global::TestCaseSource("Cases")]`, void), "line 4: " + names},
-		{"an attribute target", row(`[method: TestCase("a")]`, void), "line 4: an attribute target is not read"},
-		{"an assembly attribute", "[assembly: Explicit]\n" + row(`[TestCase("a")]`, void), "line 1: an attribute target is not read"},
-		{"Theory", row(`[Theory]`, void), "line 4: " + producer},
-		{"Combinatorial with a test case", row(`[TestCase("a")] [Combinatorial]`, void), "line 4: " + producer},
-		{"a Values parameter", row(`[Test]`, `public void m([Values("a", "b")] string a)`), "line 5: " + producer},
-		{"a Values parameter beside a test case", row(`[TestCase("a")]`, `public void m(string a, [ValuesAttribute(1, 2)] int b)`), "line 5: " + producer},
-		{"a Random parameter on a helper", row(``, `private void m([Random(1, 9, 3)] int a)`), "line 5: " + producer},
-		{"a Values parameter after another list", row(`[Test]`, `public void m([System.Diagnostics.CodeAnalysis.NotNull][Values(1, 2)] int a)`), "line 5: " + producer},
-		{"a Values parameter of a method named async", row(`[Test]`, `public void async([Values(1, 2)] int a)`), "line 5: " + producer},
-		{"a Values parameter after a tuple return", methodFile(testMember{`[Test]`, `public (int, int) m([Values(1, 2)] int a)`, "{ return (a, a); }"}), "line 5: " + producer},
-		{"a test case on a parameter", row(``, `public void m([TestCase("a")] string a)`), "line 5: a test case attribute on a parameter is not read"},
-		{"another attribute on a test case method", row(`[TestCase("a")] [SetCulture("en-US")]`, void), "line 4: " + other},
-		{"Ignore on a test case method", row(`[TestCase("a")] [Ignore("flaky")]`, void), "line 4: " + other},
-		{"a setup attribute on a test case method", row(`[TestCase] [SetUp]`, "public void m()"), "line 4: " + other},
-		{"a Test with arguments", row(`[TestCase("a")] [Test(Description = "x")]`, void), "line 4: a fixture, test or setup attribute with arguments is not read"},
+		{"an alias", "using TC = NUnit.Framework.TestCaseAttribute;\n" + methodFile(testMember{attrs: `[TestCase("a")]`, head: void}), "line 1: a using alias in a fixture file is not read"},
+		{"a verbatim TestCase", methodFile(testMember{attrs: `[@TestCase("a")]`, head: void}), "line 4: " + names},
+		{"a verbatim TestCaseSource", methodFile(testMember{attrs: `[@TestCaseSource("Cases")]`, head: void}), "line 4: " + names},
+		{"a qualification NUnit does not use", methodFile(testMember{attrs: `[Framework.TestCase("a")]`, head: void}), "line 4: " + names},
+		{"a global TestCaseSource outside NUnit", methodFile(testMember{attrs: `[global::TestCaseSource("Cases")]`, head: void}), "line 4: " + names},
+		{"an attribute target", methodFile(testMember{attrs: `[method: TestCase("a")]`, head: void}), "line 4: an attribute target is not read"},
+		{"an assembly attribute", "using NUnit.Framework;\n[assembly: Explicit]\npublic class F\n{\n    [TestCase(\"a\")]\n    public void m(string a) { }\n}\n", "line 2: an attribute target is not read"},
+		{"Theory", methodFile(testMember{attrs: `[Theory]`, head: void}), "line 4: " + producer},
+		{"Combinatorial with a test case", methodFile(testMember{attrs: `[TestCase("a")] [Combinatorial]`, head: void}), "line 4: " + producer},
+		{"a Values parameter", methodFile(testMember{attrs: `[Test]`, head: `public void m([Values("a", "b")] string a)`}), "line 5: " + producer},
+		{"a Values parameter beside a test case", methodFile(testMember{attrs: `[TestCase("a")]`, head: `public void m(string a, [ValuesAttribute(1, 2)] int b)`}), "line 5: " + producer},
+		{"a Random parameter on a helper", methodFile(testMember{attrs: ``, head: `private void m([Random(1, 9, 3)] int a)`}), "line 5: " + producer},
+		{"a Values parameter after another list", methodFile(testMember{attrs: `[Test]`, head: `public void m([System.Diagnostics.CodeAnalysis.NotNull][Values(1, 2)] int a)`}), "line 5: " + producer},
+		{"a Values parameter of a method named async", methodFile(testMember{attrs: `[Test]`, head: `public void async([Values(1, 2)] int a)`}), "line 5: " + producer},
+		{"a Values parameter after a tuple return", methodFile(testMember{attrs: `[Test]`, head: `public (int, int) m([Values(1, 2)] int a)`, body: "{ return (a, a); }"}), "line 5: " + producer},
+		{"a setup attribute on a parameter", methodFile(testMember{attrs: `[TestCase("a")]`, head: `public void m([SetUp] string a)`}), "line 5: a test case or setup attribute on a member that is not a method"},
+		{"a test case on a parameter", methodFile(testMember{attrs: ``, head: `public void m([TestCase("a")] string a)`}), "line 5: a test case attribute on a parameter is not read"},
+		{"another attribute on a test case method", methodFile(testMember{attrs: `[TestCase("a")] [SetCulture("en-US")]`, head: void}), "line 4: " + other},
+		{"Ignore on a test case method", methodFile(testMember{attrs: `[TestCase("a")] [Ignore("flaky")]`, head: void}), "line 4: " + other},
+		{"a setup attribute on a test case method", methodFile(testMember{attrs: `[TestCase] [SetUp]`, head: "public void m()"}), "line 4: " + other},
+		{"a Test with arguments", methodFile(testMember{attrs: `[TestCase("a")] [Test(Description = "x")]`, head: void}), "line 4: a fixture, test or setup attribute with arguments is not read"},
 		{"a source named by its type and name", "using NUnit.Framework;\npublic class F\n{\n    static object[] Cases = { new object[] { \"a\" } };\n    [TestCaseSource(typeof(F), nameof(Cases))]\n    " + void + " { }\n}\n", "line 5: a test case source named other than by nameof(Name) or a string"},
 		{"a source named by a qualified nameof", "using NUnit.Framework;\npublic class F\n{\n    static object[] Cases = { new object[] { \"a\" } };\n    [TestCaseSource(nameof(F.Cases))]\n    " + void + " { }\n}\n", "line 5: a test case source named other than by nameof(Name) or a string"},
-		{"a concatenated argument", row(`[TestCase("a" + "b")]`, void), "line 4: " + form},
-		{"a named property", row(`[TestCase("a", Description = "b")]`, void), "line 4: " + form},
-		{"a named Ignore", row(`[TestCase("a", Ignore = "reason")]`, void), "line 4: " + form},
-		{"an interpolated argument", row(`[TestCase($"a")]`, void), "line 4: a fixture file with an interpolated string"},
-		{"a typeof argument", row(`[TestCase(typeof(string))]`, void), "line 4: " + form},
-		{"an empty argument (malformed)", row(`[TestCase("a",)]`, "public void m(string a, string b)"), "line 4: " + form},
-		{"a char argument", row(`[TestCase('x')]`, void), "line 4: " + form},
-		{"an array argument", row(`[TestCase(new[] { "a" })]`, void), "line 4: " + form},
-		{"a number for a string", row(`[TestCase(1)]`, void), "line 4: " + form},
-		{"a string for an int", row(`[TestCase("1")]`, "public void m(int a)"), "line 4: " + form},
-		{"true for an int", row(`[TestCase(true)]`, "public void m(int a)"), "line 4: " + form},
-		{"a negative number", row(`[TestCase(-1)]`, "public void m(int a)"), "line 4: " + form},
-		{"a hexadecimal number", row(`[TestCase(0x1)]`, "public void m(int a)"), "line 4: " + form},
-		{"a number with a separator", row(`[TestCase(1_000)]`, "public void m(int a)"), "line 4: " + form},
-		{"a number past int", row(`[TestCase(2147483648)]`, "public void m(int a)"), "line 4: " + form},
-		{"null for a bool", row(`[TestCase(null)]`, "public void m(bool a)"), "line 4: " + form},
-		{"a comparison", row(`[TestCase(1 == 1)]`, "public void m(bool a)"), "line 4: " + form},
-		{"an argument for another parameter type", row(`[TestCase("a")]`, "public void m(Language a)"), "line 4: " + form},
-		{"an argument on its own line", row("[TestCase(\n        'x')]", void), "line 5: " + form},
-		{"an inline row short by one", row(`[TestCase("a")]`, "public void m(string a, string b)"), "line 4: " + arity},
-		{"an inline row long by one", row(`[TestCase("a", "b")]`, void), "line 4: " + arity},
-		{"an inline row that leans on a default", row(`[TestCase("Movie")]`, `public void m(string title, string expected = "Group")`), "line 4: " + arity},
-		{"a params parameter", row(`[TestCase("a")]`, "public void m(params string[] a)"), "line 5: a test case method parameter that is not read"},
-		{"a parameter on its own line", row(`[TestCase("a")]`, "public void m(\n        ref string a)"), "line 6: a test case method parameter that is not read"},
-		{"a private test case method", row(`[TestCase("a")]`, "private void m(string a)"), "line 5: test cases on a method that is not public"},
-		{"a test case on a property", methodFile(testMember{`[TestCase("a")]`, "public int P", "{ get; set; }"}), "line 5: " + shape},
-		{"a test case method that returns a value", methodFile(testMember{`[TestCase("a")]`, "public int m(string a)", "{ return 0; }"}), "line 5: " + shape},
-		{"a tuple return", methodFile(testMember{`[TestCase("a")]`, "public (int, int) m(string a)", "{ return (1, 2); }"}), "line 5: " + shape},
-		{"an async void test case method", methodFile(testMember{`[TestCase("a")]`, "public async void m(string a)", "{ await Task.Yield(); }"}), "line 5: " + shape},
-		{"a test case method that returns a Task", methodFile(testMember{`[TestCase("a")]`, "public Task m(string a)", "{ return Task.CompletedTask; }"}), "line 5: " + shape},
-		{"a test case method that returns a Task of a value", methodFile(testMember{`[TestCase("a")]`, "public Task<int> m(string a)", "{ return Task.FromResult(1); }"}), "line 5: " + shape},
-		{"a static test case method", row(`[TestCase("a")]`, "public static void m(string a)"), "line 5: " + shape},
-		{"a generic method", row(`[TestCase("a")]`, "public void m<T>(string a)"), "line 5: " + shape},
-		{"a head that runs past its parameter list (malformed)", row(`[TestCase("a")]`, "public void m(string a) where T : class"), "line 5: " + shape},
-		{"a constructor", row(``, "public F()"), "line 5: " + shape},
-		{"an override", "using NUnit.Framework;\npublic class F : CoreTest\n{\n    public override void Setup() { }\n}\n", "line 4: " + shape},
+		{"a concatenated argument", methodFile(testMember{attrs: `[TestCase("a" + "b")]`, head: void}), "line 4: " + form},
+		{"a named property", methodFile(testMember{attrs: `[TestCase("a", Description = "b")]`, head: void}), "line 4: " + form},
+		{"a named Ignore", methodFile(testMember{attrs: `[TestCase("a", Ignore = "reason")]`, head: void}), "line 4: " + form},
+		{"an interpolated argument", methodFile(testMember{attrs: `[TestCase($"a")]`, head: void}), "line 4: a fixture file with an interpolated string"},
+		{"a typeof argument", methodFile(testMember{attrs: `[TestCase(typeof(string))]`, head: void}), "line 4: " + form},
+		{"an empty argument (malformed)", methodFile(testMember{attrs: `[TestCase("a",)]`, head: "public void m(string a, string b)"}), "line 4: " + form},
+		{"a char argument", methodFile(testMember{attrs: `[TestCase('x')]`, head: void}), "line 4: " + form},
+		{"an array argument", methodFile(testMember{attrs: `[TestCase(new[] { "a" })]`, head: void}), "line 4: " + form},
+		{"a number for a string", methodFile(testMember{attrs: `[TestCase(1)]`, head: void}), "line 4: " + form},
+		{"a string for an int", methodFile(testMember{attrs: `[TestCase("1")]`, head: "public void m(int a)"}), "line 4: " + form},
+		{"true for an int", methodFile(testMember{attrs: `[TestCase(true)]`, head: "public void m(int a)"}), "line 4: " + form},
+		{"a negative number", methodFile(testMember{attrs: `[TestCase(-1)]`, head: "public void m(int a)"}), "line 4: " + form},
+		{"a hexadecimal number", methodFile(testMember{attrs: `[TestCase(0x1)]`, head: "public void m(int a)"}), "line 4: " + form},
+		{"a number with a separator", methodFile(testMember{attrs: `[TestCase(1_000)]`, head: "public void m(int a)"}), "line 4: " + form},
+		{"a number past int", methodFile(testMember{attrs: `[TestCase(2147483648)]`, head: "public void m(int a)"}), "line 4: " + form},
+		{"null for a bool", methodFile(testMember{attrs: `[TestCase(null)]`, head: "public void m(bool a)"}), "line 4: " + form},
+		{"a comparison", methodFile(testMember{attrs: `[TestCase(1 == 1)]`, head: "public void m(bool a)"}), "line 4: " + form},
+		{"an argument for another parameter type", methodFile(testMember{attrs: `[TestCase("a")]`, head: "public void m(Language a)"}), "line 4: " + form},
+		{"an argument on its own line", methodFile(testMember{attrs: "[TestCase(\n        'x')]", head: void}), "line 5: " + form},
+		{"an inline row short by one", methodFile(testMember{attrs: `[TestCase("a")]`, head: "public void m(string a, string b)"}), "line 4: " + arity},
+		{"an inline row long by one", methodFile(testMember{attrs: `[TestCase("a", "b")]`, head: void}), "line 4: " + arity},
+		{"an inline row that leans on a default", methodFile(testMember{attrs: `[TestCase("Movie")]`, head: `public void m(string title, string expected = "Group")`}), "line 4: " + arity},
+		{"a params parameter", methodFile(testMember{attrs: `[TestCase("a")]`, head: "public void m(params string[] a)"}), "line 5: a test case method parameter that is not read"},
+		{"a parameter on its own line", methodFile(testMember{attrs: `[TestCase("a")]`, head: "public void m(\n        ref string a)"}), "line 6: a test case method parameter that is not read"},
+		{"a parameter on the line after its attribute", methodFile(testMember{attrs: `[TestCase("a")]`, head: "public void m([System.Diagnostics.CodeAnalysis.NotNull]\n        ref string a)"}), "line 6: a test case method parameter that is not read"},
+		{"a private test case method", methodFile(testMember{attrs: `[TestCase("a")]`, head: "private void m(string a)"}), "line 5: test cases on a method that is not public"},
+		{"a test case on a property", methodFile(testMember{attrs: `[TestCase("a")]`, head: "public int P", body: "{ get; set; }"}), "line 5: " + shape},
+		{"a test case method that returns a value", methodFile(testMember{attrs: `[TestCase("a")]`, head: "public int m(string a)", body: "{ return 0; }"}), "line 5: " + shape},
+		{"a tuple return", methodFile(testMember{attrs: `[TestCase("a")]`, head: "public (int, int) m(string a)", body: "{ return (1, 2); }"}), "line 5: " + shape},
+		{"an async void test case method", methodFile(testMember{attrs: `[TestCase("a")]`, head: "public async void m(string a)", body: "{ await System.Threading.Tasks.Task.Yield(); }"}), "line 5: " + shape},
+		{"a test case method that returns a Task", methodFile(testMember{attrs: `[TestCase("a")]`, head: "public System.Threading.Tasks.Task m(string a)", body: "{ return System.Threading.Tasks.Task.CompletedTask; }"}), "line 5: " + shape},
+		{"a test case method that returns a Task of a value", methodFile(testMember{attrs: `[TestCase("a")]`, head: "public System.Threading.Tasks.Task<int> m(string a)", body: "{ return System.Threading.Tasks.Task.FromResult(1); }"}), "line 5: " + shape},
+		{"a static test case method", methodFile(testMember{attrs: `[TestCase("a")]`, head: "public static void m(string a)"}), "line 5: " + shape},
+		{"a generic method", methodFile(testMember{attrs: `[TestCase("a")]`, head: "public void m<T>(string a)"}), "line 5: " + shape},
+		{"a head that runs past its parameter list (malformed)", methodFile(testMember{attrs: `[TestCase("a")]`, head: "public void m(string a) where T : class"}), "line 5: " + shape},
+		{"a constructor", methodFile(testMember{attrs: ``, head: "public F()"}), "line 5: " + shape},
+		{"an override", "using NUnit.Framework;\npublic class F : System.IO.StringWriter\n{\n    public override void Flush() { }\n}\n", "line 4: " + shape},
 		{"an explicit interface implementation", "using NUnit.Framework;\npublic class F : System.IDisposable\n{\n    void System.IDisposable.Dispose() { }\n}\n", "line 4: " + shape},
-		{"a static helper", row(``, "private static void Helper()"), "line 5: " + shape},
+		{"a static helper", methodFile(testMember{attrs: ``, head: "private static void Helper()"}), "line 5: " + shape},
 		{"an operator", "using NUnit.Framework;\npublic class F\n{\n    public static bool operator ==(F a, F b) => true;\n    public static bool operator !=(F a, F b) => false;\n}\n", "line 4: " + shape},
 		{"a field", "using NUnit.Framework;\npublic class F\n{\n    private int count;\n}\n", "line 4: " + shape},
 		{"a property", "using NUnit.Framework;\npublic class F\n{\n    public int P { get; set; }\n}\n", "line 4: " + shape},
 		{"an indexer", "using NUnit.Framework;\npublic class F\n{\n    public string this[int i] => \"\";\n}\n", "line 4: " + shape},
 		{"a constant", "using NUnit.Framework;\npublic class F\n{\n    const int Max = 3;\n}\n", "line 4: " + shape},
-		{"a setup with a body", methodFile(testMember{`[SetUp]`, "public void S()", "{ Init(); }"}), "line 4: " + setup},
-		{"a teardown with a body", methodFile(testMember{`[TearDown]`, "public void T()", "{ Init(); }"}), "line 4: " + setup},
-		{"a one-time setup with parameters", row(`[OneTimeSetUp]`, "public void S(int a)"), "line 4: " + setup},
-		{"a one-time teardown with parameters", row(`[OneTimeTearDown]`, "public void T(int a)"), "line 4: " + setup},
-		{"a private setup", row(`[SetUp]`, "private void S()"), "line 4: " + setup},
+		{"a setup with a body", methodFile(testMember{attrs: `[SetUp]`, head: "public void S()", body: "{ System.Console.WriteLine(); }"}), "line 4: " + setup},
+		{"a teardown with a body", methodFile(testMember{attrs: `[TearDown]`, head: "public void T()", body: "{ System.Console.WriteLine(); }"}), "line 4: " + setup},
+		{"a one-time setup with parameters", methodFile(testMember{attrs: `[OneTimeSetUp]`, head: "public void S(int a)"}), "line 4: " + setup},
+		{"a one-time teardown with parameters", methodFile(testMember{attrs: `[OneTimeTearDown]`, head: "public void T(int a)"}), "line 4: " + setup},
+		{"a private setup", methodFile(testMember{attrs: `[SetUp]`, head: "private void S()"}), "line 4: " + setup},
 	})
 }
 
-// inlineFile is a fixture file whose class F holds members at line 5, then
-// a row at line 6 on the method m at line 7.
+// inlineFile is a fixture file whose class holds members before one
+// test case method.
 func inlineFile(members string) string {
 	return "using NUnit.Framework;\n[TestFixture]\npublic class F\n{\n    " + members + "\n    [TestCase(\"a\")]\n    public void m(string a) { }\n}\n"
 }
 
-// TestExtractFixtureRefusesFiles: a file whose shape lets something the
-// reader does not read decide which rows NUnit runs is refused.
+// TestExtractFixtureRefusesFiles: file refusals, each with its line.
 func TestExtractFixtureRefusesFiles(t *testing.T) {
 	const another = "a fixture file that declares another type"
 	const unmodeled = "a fixture file with an attribute the reader does not model"
@@ -373,7 +367,6 @@ func TestExtractFixtureRefusesFiles(t *testing.T) {
 		{"a modeled name outside NUnit", inlineFile("[Vendor.Testing.Test]\n    public void n() { }"), "line 5: " + unmodeled},
 		{"a modeled name under part of NUnit's path", inlineFile("[Framework.Test]\n    public void n() { }"), "line 5: " + unmodeled},
 		{"a test case attribute on the class", strings.Replace(src, "[TestFixture]", "[TestFixture, TestCase(\"b\")]", 1), "line 2: a test case or setup attribute on a member that is not a method"},
-		{"a setup attribute on a field", inlineFile("[SetUp]\n    static object[] Unused = { new object[] { \"b\" } };"), "line 5: a test case or setup attribute on a member that is not a method"},
 		{"a TestFixture with arguments", strings.Replace(src, "[TestFixture]", "[TestFixture(1)]", 1), "line 2: a fixture, test or setup attribute with arguments is not read"},
 		{"a TestFixture with a named Ignore", strings.Replace(src, "[TestFixture]", "[TestFixture(Ignore = \"x\")]", 1), "line 2: a fixture, test or setup attribute with arguments is not read"},
 		{"no using NUnit.Framework directive", "[NUnit.Framework.TestFixture]\npublic class F\n{\n    [NUnit.Framework.TestCase(\"a\")]\n    public void m(string a) { }\n}\n", "line 2: a fixture file with no using NUnit.Framework directive"},
@@ -394,15 +387,13 @@ func TestExtractFixtureRefusesFiles(t *testing.T) {
 	})
 }
 
-// sourceFile is a fixture file whose class F holds members from line 5, then
-// a TestCaseSource of Cases on the method m with params.
+// sourceFile is a fixture file whose class holds members before a method
+// with params that a TestCaseSource of Cases marks.
 func sourceFile(members, params string) string {
 	return "using NUnit.Framework;\n[TestFixture]\npublic class F\n{\n    " + members + "\n    [TestCaseSource(nameof(Cases))]\n    public void m(" + params + ") { }\n}\n"
 }
 
-// TestExtractFixtureRefusesSources: a source whose rows NUnit would not
-// pass as written, or that the file does not hold or names again, is
-// refused.
+// TestExtractFixtureRefusesSources: source refusals, each with its line.
 func TestExtractFixtureRefusesSources(t *testing.T) {
 	const cases = `static object[] Cases = { new object[] { "a" } };`
 	cases2 := func(more string) string { return cases + "\n    " + more }
@@ -416,11 +407,12 @@ func TestExtractFixtureRefusesSources(t *testing.T) {
 		{"an instance source field", sourceFile(`public object[] Cases = { new object[] { "a" } };`, "string a"), "line 5: " + shape},
 		{"a source field of another array type", sourceFile(`static string[] Cases = { "a" };`, "string a"), "line 5: " + shape},
 		{"a source field of a collection expression", sourceFile(`static object[] Cases = [new object[] { "a" }];`, "string a"), "line 5: " + shape},
-		{"a source that joins another array", sourceFile(`static object[] Cases = new object[] { new object[] { "a" } }.Reverse().ToArray();`, "string a"), "line 5: a test case source whose initializer is not one array"},
-		{"an initializer suffix on its own line", sourceFile("static object[] Cases = new object[] { new object[] { \"a\" } }\n        .Reverse().ToArray();", "string a"), "line 6: a test case source whose initializer is not one array"},
+		{"a source with an initializer suffix", sourceFile(`static object[] Cases = new object[] { new object[] { "a" } } as object[];`, "string a"), "line 5: a test case source whose initializer is not one array"},
+		{"an initializer suffix on its own line", sourceFile("static object[] Cases = new object[] { new object[] { \"a\" } }\n        as object[];", "string a"), "line 6: a test case source whose initializer is not one array"},
 		{"an empty source element (malformed)", sourceFile(`static object[] Cases = { , };`, "string a"), "line 6: an empty test case source element"},
 		{"a test case source on the source field", sourceFile("[TestCaseSource(\"Cases\")]\n    "+cases, "string a"), "line 5: a test case or setup attribute on a member that is not a method"},
-		{"an attribute on the source field", sourceFile("[ThreadStatic]\n    "+cases, "string a"), "line 5: a fixture file with an attribute the reader does not model"},
+		{"a setup attribute on the source field", sourceFile("[SetUp]\n    "+cases, "string a"), "line 5: a test case or setup attribute on a member that is not a method"},
+		{"an attribute on the source field", sourceFile("[System.ThreadStatic]\n    "+cases, "string a"), "line 5: a fixture file with an attribute the reader does not model"},
 		{"a source in a nested type only", "using NUnit.Framework;\npublic class F\n{\n    class G { static object[] Cases = { new object[] { \"a\" } }; }\n    [TestCaseSource(\"Cases\")]\n    public void m(string a) { }\n}\n", "line 4: a fixture file that declares another type"},
 		{"a source in a partial class with another part in the file", "using NUnit.Framework;\npublic partial class F\n{\n    [TestCaseSource(\"Cases\")]\n    public void m(string a) { }\n}\npublic partial class F\n{\n    static object[] Cases = { new object[] { \"a\" } };\n}\n", "line 7: a fixture file that declares another type"},
 		{"a source beside a type with no body", sourceFile(cases, "string a") + "public class TestCaseSourceAttribute(string name) : System.Attribute;\n", "line 9: a fixture file that declares another type"},
@@ -452,6 +444,7 @@ func TestExtractFixtureRefusesSources(t *testing.T) {
 		{"a nested new argument", sourceFile(`static object[] Cases = { new object[] { new int[] { 1 } } };`, "int a"), "line 5: " + form},
 		{"an argument for an object parameter", sourceFile(cases, "object a"), "line 5: " + form},
 		{"too few arguments", sourceFile(cases, `string a, string b = "x"`), "line 5: a test case row whose arguments do not match its method's parameters"},
+		{"an assignment in a source row of the wrong arity (malformed)", sourceFile(`static object[] Cases = { new object[] { x = "a", "b" } };`, "string a"), "line 5: a test case row whose arguments do not match its method's parameters"},
 		{"too many arguments", sourceFile(`static object[] Cases = { new object[] { "a", Quality.SDTV } };`, "string a"), "line 5: a test case row whose arguments do not match its method's parameters"},
 		{"a method with no parameters", sourceFile(`static object[] Cases = { };`, ""), "line 7: a test case source method with no parameters"},
 		{"a params parameter", sourceFile(cases, "params string[] a"), "line 7: " + param},

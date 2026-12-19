@@ -124,14 +124,12 @@ type source struct {
 	method int
 }
 
-// attrs is what a member's attribute lists hold. marks are its test case
-// and setup attributes, and other those a test case method may not carry.
 type attrs struct {
 	rows      []caseRow
 	sources   []cslex.Token
 	setups    []cslex.Token
-	marks     []cslex.Token
-	other     []cslex.Token
+	marks     []cslex.Token // the test case and setup attributes
+	other     []cslex.Token // the attributes a test case method may not carry
 	unmodeled []cslex.Token
 }
 
@@ -244,12 +242,8 @@ func (f *fixtureReader) paramAttributes(m cslex.Member) error {
 // start of each parameter.
 func (f *fixtureReader) parameters() error {
 	for f.pos++; ; {
-		for f.peek().Is(cslex.Punct, "[") {
-			var a attrs
-			if err := f.attributeList(&a, true); err != nil {
-				return err
-			}
-			f.unmodeled = append(f.unmodeled, a.unmodeled...)
+		if err := f.paramLists(); err != nil {
+			return err
 		}
 		depth := 0
 		for t := f.next(); depth > 0 || !t.Is(cslex.Punct, ","); t = f.next() {
@@ -263,6 +257,21 @@ func (f *fixtureReader) parameters() error {
 			}
 		}
 	}
+}
+
+// paramLists reads the attribute lists that open the parameter at pos.
+func (f *fixtureReader) paramLists() error {
+	for f.peek().Is(cslex.Punct, "[") {
+		var a attrs
+		if err := f.attributeList(&a, true); err != nil {
+			return err
+		}
+		if len(a.marks) > 0 {
+			return fail(a.marks[0], "a test case or setup attribute on a member that is not a method")
+		}
+		f.unmodeled = append(f.unmodeled, a.unmodeled...)
+	}
+	return nil
 }
 
 // arrayField reads a head that declares a static object[] field and ends
@@ -380,7 +389,6 @@ func (f *fixtureReader) resolve() error {
 	return nil
 }
 
-// sourceRows reads the rows of fd, the field src names, one per element.
 func (f *fixtureReader) sourceRows(src *source, fd sourceField) ([][]json.RawMessage, error) {
 	if t, ok := f.otherMention(fd.name); ok {
 		return nil, fail(t, "a test case source named outside its declaration")
@@ -418,19 +426,13 @@ func (f *fixtureReader) sourceRow(src *source, e []cslex.Token) ([]json.RawMessa
 // row encodes one test case row at at, whose arguments must pair one to one
 // with params, so NUnit fills no default and packs no params array.
 func (f *fixtureReader) row(at cslex.Token, args [][]cslex.Token, params []cslex.Token, fits func([]cslex.Token, cslex.Token) bool) ([]json.RawMessage, error) {
-	const form = "a test case argument in a form its parameter's type does not admit"
-	for _, arg := range args {
-		if len(arg) > 1 && arg[0].Kind == cslex.Ident && cslex.Assignment(arg, 1) {
-			return nil, fail(arg[0], form) // a named property, not a positional argument
-		}
-	}
 	if len(args) != len(params) {
 		return nil, fail(at, "a test case row whose arguments do not match its method's parameters")
 	}
 	row := make([]json.RawMessage, len(args))
 	for i, arg := range args {
 		if !fits(arg, params[i]) {
-			return nil, fail(firstOr(arg, at), form)
+			return nil, fail(firstOr(arg, at), argForm)
 		}
 		var err error
 		if row[i], err = f.encode(arg); err != nil {
@@ -440,13 +442,13 @@ func (f *fixtureReader) row(at cslex.Token, args [][]cslex.Token, params []cslex
 	return row, nil
 }
 
+const argForm = "a test case argument in a form its parameter's type does not admit"
+
 // valueTypes are the upstream types whose members a source row may name, by
 // spelling: the donors' parameter types. What a member is (a value, a
 // property or a method group) is decided in another file, outside the read.
 var valueTypes = []string{"Quality", "QualitySource", "Resolution", "Modifier"}
 
-// pairs reports whether arg, a source row's argument, fits the parameter
-// type typ.
 func pairs(arg []cslex.Token, typ cslex.Token) bool {
 	if typ.Keyword("string") {
 		return len(arg) == 1 && arg[0].Kind == cslex.String
@@ -454,8 +456,7 @@ func pairs(arg []cslex.Token, typ cslex.Token) bool {
 	return slices.Contains(valueTypes, typ.Text) && len(arg) == 3 && arg[0].Is(cslex.Ident, typ.Text) && arg[1].Is(cslex.Punct, ".") && arg[2].Kind == cslex.Ident
 }
 
-// literalPairs reports whether arg, a TestCase argument, fits the parameter
-// type typ in a form the donors' rows use.
+// literalPairs admits the forms the donors' TestCase rows use.
 func literalPairs(arg []cslex.Token, typ cslex.Token) bool {
 	if len(arg) != 1 {
 		return false
@@ -546,7 +547,6 @@ func (f *fixtureReader) block() ([]string, error) {
 	}
 }
 
-// firstOr returns toks' first token, or or when toks is empty.
 func firstOr(toks []cslex.Token, or cslex.Token) cslex.Token {
 	if len(toks) > 0 {
 		return toks[0]
@@ -655,6 +655,11 @@ func (f *fixtureReader) nunitAttribute(a *attrs, t cslex.Token, nunit string, ar
 	case param:
 		return fail(t, "a test case attribute on a parameter is not read")
 	case nunit == testCase:
+		for _, arg := range args {
+			if len(arg) > 1 && arg[0].Kind == cslex.Ident && cslex.Assignment(arg, 1) {
+				return fail(arg[0], argForm) // a named property, not an argument
+			}
+		}
 		a.rows = append(a.rows, caseRow{at: t, args: args})
 		return nil
 	}
@@ -730,7 +735,6 @@ func (f *fixtureReader) testMethod(a *attrs, head []cslex.Token, name string) er
 	return nil
 }
 
-// method returns the name of the one method form a fixture class holds.
 func method(head []cslex.Token) (string, bool) {
 	i := 0
 	if len(head) > 0 && (head[0].Keyword("public") || head[0].Keyword("private")) {
@@ -744,8 +748,6 @@ func method(head []cslex.Token) (string, bool) {
 	return head[i+1].Text, err == nil && r.pos == len(head)
 }
 
-// plainParams returns the parameter types of a test case method whose head
-// method read.
 func plainParams(head []cslex.Token) ([]cslex.Token, error) {
 	open := parameterList(head, head)
 	params := split(head[open+1 : len(head)-1])
@@ -760,7 +762,7 @@ func plainParams(head []cslex.Token) ([]cslex.Token, error) {
 		}
 		n := r.pos + 2
 		if n > len(p) || p[n-2].Kind != cslex.Ident || p[n-1].Kind != cslex.Ident || n < len(p) && (n+1 == len(p) || !cslex.Assignment(p, n)) {
-			return nil, fail(firstOr(p, head[open]), "a test case method parameter that is not read")
+			return nil, fail(firstOr(p[r.pos:], head[open]), "a test case method parameter that is not read")
 		}
 		types[i] = p[n-2]
 	}
