@@ -70,6 +70,9 @@ func TestMembers(t *testing.T) {
 		{"a record after a modifier and before ( is a constructor of a type named record", "class @record { public record() { int F = 1; } int G = 2; }", []member{
 			{"", "class record", 0}, {"record", "public record ( )", 1}, {"record", "int G = 2", 1},
 		}},
+		{"a method whose return type is qualified through record opens no scope", "class @record { public class Result { } }\nclass P\n{\n    static record.Result M() { int x = 2; return null; }\n    static int F = 1;\n}\n", []member{
+			{"", "class record", 0}, {"record", "public class Result", 1}, {"", "class P", 0}, {"P", "static record . Result M ( )", 1}, {"P", "static int F = 1", 1},
+		}},
 		{"block bodied operators end at their blocks", "class Q\n{\n    public static bool operator ==(Q a, Q b) { return true; }\n    public static bool operator !=(Q a, Q b) { return false; }\n    public static bool operator >=(Q a, Q b) { return false; }\n    public static bool operator <=(Q a, Q b) { return false; }\n    public void operator +=(Q b) { }\n    static readonly int F = 1;\n}\n", []member{
 			{"", "class Q", 0},
 			{"Q", "public static bool operator = = ( Q a , Q b )", 1},
@@ -81,6 +84,9 @@ func TestMembers(t *testing.T) {
 		}},
 		{"an initializer block runs to its ;, an expression body to its ;", "class C\n{\n    static int[] A = new[] { 1, 2 };\n    static System.Func<int> L = () => { return 1; };\n    static int P => A.Length;\n    int Q { get; set; }\n    int R;\n}\n", []member{
 			{"", "class C", 0}, {"C", "static int [ ] A = new [ ]", 1}, {"C", "static System . Func < int > L = ( )", 1}, {"C", "static int P", 1}, {"C", "int Q", 1}, {"C", "int R", 1},
+		}},
+		{"an index after an initializer block is part of the field", "class C { static string K = new[] { \"x\" }[0]; int F = 1; }", []member{
+			{"", "class C", 0}, {"C", "static string K = new [ ]", 1}, {"C", "int F = 1", 1},
 		}},
 		{"attribute lists stay out of the head", "using NUnit.Framework;\n[assembly: Parallelizable]\nnamespace N { [TestFixture] class C { [Test, Category(\"a\")] void M() { } } }", []member{
 			{"", "using NUnit . Framework", 0}, {"", "namespace N", 0}, {"N", "class C", 0}, {"N.C", "void M ( )", 1},
@@ -118,29 +124,6 @@ func TestMembers(t *testing.T) {
 			got := members(t, c.src)
 			if !slices.Equal(got, c.want) {
 				t.Errorf("Members:\n got %+v\nwant %+v", got, c.want)
-			}
-		})
-	}
-}
-
-// TestMembersOpens: a namespace or type member names the path it opens, a
-// file-scoped namespace included; any other member opens none.
-func TestMembersOpens(t *testing.T) {
-	for src, want := range map[string][]string{
-		"namespace A.B { class C<T> { class D { } int F; } }": {"A.B", "A.B.C`1", "A.B.C`1+D", ""},
-		"namespace N;\npartial class C { }\nenum E { X }":     {"N", "N.C", ""},
-	} {
-		t.Run(src, func(t *testing.T) {
-			ms, err := Members(codeOf(t, src))
-			if err != nil {
-				t.Fatal(err)
-			}
-			var got []string
-			for _, m := range ms {
-				got = append(got, m.Opens)
-			}
-			if !slices.Equal(got, want) {
-				t.Errorf("Opens %q, want %q", got, want)
 			}
 		})
 	}

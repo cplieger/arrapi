@@ -257,12 +257,6 @@ func TestExtractSymbolReads(t *testing.T) {
 			}
 		})
 	}
-	t.Run("a method whose return type is qualified through record keeps its body closed", func(t *testing.T) {
-		s, err := extractIn("using System.Text.RegularExpressions;\n"+inType("static readonly Regex L = new(@\"x\");\nstatic record.Result M() { Regex L = new(@\"y\"); return null; }\nclass @record { public class Result { } }"), regexIn("P"))
-		if err != nil || s.pattern != "x" {
-			t.Errorf("got %+v, %v", s, err)
-		}
-	})
 	t.Run("a type argument of the symbol's name in another field's initializer is no declaration", func(t *testing.T) {
 		src := "class L { }\nclass P\n{\n    static object Other = new Dictionary<string, global::L>();\n    static readonly Regex L = new(@\"x\");\n}\n"
 		s, err := extractIn(src, regexIn("P"))

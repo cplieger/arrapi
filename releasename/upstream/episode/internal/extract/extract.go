@@ -3,9 +3,9 @@
 
 // Package extract reads the regular expressions and fixed arrays a Sonarr C#
 // donor file declares, and renders them as the Go rule table the episode
-// reader runs. It reads only members (cslex.Members) of the form
-// `static readonly <type> <Name> = <initializer>;` of type Regex,
-// RegexReplace, string[] or a dictionary, whose initializer is a
+// reader runs. It reads only static readonly members (cslex.Members, heads
+// as declaration reads them) of type Regex, RegexReplace, string[] or a
+// dictionary, whose initializer is a
 // `new Regex(...)`, `new RegexReplace(...)`, target-typed `new (...)`, an array
 // of those or of string literals, or a dictionary initializer (ordinal or
 // OrdinalIgnoreCase) whose keys are string literals; and a diacritic
@@ -163,9 +163,10 @@ func opening(toks []cslex.Token, m cslex.Member) (name cslex.Token, init int, pr
 	return cslex.Token{}, 0, false
 }
 
-// declaration reports whether m's head is `<type> <name> =` of a read type
-// after modifiers that include static and readonly, in any order, with the
-// name token and the initializer's first index.
+// declaration reports whether m's head, after modifiers that include static
+// and readonly in any order, opens with a read type and assigns; it returns
+// the identifier before the first assigning = (B in `Regex A, B = ...`) and
+// the initializer's first index.
 func declaration(toks []cslex.Token, m cslex.Member) (cslex.Token, int, bool) {
 	i, static, readonly := m.Head, false, false
 	for ; i < m.End && cslex.Modifier(toks[i]); i++ {
