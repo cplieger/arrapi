@@ -1,0 +1,459 @@
+package main
+
+import (
+	"errors"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/cplieger/arrapi/v4/releasename/internal/cslex"
+)
+
+// csSymbol is one C# declaration's imported content.
+type csSymbol struct {
+	pattern     string
+	options     []string
+	replacement string
+	values      []string
+	members     []enumMember
+}
+
+type enumMember struct {
+	name  string
+	value int
+}
+
+// The manifest's symbol kinds.
+const (
+	kindRegex   = "regex"
+	kindReplace = "replace"
+	kindList    = "list"
+	kindEnum    = "enum"
+)
+
+// declTypes are the C# types each manifest kind reads, one token a word: "*"
+// is any one name, and string and enum are keywords.
+var declTypes = map[string][]string{
+	kindRegex:   {"Regex"},
+	kindReplace: {"RegexReplace"},
+	kindList:    {"HashSet < string >", "Dictionary < string , * >"},
+	kindEnum:    {"enum"},
+}
+
+// extractSymbol reads symbol's declaration from a C# file. A symbol absent,
+// or declared with another type, is "renamed or removed". A regex or list
+// declaration ends at its semicolon, so nothing after it goes unread.
+func extractSymbol(src []byte, symbol, kind string) (csSymbol, error) {
+	s, err := cslex.Lex(src)
+	if err != nil {
+		return csSymbol{}, err
+	}
+	toks, err := s.Code()
+	if err != nil {
+		return csSymbol{}, err
+	}
+	d, err := findDecl(toks, symbol, kind)
+	if err != nil {
+		return csSymbol{}, err
+	}
+	r := &tokReader{toks: toks, pos: d.at}
+	var sym csSymbol
+	switch kind {
+	case kindRegex, kindReplace:
+		sym, err = r.regexDecl(kind, d.typ)
+	case kindList:
+		sym, err = r.listDecl(d.typ)
+	default:
+		return r.enumDecl()
+	}
+	if err == nil {
+		err = r.expect(";")
+	}
+	if err != nil {
+		return csSymbol{}, err
+	}
+	return sym, nil
+}
+
+var errRenamed = errors.New("renamed or removed")
+
+// decl is where a declaration is: typ is its type's text, first the index
+// of the type's first token, at the index after its name, end the index of
+// the token that ends its member's head, and text its member's tokens to the
+// terminator.
+type decl struct {
+	typ            string
+	text           []cslex.Token
+	first, at, end int
+}
+
+// aliased are the names the declaration grammar reads; a using alias of one
+// would give the name another meaning.
+var aliased = []string{"Regex", "RegexReplace", "RegexOptions", "HashSet", "Dictionary", "StringComparer"}
+
+// findDecl finds symbol's one declaration among the file's members: every
+// member head that mentions it in its declaration part is a candidate,
+// whatever its form, so two refuse the symbol. The one must declare it alone,
+// with a type of kind right after its modifiers and a supported form: a
+// field initializer's = (an enum: its body).
+func findDecl(toks []cslex.Token, symbol, kind string) (decl, error) {
+	found, err := candidates(toks, symbol)
+	switch {
+	case err != nil:
+		return decl{}, err
+	case len(found) == 0:
+		return decl{}, errRenamed
+	case len(found) > 1:
+		return decl{}, fail(toks[found[1].at-1], "declared more than once")
+	}
+	d := found[0]
+	if kind != kindEnum && !single(d.text) {
+		return decl{}, fail(toks[d.at-1], "declared in a form that is not read")
+	}
+	for d.first < d.at-1 && isModifier(toks[d.first]) {
+		d.first++
+	}
+	for _, typ := range declTypes[kind] {
+		words := strings.Fields(typ)
+		if text, ok := matchType(toks, d.first, words); ok && d.first+len(words) == d.at-1 {
+			d.typ = text
+		}
+	}
+	var form bool
+	switch {
+	case d.typ == "":
+		return decl{}, errRenamed
+	case kind == kindEnum:
+		form = d.at == d.end && toks[d.end].Is(cslex.Punct, "{")
+	default:
+		form = assignment(toks[d.at:d.end])
+	}
+	if !form {
+		return decl{}, fail(toks[d.at-1], "declared in a form that is not read")
+	}
+	return d, nil
+}
+
+// aliasHead reports whether head is a using alias of a name the grammar
+// reads: [global] using [unsafe] Name = ...
+func aliasHead(head []cslex.Token) bool {
+	if len(head) > 0 && head[0].Keyword("global") {
+		head = head[1:]
+	}
+	if len(head) == 0 || !head[0].Keyword("using") {
+		return false
+	}
+	if head = head[1:]; len(head) > 0 && head[0].Keyword("unsafe") {
+		head = head[1:]
+	}
+	return len(head) > 1 && slices.ContainsFunc(aliased, func(n string) bool { return head[0].Is(cslex.Ident, n) }) && assignment(head[1:])
+}
+
+// candidates are the mentions of symbol in the declaration parts of the
+// file's member heads; a using alias of a name the grammar reads is refused.
+func candidates(toks []cslex.Token, symbol string) ([]decl, error) {
+	r := &tokReader{toks: toks}
+	var found []decl
+	err := r.walkMembers(func(m csMember) (bool, error) {
+		head := toks[m.head:m.end]
+		if aliasHead(head) {
+			return false, fail(head[0], "a using alias of a name the reader interprets")
+		}
+		text := r.memberText(m)
+		for _, i := range mentions(text, symbol) {
+			found = append(found, decl{first: m.head, at: m.head + i + 1, end: m.end, text: text})
+		}
+		return false, nil
+	})
+	return found, err
+}
+
+// matchType reports whether toks[at:] opens the type that words spell, with
+// the type's text.
+func matchType(toks []cslex.Token, at int, words []string) (string, bool) {
+	if at < 0 || at+len(words) > len(toks) {
+		return "", false
+	}
+	var b strings.Builder
+	for i, w := range words {
+		t := toks[at+i]
+		var ok bool
+		switch w {
+		case "*":
+			ok = t.Kind == cslex.Ident
+		case "string", "enum":
+			ok = t.Keyword(w)
+		case "<", ">", ",":
+			ok = t.Is(cslex.Punct, w)
+		default:
+			ok = t.Is(cslex.Ident, w)
+		}
+		if !ok {
+			return "", false
+		}
+		b.WriteString(t.Text)
+	}
+	return b.String(), true
+}
+
+func fail(t cslex.Token, what string) error { return &cslex.Error{Line: t.Line, What: what} }
+
+type tokReader struct {
+	toks []cslex.Token
+	pos  int
+}
+
+// peek returns the next token; past the last one it returns a token of no
+// kind on the last line.
+func (r *tokReader) peek() cslex.Token {
+	if r.pos < len(r.toks) {
+		return r.toks[r.pos]
+	}
+	var end cslex.Token
+	if len(r.toks) > 0 {
+		end.Line = r.toks[len(r.toks)-1].Line
+	}
+	return end
+}
+
+func (r *tokReader) next() cslex.Token {
+	t := r.peek()
+	if r.pos < len(r.toks) {
+		r.pos++
+	}
+	return t
+}
+
+func (r *tokReader) expect(text string) error {
+	if t := r.next(); !t.Is(cslex.Punct, text) {
+		return fail(t, "expected "+strconv.Quote(text))
+	}
+	return nil
+}
+
+// name reads the qualified name Ident (. Ident)* that t starts, returning its
+// parts; t is the one part when it is no identifier.
+func (r *tokReader) name(t cslex.Token) []cslex.Token {
+	parts := []cslex.Token{t}
+	for t.Kind == cslex.Ident && r.pos+1 < len(r.toks) && r.toks[r.pos].Is(cslex.Punct, ".") && r.toks[r.pos+1].Kind == cslex.Ident {
+		t = r.toks[r.pos+1]
+		parts = append(parts, t)
+		r.pos += 2
+	}
+	return parts
+}
+
+// isName reports whether parts are the two-part name first.second, first a
+// keyword when keyword is set.
+func isName(parts []cslex.Token, first, second string, keyword bool) bool {
+	if len(parts) != 2 || !parts[1].Is(cslex.Ident, second) {
+		return false
+	}
+	if keyword {
+		return parts[0].Keyword(first)
+	}
+	return parts[0].Is(cslex.Ident, first)
+}
+
+// newCall reads "= new" and the type it constructs, which when written must
+// be typ, the declared type of kind; it returns the token after them.
+func (r *tokReader) newCall(kind, typ string) (cslex.Token, error) {
+	if err := r.expect("="); err != nil {
+		return cslex.Token{}, err
+	}
+	if t := r.next(); !t.Keyword("new") {
+		return cslex.Token{}, fail(t, "not a constructor call")
+	}
+	t := r.next()
+	if t.Kind != cslex.Ident {
+		return t, nil
+	}
+	for _, w := range declTypes[kind] {
+		words := strings.Fields(w)
+		if text, ok := matchType(r.toks, r.pos-1, words); ok && text == typ {
+			r.pos += len(words) - 1
+			return r.next(), nil
+		}
+	}
+	return cslex.Token{}, fail(t, "constructs another type than the declared one")
+}
+
+// regexDecl reads "= new[ typ](@"...", [replacement,] options)".
+func (r *tokReader) regexDecl(kind, typ string) (csSymbol, error) {
+	t, err := r.newCall(kind, typ)
+	if err != nil {
+		return csSymbol{}, err
+	}
+	if !t.Is(cslex.Punct, "(") {
+		return csSymbol{}, fail(t, "not a constructor call")
+	}
+	pat := r.next()
+	if pat.Kind != cslex.String {
+		return csSymbol{}, fail(pat, "the pattern is not one string literal")
+	}
+	sym := csSymbol{pattern: pat.Text}
+	if kind == kindReplace {
+		if sym.replacement, err = r.replacement(); err != nil {
+			return csSymbol{}, err
+		}
+	}
+	if sym.options, err = r.options(); err != nil {
+		return csSymbol{}, err
+	}
+	return sym, nil
+}
+
+func (r *tokReader) replacement() (string, error) {
+	if err := r.expect(","); err != nil {
+		return "", err
+	}
+	rep := r.next()
+	if rep.Kind == cslex.String {
+		return rep.Text, nil
+	}
+	if isName(r.name(rep), "string", "Empty", true) {
+		return "", nil
+	}
+	return "", fail(rep, "the replacement is not a literal")
+}
+
+// options reads the constructor's arguments after the pattern and the
+// replacement up to its ")": none, or RegexOptions members joined by "|".
+func (r *tokReader) options() ([]string, error) {
+	t := r.next()
+	if t.Is(cslex.Punct, ")") {
+		return nil, nil
+	}
+	if !t.Is(cslex.Punct, ",") {
+		return nil, fail(t, "an argument after the pattern is not read (a concatenated pattern?)")
+	}
+	var opts []string
+	for {
+		t = r.next()
+		parts := r.name(t)
+		if len(parts) != 2 || !parts[0].Is(cslex.Ident, "RegexOptions") {
+			return nil, fail(t, "the options are not RegexOptions members joined by |")
+		}
+		opts = append(opts, parts[1].Text)
+		switch t = r.next(); {
+		case t.Is(cslex.Punct, ")"):
+			return opts, nil
+		case !t.Is(cslex.Punct, "|"):
+			return nil, fail(t, "the options are not RegexOptions members joined by |")
+		}
+	}
+}
+
+// listDecl reads "= new[ typ][(comparer)] { entries }": a HashSet's string
+// entries, or a Dictionary's { "key", Value } entries' keys. Any other shape
+// is refused, so no entry the reader cannot read drops out of the list.
+func (r *tokReader) listDecl(typ string) (csSymbol, error) {
+	t, err := r.newCall(kindList, typ)
+	if err != nil {
+		return csSymbol{}, err
+	}
+	if t.Is(cslex.Punct, "(") {
+		if err := r.comparer(); err != nil {
+			return csSymbol{}, err
+		}
+		t = r.next()
+	}
+	if !t.Is(cslex.Punct, "{") {
+		return csSymbol{}, fail(t, "no collection initializer")
+	}
+	dict := strings.HasPrefix(typ, "Dictionary<")
+	var sym csSymbol
+	for t = r.next(); !t.Is(cslex.Punct, "}"); t = r.next() {
+		v, err := r.listEntry(t, dict)
+		if err != nil {
+			return csSymbol{}, err
+		}
+		sym.values = append(sym.values, v)
+		if t = r.next(); t.Is(cslex.Punct, "}") {
+			break
+		}
+		if !t.Is(cslex.Punct, ",") {
+			return csSymbol{}, fail(t, "the text after an entry is not read")
+		}
+	}
+	return sym, nil
+}
+
+// comparer reads a collection's argument list after its "(": none, or an
+// ordinal StringComparer, which finds a lower-case entry as the parser's
+// lookup of the lowered extension does.
+func (r *tokReader) comparer() error {
+	t := r.next()
+	if t.Is(cslex.Punct, ")") {
+		return nil
+	}
+	parts := r.name(t)
+	if !isName(parts, "StringComparer", "Ordinal", false) && !isName(parts, "StringComparer", "OrdinalIgnoreCase", false) {
+		return fail(t, "a constructor argument is not read")
+	}
+	return r.expect(")")
+}
+
+// listEntry reads the entry that starts at t: a string literal, or for a
+// Dictionary { "key", Value }, whose key it returns. The parser looks the
+// lowered extension up, so an entry must be lower case.
+func (r *tokReader) listEntry(t cslex.Token, dict bool) (string, error) {
+	if dict {
+		if !t.Is(cslex.Punct, "{") {
+			return "", fail(t, "an entry is not { key, value }")
+		}
+		t = r.next()
+	}
+	if t.Kind != cslex.String {
+		return "", fail(t, "an entry is not one string literal")
+	}
+	if dict {
+		if err := r.expect(","); err != nil {
+			return "", err
+		}
+		v := r.next()
+		if v.Kind != cslex.Ident {
+			return "", fail(v, "the value of an entry is not a name")
+		}
+		r.name(v)
+		if err := r.expect("}"); err != nil {
+			return "", err
+		}
+	}
+	if strings.ToLower(t.Text) != t.Text {
+		return "", fail(t, "an entry is not lower case")
+	}
+	return t.Text, nil
+}
+
+// enumDecl reads members and their values, implicit ones counting on.
+func (r *tokReader) enumDecl() (csSymbol, error) {
+	if err := r.expect("{"); err != nil {
+		return csSymbol{}, err
+	}
+	var sym csSymbol
+	next := 0
+	for t := r.next(); !t.Is(cslex.Punct, "}"); t = r.next() {
+		if t.Kind != cslex.Ident {
+			return csSymbol{}, fail(t, "an enum member is not read")
+		}
+		if r.peek().Is(cslex.Punct, "=") {
+			r.pos++
+			v := r.next()
+			n, err := strconv.Atoi(v.Text)
+			if v.Kind != cslex.Number || err != nil {
+				return csSymbol{}, fail(v, "an enum value is not a number")
+			}
+			next = n
+		}
+		sym.members = append(sym.members, enumMember{name: t.Text, value: next})
+		next++
+		if t = r.next(); t.Is(cslex.Punct, "}") {
+			break
+		}
+		if !t.Is(cslex.Punct, ",") {
+			return csSymbol{}, fail(t, "the text after an enum member is not read")
+		}
+	}
+	return sym, nil
+}

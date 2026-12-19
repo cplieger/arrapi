@@ -426,6 +426,78 @@ func TestNoticeLogicOutsideImportedSymbols(t *testing.T) {
 			t.Errorf("got %q %v %s", n.Title, n.Labels, n.Upstream)
 		}
 	})
+	for _, eol := range []struct{ name, text string }{{"CR", "\r"}, {"U+2028", "\u2028"}} {
+		t.Run("a file with "+eol.name+" line ends shows the changed line", func(t *testing.T) {
+			u := newWatchUpstream()
+			src := strings.ReplaceAll(watchParser, "\n", eol.text)
+			u.put(sonarrRp, recordedP, parserPath, src)
+			u.atHead(sonarrRp, parserPath, strings.Replace(src, "return name.Trim();", "return name.Trim().ToLower();", 1))
+			got := runNotices(t, u)
+			if len(got) != 1 || !strings.Contains(got[0].Body, "```diff\n- return name.Trim();\n+ return name.Trim().ToLower();\n```") {
+				t.Errorf("got %v", got)
+			}
+		})
+	}
+	t.Run("a directive edit inside an imported declaration is a change", func(t *testing.T) {
+		u := newWatchUpstream()
+		withLine := func(n string) string {
+			return strings.Replace(watchParser, "\n            RegexOptions.Compiled", "\n#line "+n+"\n            RegexOptions.Compiled", 1)
+		}
+		u.put(sonarrRp, recordedP, parserPath, withLine("5"))
+		u.atHead(sonarrRp, parserPath, withLine("6"))
+		got := runNotices(t, u)
+		if len(got) != 1 || !strings.Contains(got[0].Body, "- #line 5\n+ #line 6") {
+			t.Errorf("got %v", got)
+		}
+	})
+	t.Run("a line added to an imported multi-line pattern changes nothing", func(t *testing.T) {
+		u := newWatchUpstream()
+		two := strings.Replace(watchParser, `(?<stream>STREAM[-_. ]X)`, "(?<stream>STREAM[-_. ]X)\n            ", 1)
+		u.put(sonarrRp, recordedP, parserPath, two)
+		u.atHead(sonarrRp, parserPath, strings.Replace(two, "\n            ", "\n            \n            ", 1))
+		if got := runNotices(t, u); len(got) != 0 {
+			t.Errorf("got %v", ids(got))
+		}
+	})
+	t.Run("a sibling variable of an imported declaration stays visible", func(t *testing.T) {
+		u := newWatchUpstream()
+		src := strings.Replace(watchParser, "RegexOptions.IgnoreCase);", "RegexOptions.IgnoreCase), HelperRegex = new(@\"a\");", 1)
+		u.put(sonarrRp, recordedP, parserPath, src)
+		u.atHead(sonarrRp, parserPath, strings.Replace(src, `new(@"a")`, `new(@"b")`, 1))
+		got := runNotices(t, u)
+		if len(got) != 1 || !strings.Contains(got[0].Body, `HelperRegex = new(@"b");`) {
+			t.Errorf("got %v", got)
+		}
+	})
+	t.Run("an uninitialized sibling of an imported declaration stays visible", func(t *testing.T) {
+		u := newWatchUpstream()
+		src := strings.Replace(watchParser, "RegexOptions.IgnoreCase);", "RegexOptions.IgnoreCase), HelperRegex;", 1)
+		u.put(sonarrRp, recordedP, parserPath, src)
+		u.atHead(sonarrRp, parserPath, strings.Replace(src, "HelperRegex;", "OtherRegex;", 1))
+		if got := runNotices(t, u); len(got) != 1 {
+			t.Errorf("got %v", ids(got))
+		}
+	})
+	t.Run("an imported declaration with no terminator stays visible", func(t *testing.T) {
+		u := newWatchUpstream()
+		src := strings.Replace(watchParser, "RegexOptions.IgnoreCase);", "RegexOptions.IgnoreCase)", 1)
+		u.put(sonarrRp, recordedP, parserPath, src)
+		u.atHead(sonarrRp, parserPath, strings.Replace(src, "return name.Trim();", "return name.Trim().ToLower();", 1))
+		got := runNotices(t, u)
+		if len(got) != 1 || !strings.Contains(got[0].Body, "+ return name.Trim().ToLower();") {
+			t.Errorf("got %v", got)
+		}
+	})
+	t.Run("a file with a conditional directive is compared by its bytes", func(t *testing.T) {
+		u := newWatchUpstream()
+		src := strings.Replace(watchParser, "        public static string Parse", "#if DEBUG\n        public static void Log() { }\n#endif\n        public static string Parse", 1)
+		u.put(sonarrRp, recordedP, parserPath, src)
+		u.atHead(sonarrRp, parserPath, strings.Replace(src, "// the source table", "// the sources", 1))
+		got := runNotices(t, u)
+		if len(got) != 1 || !strings.Contains(got[0].Body, "The watch could not read the file's code, so it compared its bytes: `line 9: conditional compilation is not read`.") {
+			t.Errorf("got %v", got)
+		}
+	})
 	t.Run("a removed file is reported", func(t *testing.T) {
 		u := newWatchUpstream()
 		u.atHead(sonarrRp, parserPath, "")

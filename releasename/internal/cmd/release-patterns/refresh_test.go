@@ -652,7 +652,7 @@ func TestRunUsage(t *testing.T) {
 		{"refresh", "-out", dir},
 		{"refresh", "-root", dir},
 	} {
-		t.Run(strings.Join(args, " "), func(t *testing.T) {
+		t.Run(strings.ReplaceAll(strings.Join(args, " "), dir, "dir"), func(t *testing.T) {
 			var stderr bytes.Buffer
 			if code := run(t.Context(), args, &bytes.Buffer{}, &stderr); code != 2 || !strings.Contains(stderr.String(), "usage:") {
 				t.Errorf("exit %d, stderr %q", code, stderr.String())

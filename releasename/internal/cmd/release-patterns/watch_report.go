@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/cplieger/arrapi/v4/releasename/internal/cslex"
 )
 
 // report is what changed under one key between two commits, rendered.
@@ -519,11 +521,14 @@ func (w *watcher) logicReport(ctx context.Context, k watchKey, from, to string) 
 		r.sections = []string{"The file is new since " + codeSpan(from[:7]) + "."}
 		return r, nil
 	}
-	a, aErr := w.codeLines(prev, k)
+	a, err := w.codeLines(prev, k)
 	b, bErr := w.codeLines(cur, k)
-	if err := errors.Join(aErr, bErr); err != nil {
+	if bErr != nil {
+		err = bErr
+	}
+	if err != nil {
 		if !bytes.Equal(prev, cur) {
-			r.sections = []string{"The file could not be read as C#, so the watch compared its bytes: " + codeSpan(err.Error()) + "."}
+			r.sections = []string{"The watch could not read the file's code, so it compared its bytes: " + codeSpan(err.Error()) + "."}
 			r.footer = "Every byte counts in this compare, comments and spacing included. " + listedUntil
 		}
 		return r, nil
@@ -536,47 +541,68 @@ func (w *watcher) logicReport(ctx context.Context, k watchKey, from, to string) 
 
 // codeLines is src's code with comments and the manifest's declarations
 // from this file blanked, one line per non-blank line, its whitespace
-// collapsed outside string and character literals, which keep every byte.
-// A declaration renamed upstream is not found, so it shows as a change.
+// collapsed outside the string and character literal tokens and the
+// directive tokens (from a # to its line end), which keep every byte. A
+// directive token survives masking; a literal keeps its bytes only outside
+// a masked span; a masked line break still splits. A declaration renamed upstream is not
+// found, so it shows as a change. Source.Code's refusal of a conditional
+// sends the caller to its byte compare.
 func (w *watcher) codeLines(src []byte, k watchKey) ([]string, error) {
-	toks, comments, chars, err := lexSpans(string(src))
+	s, err := cslex.Lex(src)
 	if err != nil {
 		return nil, err
 	}
-	blank := slices.Concat(comments, w.declSpans(toks, k))
-	text := []byte(string(src))
-	for _, sp := range blank {
+	code, err := s.Code()
+	if err != nil {
+		return nil, err
+	}
+	keep, directive, breaks := byteMarks(&s, src)
+	text := bytes.Clone(src)
+	for _, sp := range slices.Concat(s.Comments, w.declSpans(code, k)) {
 		for i := sp[0]; i < sp[1]; i++ {
-			if text[i] != '\n' {
+			if directive[i] {
+				continue
+			}
+			keep[i] = false
+			if !breaks[i] {
 				text[i] = ' '
 			}
 		}
 	}
-	return collapse(text, literalMask(len(src), toks, chars, blank)), nil
+	return collapse(text, keep), nil
 }
 
-// literalMask marks the bytes of the string and character literals that lie
-// outside the blanked spans.
-func literalMask(n int, toks []csToken, chars, blank [][2]int) []bool {
-	keep := make([]bool, n)
-	mark := func(spans [][2]int, v bool) {
-		for _, sp := range spans {
-			for i := sp[0]; i < sp[1]; i++ {
-				keep[i] = v
-			}
+// byteMarks marks src's bytes: keep for the string and character literals
+// and the directive lines, directive for the directive lines, breaks for the
+// line breaks.
+func byteMarks(s *cslex.Source, src []byte) (keep, directive, breaks []bool) {
+	keep, directive, breaks = make([]bool, len(src)), make([]bool, len(src)), make([]bool, len(src))
+	for _, t := range s.Tokens {
+		switch t.Kind {
+		case cslex.String, cslex.Char, cslex.Interp:
+			mark(keep, t.Start, t.End)
+		case cslex.Directive:
+			mark(keep, t.Start, t.End)
+			mark(directive, t.Start, t.End)
 		}
 	}
-	mark(chars, true)
-	for _, t := range toks {
-		if t.kind == tokString || t.kind == tokInterp {
-			mark([][2]int{{t.start, t.end}}, true)
+	str := string(src)
+	for i := 0; i < len(str); i++ {
+		if n := cslex.LineBreak(str[i:]); n > 0 {
+			mark(breaks, i, i+n)
+			i += n - 1
 		}
 	}
-	mark(blank, false)
-	return keep
+	return keep, directive, breaks
 }
 
-// collapse splits text into its non-blank lines, each run of whitespace
+func mark(m []bool, from, to int) {
+	for i := from; i < to; i++ {
+		m[i] = true
+	}
+}
+
+// collapse splits text into its non-blank lines, each run of spacing
 // outside the kept bytes written as one space.
 func collapse(text []byte, keep []bool) []string {
 	var (
@@ -584,21 +610,25 @@ func collapse(text []byte, keep []bool) []string {
 		line  []byte
 		gap   bool
 	)
-	for i, c := range text {
-		switch {
-		case keep[i] || !isSpace(c):
+	s := string(text)
+	for i := 0; i < len(s); {
+		if n := cslex.LineBreak(s[i:]); n > 0 && !keep[i] {
+			if len(line) > 0 {
+				lines = append(lines, string(line))
+			}
+			line, gap, i = line[:0], false, i+n
+			continue
+		}
+		switch c := s[i]; {
+		case keep[i] || !isSpacing(c):
 			if gap && len(line) > 0 {
 				line = append(line, ' ')
 			}
 			line, gap = append(line, c), false
-		case c == '\n':
-			if len(line) > 0 {
-				lines = append(lines, string(line))
-			}
-			line, gap = line[:0], false
 		default:
 			gap = true
 		}
+		i++
 	}
 	if len(line) > 0 {
 		lines = append(lines, string(line))
@@ -606,42 +636,50 @@ func collapse(text []byte, keep []bool) []string {
 	return lines
 }
 
-// declSpans are the byte spans of the manifest's declarations from k's file.
-func (w *watcher) declSpans(toks []csToken, k watchKey) [][2]int {
+// isSpacing reports whether c is a space, tab, vertical tab or form feed.
+func isSpacing(c byte) bool { return c == ' ' || c == '\t' || c == '\v' || c == '\f' }
+
+// declSpans are the byte spans of the manifest's declarations from k's
+// file, each from its type to its end; one with no end is left visible.
+func (w *watcher) declSpans(code []cslex.Token, k watchKey) [][2]int {
 	var spans [][2]int
 	for i := range w.m.Symbols {
 		s := &w.m.Symbols[i]
 		if s.Upstream != k.upstream || s.Path != k.name {
 			continue
 		}
-		if at, err := findDecl(toks, s.Symbol, declTypes[s.Kind]); err == nil {
-			spans = append(spans, [2]int{toks[at-2].start, declEnd(toks, at, s.Kind == kindEnum)})
+		d, err := findDecl(code, s.Symbol, s.Kind)
+		if err != nil {
+			continue
+		}
+		if end, ok := declEnd(code, d, s.Kind == kindEnum); ok {
+			spans = append(spans, [2]int{code[d.first].Start, end})
 		}
 	}
 	return spans
 }
 
-// declEnd is the byte offset after the declaration starting at toks[at]:
-// its closing brace for an enum, else its semicolon, outside brackets.
-func declEnd(toks []csToken, at int, enum bool) int {
-	depth := 0
-	for _, t := range toks[at:] {
-		if t.kind != tokPunct {
-			continue
+// declEnd is the byte offset after declaration d: the ; that ends its
+// member's head, or its initializer's block and the ; after it, or an enum's
+// block; ok is false when it ends otherwise.
+func declEnd(code []cslex.Token, d decl, enum bool) (int, bool) {
+	if d.end >= len(code) {
+		return 0, false
+	}
+	switch t := code[d.end]; {
+	case t.Is(cslex.Punct, ";") && !enum:
+		return t.End, true
+	case t.Is(cslex.Punct, "{"):
+		r := &tokReader{toks: code, pos: d.end + 1}
+		if _, err := r.until("}"); err != nil {
+			return 0, false
 		}
-		switch t.text {
-		case "(", "{", "[":
-			depth++
-		case ")", "}", "]":
-			depth--
-			if enum && depth == 0 && t.text == "}" {
-				return t.end
-			}
-		case ";":
-			if depth == 0 {
-				return t.end
-			}
+		if enum {
+			return code[r.pos-1].End, true
+		}
+		if end := r.peek(); end.Is(cslex.Punct, ";") {
+			return end.End, true
 		}
 	}
-	return toks[len(toks)-1].end
+	return 0, false
 }

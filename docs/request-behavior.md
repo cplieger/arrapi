@@ -270,4 +270,4 @@ A URL from `MediaCoverURL` keeps the API path of the detection it was built from
 
 ## Concurrency
 
-A single `sonarr.Client` or `radarr.Client` is safe for concurrent use and starts no goroutines. Concurrent first calls share one detection. Reads are not merged, so each call makes its own request and returns a slice no other call shares. Cache at your own layer to avoid repeated fetches. Several clients are independent, each with its own detection. `Close` releases idle connections and is safe to call more than once.
+A single `sonarr.Client` or `radarr.Client` is safe for concurrent use and starts no goroutines. Concurrent first calls share one detection, so calls that share a detection can get the same error value: treat a returned error as read-only. Reads are not merged, so each call makes its own request and returns a slice no other call shares. Cache at your own layer to avoid repeated fetches. Several clients are independent, each with its own detection. `Close` releases idle connections and is safe to call more than once.
