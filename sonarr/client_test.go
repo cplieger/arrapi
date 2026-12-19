@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -732,6 +733,11 @@ func TestDetectJudgesTheStatusInOrder(t *testing.T) {
 		"another application naming no version": {ans(200, v4, `{"appName":"Radarr"}`), arrapi.ReasonNotAPI},
 		"another application with no header":    {ans(200, "", statusBody("Radarr", v4)), arrapi.ReasonWrongApp},
 		"Sonarr with no header":                 {ans(200, "", statusBody("Sonarr", v4)), arrapi.ReasonNoVersionHeader},
+		"Sonarr with a repeated header": {func(w http.ResponseWriter, _ *http.Request) error {
+			w.Header()["X-Application-Version"] = []string{v4, v4}
+			_, err := io.WriteString(w, statusBody("Sonarr", v4))
+			return err
+		}, arrapi.ReasonNoVersionHeader},
 	} {
 		for _, hidden := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s, /api hidden %v", name, hidden), func(t *testing.T) {

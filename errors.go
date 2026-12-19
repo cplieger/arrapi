@@ -176,7 +176,7 @@ type DecodeError struct {
 	Err         error  // the decoder's error as Unwrap describes it, or nil
 	Method      string // the request method; "GET" on every DecodeError arrapi returns; a logged one from a command's answer says "POST"
 	Path        string // the request path relative to the base URL, without its query, as StatusError.Path carries it
-	ContentType string // the answer's Content-Type media type for display: parameters dropped, key redacted, single-line, at most 64 bytes; "" when absent; a status answer's kind is its UnsupportedReason, not this
+	ContentType string // the answer's Content-Type media type for display: parameters dropped, case kept, key redacted, single-line, at most 64 bytes; "" when absent; a status answer's kind is its UnsupportedReason, not this
 	field       string
 	reason      string
 	Status      int // the answer's HTTP status; 200 for every DecodeError arrapi returns, since a read or probe accepts only 200
@@ -213,7 +213,8 @@ type UnsupportedReason int
 const (
 	// ReasonV5Unreachable: a Sonarr client's status probe of an announced generation v5 or
 	// later answered 404; or, with /api hidden, /api/v5/system/status answered 404 and the
-	// /api/v3 status named Sonarr at a major of 5 or later.
+	// /api/v3 status passed the other checks at a header major of 5 or later. A 404 with
+	// another server version's header is a *ServerChangedError instead.
 	ReasonV5Unreachable UnsupportedReason = iota + 1
 	// ReasonUnsupportedVersion: a Sonarr status at a major no API that answered serves:
 	// /api/v3 at a major below 4, or at 5 or later where /api announced current v3 and no
@@ -230,12 +231,13 @@ const (
 	// ReasonDamagedAnswer (a web page), it is over the cap, or it decodes with an empty
 	// appName or version (another API's JSON).
 	ReasonNotAPI
-	// ReasonNoVersionHeader: the client's application answered its status without a single
-	// well-formed X-Application-Version; also a successful data or command answer without
+	// ReasonNoVersionHeader: a status naming the client's application and a version came
+	// without a single well-formed X-Application-Version; also a successful data or command answer without
 	// one, which a command's error wraps in ErrCommandOutcomeUnknown.
 	ReasonNoVersionHeader
-	// ReasonDamagedAnswer: the 200 body has a JSON media type, was read whole within the
-	// cap, and has a JSON syntax error.
+	// ReasonDamagedAnswer: the 200 body, as sent, has a JSON media type (application/json or
+	// a +json type, ASCII case aside), was read whole within the cap, and has a JSON syntax
+	// error, whatever its *DecodeError's ContentType and Err show.
 	ReasonDamagedAnswer
 )
 
@@ -353,8 +355,9 @@ var ErrCommandOutcomeUnknown = errors.New("arrapi: the command's outcome is unkn
 
 // ErrCommandNotSent is wrapped by a command's error only on positive proof that the
 // request never left the process, so the command certainly did not run: either nothing
-// was handed to a round tripper, or the connection hooks fired for a dial that produced
-// no connection. A request that may have reached the server is never classified this
+// was handed to a round tripper (a command whose detection went stale is refused so,
+// wrapping a *ServerChangedError), or the connection hooks fired for a dial that
+// produced no connection. A request that may have reached the server is never classified this
 // way, however unlikely its delivery, and neither is one whose transport reported
 // nothing either way; ErrCommandOutcomeUnknown is both of those cases.
 var ErrCommandNotSent = errors.New("arrapi: the command was not sent")
@@ -381,11 +384,11 @@ const (
 	// CheckUnsupported: any other reason of an *UnsupportedAPIError: ReasonV5Unreachable,
 	// ReasonUnsupportedVersion, ReasonUnknownGeneration or ReasonNoVersionHeader.
 	CheckUnsupported
-	// CheckNotArrAPI: ReasonNotAPI, which a sign-in portal on the same origin also gives.
+	// CheckNotArrAPI: ReasonNotAPI, which a same-origin sign-in page answering 200 gives.
 	CheckNotArrAPI
 	// CheckServer: ReasonDamagedAnswer, a *ServerChangedError, a *StatusError with a code
-	// other than 400, 401, 403 and 404, or a probe answer whose body failed to read after
-	// its headers arrived, the 5 s bound ending mid-body included.
+	// other than 400, 401, 403 and 404, or a failure to read an accepted (200) probe
+	// answer's body, the 5 s bound ending mid-body included.
 	CheckServer
 )
 

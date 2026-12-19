@@ -29,7 +29,6 @@ func (r *records) Handle(_ context.Context, rec slog.Record) error {
 func (r *records) WithAttrs([]slog.Attr) slog.Handler { return r }
 func (r *records) WithGroup(string) slog.Handler      { return r }
 
-// atLeast returns the messages of the records at level or above.
 func (r *records) atLeast(level slog.Level) []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()

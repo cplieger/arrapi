@@ -37,7 +37,7 @@ func holdsType[T error](err error) bool {
 	return ok
 }
 
-// The walk finds the httpclient types Unwrap exposes, and the named errors.As checks
+// The walk finds the exported httpclient types Unwrap exposes, and the named errors.As checks
 // find boxed types it misses, so a type a later httpclient release boxes needs a named
 // check here and in radarr's copy.
 func TestSelectedFailuresUseArrapiErrorTypes(t *testing.T) {

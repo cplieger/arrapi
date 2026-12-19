@@ -413,16 +413,39 @@ func TestObserverReadsTheCommandVerdict(t *testing.T) {
 }
 
 func TestObserverReportsTheBlockedV5Probe(t *testing.T) {
+	blocked := func(e error) bool {
+		se, ok := errors.AsType[*arrapi.StatusError](e)
+		return ok && se.Code == http.StatusNotFound && se.Path == "/api/v5/system/status"
+	}
+	for name, hidden := range map[string]bool{"announced": false, "/api hidden": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake().sonarr5(v5)
+			if hidden {
+				f.on("GET /api", ans(404, v5, ""))
+			}
+			f.on("GET /api/v5/system/status", ans(404, v5, ""))
+			w := &watcher{}
+			_, err := newClient(t, f, WithObserver(w.observer())).Info(t.Context())
+			wantUnsupported(t, err, arrapi.ReasonV5Unreachable)
+			if ue, _ := errors.AsType[*arrapi.UnsupportedAPIError](err); ue.Err != nil {
+				t.Errorf("UnsupportedAPIError.Err = %v, want nil", ue.Err)
+			}
+			if !slices.ContainsFunc(w.attempts, func(a httpclient.Attempt) bool { return blocked(a.Err) }) {
+				t.Errorf("no attempt reports the v5 status probe's 404: %+v", w.attempts)
+			}
+			if !slices.ContainsFunc(w.outcomes, func(o httpclient.Outcome) bool { return blocked(o.Err) }) {
+				t.Errorf("no outcome reports the v5 status probe's 404: %+v", w.outcomes)
+			}
+		})
+	}
+}
+
+func TestDetectEndsOnA404FromAnotherVersion(t *testing.T) {
 	f := newFake().sonarr5(v5)
-	f.on("GET /api/v5/system/status", ans(404, v5, ""))
-	w := &watcher{}
-	_, err := newClient(t, f, WithObserver(w.observer())).Info(t.Context())
-	wantUnsupported(t, err, arrapi.ReasonV5Unreachable)
-	if ue, _ := errors.AsType[*arrapi.UnsupportedAPIError](err); ue.Err != nil {
-		t.Errorf("UnsupportedAPIError.Err = %v, want nil", ue.Err)
+	f.on("GET /api/v5/system/status", ans(404, v4, ""))
+	_, err := newClient(t, f).Info(t.Context())
+	if _, ok := errors.AsType[*arrapi.ServerChangedError](err); !ok {
+		t.Fatalf("err = %v, want a *arrapi.ServerChangedError", err)
 	}
-	last := w.attempts[len(w.attempts)-1]
-	if se, ok := errors.AsType[*arrapi.StatusError](last.Err); !ok || se.Code != http.StatusNotFound || se.Path != "/api/v5/system/status" {
-		t.Errorf("the last attempt's Err = %v, want the v5 status probe's 404", last.Err)
-	}
+	wantRequests(t, f, "GET /api", "GET /api/v5/system/status")
 }

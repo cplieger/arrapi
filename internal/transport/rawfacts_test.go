@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/cplieger/arrapi/v4"
@@ -195,31 +196,33 @@ func (b stalledRead) Read([]byte) (int, error) {
 func (stalledRead) Close() error { return nil }
 
 func TestAttemptTimeoutMarksAnAcceptedBodyRead(t *testing.T) {
-	cfg := transport.Config{Timeout: 10 * time.Millisecond}
-	cfg.HTTPClient = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		h := http.Header{"X-Application-Version": {v4}}
-		if req.URL.Path == "/api/v3/system/status" {
-			return &http.Response{StatusCode: http.StatusOK, Header: h, Body: io.NopCloser(strings.NewReader(`{"appName":"Sonarr","version":"` + v4 + `"}`)), Request: req}, nil
+	synctest.Test(t, func(t *testing.T) {
+		cfg := transport.Config{Timeout: 10 * time.Millisecond}
+		cfg.HTTPClient = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			h := http.Header{"X-Application-Version": {v4}}
+			if req.URL.Path == "/api/v3/system/status" {
+				return &http.Response{StatusCode: http.StatusOK, Header: h, Body: io.NopCloser(strings.NewReader(`{"appName":"Sonarr","version":"` + v4 + `"}`)), Request: req}, nil
+			}
+			return &http.Response{StatusCode: http.StatusOK, Header: h, Body: stalledRead{req.Context()}, Request: req}, nil
+		})}
+		c := newClient(t, "http://sonarr:8989", cfg)
+		r := transport.NewProbeRun()
+		var status struct{ AppName string }
+		meta, res := c.Probe(t.Context(), r, "/api/v3/system/status", "/api/v3/system/status", &status)
+		epoch, ok := r.Anchor()
+		if res.Err != nil || !ok {
+			t.Fatalf("detection probe: %v (anchored %v)", res.Err, ok)
 		}
-		return &http.Response{StatusCode: http.StatusOK, Header: h, Body: stalledRead{req.Context()}, Request: req}, nil
-	})}
-	c := newClient(t, "http://sonarr:8989", cfg)
-	r := transport.NewProbeRun()
-	var status struct{ AppName string }
-	meta, res := c.Probe(t.Context(), r, "/api/v3/system/status", "/api/v3/system/status", &status)
-	epoch, ok := r.Anchor()
-	if res.Err != nil || !ok {
-		t.Fatalf("detection probe: %v (anchored %v)", res.Err, ok)
-	}
-	d := &transport.Detection{Identity: transport.Identity{App: "Sonarr", AppVersion: meta.AppVersion}, Epoch: epoch, API: arrapi.APIv3}
-	c.Install(d)
-	var out any
-	got := c.GetJSON(t.Context(), d, "/api/v3/series", transport.MaxListBytes, &out)
-	if got.Next != transport.NextRetry {
-		t.Errorf("next %v, want NextRetry", got.Next)
-	}
-	if !httpclient.IsAttemptTimeout(got.Err) || !httpclient.IsAttemptTimeout(httpclient.LogSafeError(got.Err)) || !transport.IsBodyRead(got.Err) {
-		t.Errorf("Err = %v: marked %v, marked after LogSafeError %v, a body read %v; want all three", got.Err,
-			httpclient.IsAttemptTimeout(got.Err), httpclient.IsAttemptTimeout(httpclient.LogSafeError(got.Err)), transport.IsBodyRead(got.Err))
-	}
+		d := &transport.Detection{Identity: transport.Identity{App: "Sonarr", AppVersion: meta.AppVersion}, Epoch: epoch, API: arrapi.APIv3}
+		c.Install(d)
+		var out any
+		got := c.GetJSON(t.Context(), d, "/api/v3/series", transport.MaxListBytes, &out)
+		if got.Next != transport.NextRetry {
+			t.Errorf("next %v, want NextRetry", got.Next)
+		}
+		inner := errors.Unwrap(got.Err)
+		if !httpclient.IsAttemptTimeout(got.Err) || httpclient.IsAttemptTimeout(inner) || !transport.IsBodyRead(inner) {
+			t.Errorf("Err = %v: want the attempt-timeout mark outermost, over the body read", got.Err)
+		}
+	})
 }

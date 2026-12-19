@@ -86,8 +86,7 @@ type Result struct {
 	// the attempt's error; CauseUnknown otherwise.
 	Cause httpclient.Cause
 	Sent  bool // the call's retry budget charges this attempt; false when arrapi refused it before, or could not build its request
-	// CutJSON is readInto's verdict: an accepted answer read whole within its cap, whose
-	// media type as sent is JSON and whose JSON does not parse.
+	// CutJSON is readInto's cutJSON verdict.
 	CutJSON bool
 }
 
