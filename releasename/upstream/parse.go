@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/cplieger/arrapi/v4/releasename"
@@ -23,14 +24,11 @@ import (
 
 // Parse reads a video string or a subtitle name with the episode grammar for
 // releasename.Episode and the movie grammar for releasename.Movie; any other
-// Kind reads as nothing. It reads the name as given, at most
-// releasename.MaxNameLen bytes of it: a caller holding a path passes its
-// base name. The source is a raw HD token's; else the last label of the
-// source pattern; else, in order, BluRay for a remux token spelled with BD or
-// UHD, the anime patterns, a "bluray" resolution token and the first label of
-// the other source pattern. The resolution is the first height these spell:
-// the resolution pattern, then its UHD alternative, the anime spellings, the
-// dimensions, the "bluray" spellings.
+// Kind reads as nothing. It reads at most releasename.MaxNameLen bytes of the
+// name as given: a caller holding a path passes its base name. The source is a
+// raw HD token's, else the source pattern's last label, else, in order, BluRay
+// for a BD or UHD remux, the anime patterns, a "bluray" resolution token and
+// the other source pattern's first label.
 func Parse(name string, k releasename.Kind) releasename.Parsed {
 	var t *kindTables
 	switch k {
@@ -403,24 +401,24 @@ func (sp *spec) satisfied(s, group string, src releasename.Source) bool {
 
 // discRemux reports a remux token spelled with BD or UHD (BDRemux, UHD-Remux).
 func (t *kindTables) discRemux(s string) bool {
-	m := t.remux.Find(s, 0)
-	if m == nil {
-		return false
+	for _, m := range t.remux.FindAll(s, 0) {
+		r, _ := table.Group(t.remux, s, m, "remux")
+		if r = strings.ToUpper(r); strings.HasPrefix(r, "BD") || strings.HasPrefix(r, "UHD") {
+			return true
+		}
 	}
-	r, _ := table.Group(t.remux, s, m, "remux")
-	r = strings.ToUpper(r)
-	return strings.HasPrefix(r, "BD") || strings.HasPrefix(r, "UHD")
+	return false
 }
 
 // heights are the resolution pattern's groups by the height each stands for;
-// spelled are the spellings of a group that state their own height.
+// spelled are the spellings of a group that state their own height; the rest
+// are the fallback arms' spellings, each in its arm's order.
 var (
 	heights = map[string]releasename.Resolution{
 		"R360p": releasename.R360p, "R480p": releasename.R480p, "R540p": releasename.R540p, "R576p": releasename.R576p,
 		"R720p": releasename.R720p, "R1080p": releasename.R1080p, "R2160p": releasename.R2160p,
 	}
-	spelled = map[string]releasename.Resolution{"960p": releasename.R960p, "1440p": releasename.R1440p}
-	// The fallback arms' spellings, each in its arm's order.
+	spelled      = map[string]releasename.Resolution{"960p": releasename.R960p, "1440p": releasename.R1440p}
 	animeHeights = []releasename.Resolution{releasename.R480p, releasename.R1080p, releasename.R2160p, releasename.R720p}
 	dimensions   = []struct {
 		text string
@@ -430,26 +428,41 @@ var (
 )
 
 // resolution is the height s spells, by upstream's arms that read it from the
-// name, each read on its own rather than behind upstream's source branches,
-// which assemble a quality from defaults.
+// name in upstream's order, each read on its own rather than behind
+// upstream's source branches, which assemble a quality from defaults.
 func (t *kindTables) resolution(s string) releasename.Resolution {
-	if m := t.heightRe.Find(s, 0); m != nil {
-		for name, h := range heights {
-			if g, ok := table.Group(t.heightRe, s, m, name); ok {
-				if own, ok := spelled[strings.ToLower(g)]; ok {
-					return own
-				}
-				return h
-			}
-		}
+	if h := t.patternHeight(s); h != 0 {
+		return h
 	}
 	if t.heightAlt.MatchString(s) {
 		return releasename.R2160p
 	}
+	return t.spelledHeight(s)
+}
+
+// patternHeight is the height of the resolution pattern's first match.
+func (t *kindTables) patternHeight(s string) releasename.Resolution {
+	m := t.heightRe.Find(s, 0)
+	if m == nil {
+		return 0
+	}
+	for name, h := range heights {
+		if g, ok := table.Group(t.heightRe, s, m, name); ok {
+			if own, ok := spelled[strings.ToLower(g)]; ok {
+				return own
+			}
+			return h
+		}
+	}
+	return 0
+}
+
+// spelledHeight is the first height the fallback arms' spellings read.
+func (t *kindTables) spelledHeight(s string) releasename.Resolution {
 	lower := strings.ToLower(s)
 	if t.animeBluray.MatchString(s) || t.animeWebDL.MatchString(s) {
 		for _, h := range animeHeights {
-			if spells(lower, strconv.Itoa(int(h))+"p", false) {
+			if n := strconv.Itoa(int(h)); spells(lower, n+"p", false) || h != releasename.R480p && spells(lower, "bd"+n, true) {
 				return h
 			}
 		}
@@ -468,7 +481,7 @@ func (t *kindTables) resolution(s string) releasename.Resolution {
 }
 
 // spells reports whether s holds tok, optionally followed by a p, with no
-// ASCII digit before or after.
+// decimal digit of any script before or after.
 func spells(s, tok string, p bool) bool {
 	for i := 0; ; {
 		j := strings.Index(s[i:], tok)
@@ -479,7 +492,9 @@ func spells(s, tok string, p bool) bool {
 		if p && end < len(s) && s[end] == 'p' {
 			end++
 		}
-		if (start == 0 || !isDigit(s[start-1])) && (end == len(s) || !isDigit(s[end])) {
+		before, _ := utf8.DecodeLastRuneInString(s[:start])
+		after, _ := utf8.DecodeRuneInString(s[end:])
+		if !unicode.IsDigit(before) && !unicode.IsDigit(after) {
 			return true
 		}
 		i = start + 1
@@ -509,8 +524,6 @@ var codecGroups = map[string]releasename.Codec{
 	"xvidhd": releasename.CodecXviD, "xvid": releasename.CodecXviD, "divx": releasename.CodecDivX,
 }
 
-// codec is every family s names: the codec pattern's groups over all its
-// matches, the MPEG-2 pattern and the codec family formats.
 func (t *kindTables) codec(s string) releasename.Codec {
 	var c releasename.Codec
 	for _, m := range t.codecRe.FindAll(s, 0) {

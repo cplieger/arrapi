@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"maps"
 	"os"
 	"strings"
@@ -81,6 +82,34 @@ func TestGenerateCodecFamily(t *testing.T) {
 	}
 }
 
+// TestGenerateCodecFamilyAfterItsPolicy: with the policy spec first, the one
+// spec emitted is the family, and testdata/upstream.json records it at the
+// position the reader's oracle looks it up.
+func TestGenerateCodecFamilyAfterItsPolicy(t *testing.T) {
+	f := codecFixture(t)
+	first, second := strings.Index(fixtureCodecCF, `    {"name": "wide"`), strings.Index(fixtureCodecCF, `    {"name": "Not Raw"`)
+	end := strings.LastIndex(fixtureCodecCF, "\n  ]")
+	f.files[trashRepo+"/"+codecPath] = fixtureCodecCF[:first] + fixtureCodecCF[second:end] + ",\n" + strings.TrimSuffix(fixtureCodecCF[first:second], ",\n") + fixtureCodecCF[end:]
+	f.write(t)
+	if code, stderr := f.generate(t); code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	b, err := os.ReadFile(rootPath(f.root, upstreamFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var recorded map[string]struct{ Pattern, Spec string }
+	if err := json.Unmarshal(b, &recorded); err != nil {
+		t.Fatal(err)
+	}
+	if r := recorded["codec/wide episode 0"]; r.Spec != "wide" || r.Pattern != `\bwide265\b` {
+		t.Errorf("upstream.json codec/wide episode 0 = %+v, want the family spec", r)
+	}
+	if _, ok := recorded["codec/wide episode 1"]; ok {
+		t.Error("upstream.json records a second spec of the codec row")
+	}
+}
+
 // TestGenerateRefusesCodecRows: each wrong codec row or Source condition is
 // refused, and nothing is written.
 func TestGenerateRefusesCodecRows(t *testing.T) {
@@ -96,6 +125,10 @@ func TestGenerateRefusesCodecRows(t *testing.T) {
 		{"neither", func(f *fixture) { delete(codecRow(f), "codec") }, "codec/wide: a label or a codec, exactly one"},
 		{"a family that is no spec", func(f *fixture) { codecFile(f)["family"] = "other" }, "the family and policy specs must be the specs, once each"},
 		{"a spec with no role", func(f *fixture) { delete(codecFile(f), "policy") }, "the family and policy specs must be the specs, once each"},
+		{"the family also a policy spec", func(f *fixture) {
+			codecFile(f)["policy"] = append(codecFile(f)["policy"].([]any), map[string]any{"spec": "wide", "implementation": "ReleaseTitleSpecification", "negate": false})
+			codecFile(f)["specs"] = []string{"Not Raw", "wide", "wide"}
+		}, "the family and policy specs must be the specs, once each"},
 		{"a family on a streaming row", func(f *fixture) {
 			f.manifest["custom_formats"].([]any)[0].(map[string]any)["files"].(map[string]any)["sonarr"].(map[string]any)["family"] = "Streamer"
 		}, "a family or policy on a streaming format"},

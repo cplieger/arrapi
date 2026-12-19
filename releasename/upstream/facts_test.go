@@ -18,7 +18,8 @@ var allHeights = []releasename.Resolution{
 	releasename.R960p, releasename.R1080p, releasename.R1440p, releasename.R2160p,
 }
 
-// facts is the part of a Parsed the point 3 readers and the source step set.
+// facts is the part of a Parsed that the resolution, revision, codec, remux
+// and source steps set.
 type facts struct {
 	Revision   releasename.Revision
 	Source     releasename.Source
@@ -37,9 +38,9 @@ var (
 	movie   = []releasename.Kind{releasename.Movie}
 )
 
-// TestPoint3Facts pins what each reader states for each spelling it reads
-// or must not read.
-func TestPoint3Facts(t *testing.T) {
+// TestReadFacts pins what each reader states for each spelling it reads or
+// must not read.
+func TestReadFacts(t *testing.T) {
 	const (
 		bluRay = releasename.BluRay
 		webDL  = releasename.WebDL
@@ -75,6 +76,18 @@ func TestPoint3Facts(t *testing.T) {
 		{"[CR] Series Title - 004 [480p][48CE2D0F]", both, facts{Resolution: releasename.R480p}},
 		{"Series.Title.S01E01.848x480.Bluray", both, facts{Source: bluRay, Resolution: releasename.R480p}},
 		{"Series - S01E01 - Title [HDTV-1080p]", both, facts{Source: releasename.HDTV, Resolution: releasename.R1080p}},
+		{"Series.Title.S10E09.Episode.Title.1080i.UPSCALE.HDTV.DD5.1.MPEG2-zebra", both, facts{Source: releasename.HDTV, Resolution: releasename.R1080p, Codec: releasename.CodecMPEG2}},
+		{"Series.Title.S01E01.Bluray720p", both, facts{Source: bluRay, Resolution: releasename.R720p}},
+		{"Series.Title.S01E01.Bluray1080p", both, facts{Source: bluRay, Resolution: releasename.R1080p}},
+		{"Series.Title.S01E01.848x480.dvd", both, facts{Source: releasename.DVDSource, Resolution: releasename.R480p}},
+		{"Series.Title.S01E01.1280x720.Bluray", both, facts{Source: bluRay, Resolution: releasename.R720p}},
+		{"Series.Title.S01E01.1920x1080.Bluray", both, facts{Source: bluRay, Resolution: releasename.R1080p}},
+		{"[Doki] Series - 02 (848x480 XviD BD MP3) [95360783]", both, facts{Source: bluRay, Resolution: releasename.R480p, Codec: releasename.CodecXviD}},
+		{"Movie Name 2018 NEW PROPER 720p HD-CAM X264 HQ-CPG", movie, facts{Source: releasename.Cam, Resolution: releasename.R720p, Codec: releasename.CodecH264, Revision: releasename.Revision{Proper: true}}},
+		{"Title.bd1080.x265", both, facts{Source: bluRay, Resolution: releasename.R1080p, Codec: releasename.CodecH265}},
+		{"Title.bd720", both, facts{Source: bluRay, Resolution: releasename.R720p}},
+		{"[BD].\uff141080p", both, facts{Source: bluRay}},
+		{"Title.Remux.BDRemux.1080p", both, facts{Source: bluRay, Resolution: releasename.R1080p, Remux: true}},
 
 		{"[Grp] Show - 01 (WEB DL1080p)", both, facts{Source: webDL, Resolution: releasename.R1080p}},
 		{"Show - 01v\u0663 [720p]", both, facts{Resolution: releasename.R720p}},
@@ -125,9 +138,9 @@ func TestPoint3Facts(t *testing.T) {
 	}
 }
 
-// TestPoint3Parsed: the facts in a whole Parsed, a streaming format beside a
-// codec family keeping its Service.
-func TestPoint3Parsed(t *testing.T) {
+// TestReadFactsParsed: the facts in a whole Parsed, a streaming format beside
+// a codec family keeping its Service.
+func TestReadFactsParsed(t *testing.T) {
 	got := Parse("Show.S01E01.1080p.AMZN.WEB-DL.H.265-GRP", releasename.Episode)
 	want := releasename.Parsed{Group: "GRP", Service: "AMZN", Source: releasename.WebDL, Resolution: releasename.R1080p, Codec: releasename.CodecH265}
 	if got != want {

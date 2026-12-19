@@ -88,6 +88,17 @@ func TestTitleKeyRefusals(t *testing.T) {
 	}
 	done, cancel := context.WithCancel(t.Context())
 	cancel()
+	cold := &fakePort{}
+	if _, err := titleKeyOf(done, cold, "Show", setBudget); err == nil || cold.readied {
+		t.Errorf("a done ctx on a cold set: %v, ready ran %t; want a refusal before the compile", err, cold.readied)
+	}
+	during, stop := context.WithCancel(t.Context())
+	defer stop()
+	if _, err := titleKeyOf(during, &fakePort{onKey: stop}, "Show", setBudget); err == nil {
+		t.Error("a ctx done during the work gave a key")
+	} else if re, ok := errors.AsType[*RefusalError](err); !ok || re.Reason != ReasonCanceled {
+		t.Errorf("a ctx done during the work: %v, want a refusal for canceled", err)
+	}
 	if _, err := TitleKey(done, SetSonarrV5, "Show"); err == nil {
 		t.Error("a done ctx gave a key")
 	} else if re, ok := errors.AsType[*RefusalError](err); !ok || re.Reason != ReasonCanceled {
@@ -107,4 +118,24 @@ func TestRemoveDiacritics(t *testing.T) {
 	if got := unboundedRules(SetSonarrV5).removeDiacritics("a😀ð"); got != "a😀d" {
 		t.Errorf("removeDiacritics: %q, want a😀d", got)
 	}
+}
+
+// fakePort records whether a call compiled its rules and runs onKey inside
+// the title key work.
+type fakePort struct {
+	onKey   func()
+	readied bool
+}
+
+func (*fakePort) commit() string { return "" }
+func (p *fakePort) ready()       { p.readied = true }
+func (*fakePort) read(*clock, string) (SetReading, error) {
+	return SetReading{}, nil
+}
+
+func (p *fakePort) titleKey(*clock, string) (string, error) {
+	if p.onKey != nil {
+		p.onKey()
+	}
+	return "key", nil
 }

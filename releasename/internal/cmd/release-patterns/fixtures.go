@@ -524,10 +524,8 @@ func objectArray(e []cslex.Token) ([]cslex.Token, bool) {
 // block moves past the { block at pos, returning the names it mentions:
 // dotted names rebuilt, and a member access after a call or an index kept
 // with its leading dot.
-// block reads a test method's body as the identifiers it names. The
-// projection keeps no operators, so inside parentheses (the parser call's
-// argument list included) an assignment or a named argument would read as the
-// variable passed: both are refused.
+// block refuses an assignment or a named argument inside parentheses: the
+// projection keeps no operators, so either would read as the variable passed.
 func (f *fixtureReader) block() ([]string, error) {
 	open := f.next()
 	var out []string
@@ -571,13 +569,16 @@ func writes(toks []cslex.Token, i int) bool {
 		return true
 	case t.Is(cslex.Punct, "+") || t.Is(cslex.Punct, "-"):
 		return glued(i) && toks[i+1].Is(cslex.Punct, t.Text)
-	case !t.Is(cslex.Punct, "=") || !glued(i-1) || glued(i) && (toks[i+1].Is(cslex.Punct, "=") || toks[i+1].Is(cslex.Punct, ">")):
+	case !t.Is(cslex.Punct, "=") || i == 0:
 		return false
 	}
-	if p := toks[i-1]; p.Is(cslex.Punct, "<") || p.Is(cslex.Punct, ">") {
+	switch p := toks[i-1]; p.Text {
+	case "<", ">":
 		return glued(i-2) && toks[i-2].Is(cslex.Punct, p.Text)
+	case "+", "-", "*", "/", "%", "&", "|", "^", "?":
+		return true
 	}
-	return toks[i-1].Kind == cslex.Punct && strings.Contains("+-*/%&|^?", toks[i-1].Text)
+	return false
 }
 
 // namedArgument reports whether toks[i] is the colon of a named argument:

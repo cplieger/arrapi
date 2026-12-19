@@ -307,7 +307,8 @@ func checkRoles(f *formatDecl, file *formatFile) error {
 	for _, p := range file.Policy {
 		roles = append(roles, p.Spec)
 	}
-	if file.Family == "" || !slices.Equal(slices.Sorted(slices.Values(roles)), slices.Sorted(slices.Values(file.Specs))) {
+	roles, specs := slices.Sorted(slices.Values(roles)), slices.Sorted(slices.Values(file.Specs))
+	if file.Family == "" || len(slices.Compact(slices.Clone(roles))) != len(roles) || !slices.Equal(roles, specs) {
 		return errors.New("the family and policy specs must be the specs, once each")
 	}
 	return nil

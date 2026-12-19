@@ -314,9 +314,10 @@ func readSet(ctx context.Context, set Set, port porter, name string, budget time
 
 // TitleKey is set's CleanSeriesTitle of series text the caller holds, such
 // as its own show title, to compare with a Reading's TitleKey on the same set.
-// ctx bounds the call as it bounds Read. It refuses with a *RefusalError what
-// Refuses refuses, a done ctx and a call over the set's time budget; a set
-// this package does not carry is an error too.
+// ctx bounds the call as it bounds Read, an engine match in flight included,
+// and a ctx done before the call skips the set's first-use compile. It
+// refuses with a *RefusalError what Refuses refuses, a done ctx and a call
+// over the set's time budget; a set this package does not carry is an error.
 func TitleKey(ctx context.Context, set Set, title string) (string, error) {
 	port, ok := ports[set]
 	if !ok {
@@ -328,6 +329,9 @@ func TitleKey(ctx context.Context, set Set, title string) (string, error) {
 func titleKeyOf(ctx context.Context, port porter, title string, budget time.Duration) (string, error) {
 	if reason, refused := Refuses(title); refused {
 		return "", &RefusalError{Reason: reason}
+	}
+	if ctx.Err() != nil {
+		return "", &RefusalError{Reason: ReasonCanceled}
 	}
 	port.ready()
 	c := newClock(ctx, budget)

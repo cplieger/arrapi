@@ -2546,7 +2546,7 @@
       {
         "key": "video",
         "title": "video encoding",
-        "reason": "arrapi takes no video encoding facts from TRaSH formats, so these come as one digest.",
+        "reason": "these video formats are outside the import, which reads only the codec family formats, so they come as one digest.",
         "stems": [
           "hdr*",
           "dv-*",

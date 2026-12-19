@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/cplieger/arrapi/v4/releasename/internal/cslex"
 )
 
 func TestExtractFixture(t *testing.T) {
@@ -237,6 +239,30 @@ func methodFile(m testMember) string {
 		m.body = "{ }"
 	}
 	return "using NUnit.Framework;\npublic class F\n{\n    " + m.attrs + "\n    " + m.head + " " + m.body + "\n}\n"
+}
+
+// TestWrites: each write form and each comparison form, = and == first.
+func TestWrites(t *testing.T) {
+	for code, want := range map[string]bool{
+		"a = b": true, "a += b": true, "a ??= b": true, "a <<= b": true, "a >>= b": true, "a++": true, "a--": true,
+		"a == b": false, "a != b": false, "a <= b": false, "a >= b": false, "a => b": false, "a < b": false, "a + b": false, "= b": true, "== b": false,
+	} {
+		s, err := cslex.Lex([]byte(code))
+		if err != nil {
+			t.Fatal(err)
+		}
+		toks, err := s.Code()
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := false
+		for i := range toks {
+			got = got || writes(toks, i)
+		}
+		if got != want {
+			t.Errorf("%q: writes %t, want %t", code, got, want)
+		}
+	}
 }
 
 // TestExtractFixtureReadsComparisons: a comparison, a conditional, a lambda

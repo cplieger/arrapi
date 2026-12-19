@@ -181,9 +181,21 @@
         "reason": "The name states 2160p or UHD; the arr files a BR-DISK as a 1080p quality.",
         "want": "resolution 2160"
       },
+      "Movie.Name.2011.LIMITED.BluRay.360p.H264-20-40": {
+        "reason": "The name states 360p; the arr files it under 480p.",
+        "want": "resolution 360"
+      },
       "Movie.Title.2008.US.Directors.Cut.UHD.BD66.Blu-ray": {
         "reason": "The name states 2160p or UHD; the arr files a BR-DISK as a 1080p quality.",
         "want": "resolution 2160"
+      },
+      "[Erai-raws] Movie Title [540p][Multiple Subtitle].mkv": {
+        "reason": "The name states 540p; the arr files it under 480p.",
+        "want": "resolution 540"
+      },
+      "[SubsPlease] Movie Title (540p) [AB649D32].mkv": {
+        "reason": "The name states 540p; the arr files it under 480p.",
+        "want": "resolution 540"
       }
     },
     "source": {

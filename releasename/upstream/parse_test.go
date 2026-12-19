@@ -296,7 +296,7 @@ var (
 		"BLURAY": discSources, "BLURAY REMUX": discSources, "BLURAY BRDISK": {releasename.BluRay},
 	}
 	radarrHeights = map[string][]releasename.Resolution{
-		"R360p": sd[:1], "R480p": sd, "R540p": sd[2:3], "R576p": sd[3:], "R720p": hd, "R1080p": fhd, "R2160p": uhd,
+		"R360p": sd[:1], "R480p": sd[1:2], "R540p": sd[2:3], "R576p": sd[3:], "R720p": hd, "R1080p": fhd, "R2160p": uhd,
 	}
 )
 

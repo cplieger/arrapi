@@ -291,22 +291,8 @@ func (g *generator) format(ctx context.Context, f *formatDecl) {
 		if g.refuse(r) {
 			continue
 		}
-		kind := g.m.formatKind(upstream)
-		gf := genFormat{decl: f, kind: kind, file: &file}
-		ok := true
-		for i := range cf.Specifications {
-			s := &cf.Specifications[i]
-			if f.Codec != "" && s.Name != file.Family {
-				ok = !g.refuse(checkPolicy(specKey(f.ID, kind, i), s, file.Policy)) && ok
-				continue
-			}
-			if f.Codec != "" {
-				ok = !g.refuse(checkFamily(specKey(f.ID, kind, i), s)) && ok
-			}
-			gsp, good := g.spec(specKey(f.ID, kind, i), s)
-			ok = ok && good
-			gf.specs = append(gf.specs, gsp)
-		}
+		gf := genFormat{decl: f, kind: g.m.formatKind(upstream), file: &file}
+		ok := g.formatSpecs(&gf, cf.Specifications)
 		if f.Codec != "" && !g.codecs[f.Codec] {
 			ok = !g.refuse(&refusal{id: f.ID, reason: fmt.Sprintf("%q is not a releasename.Codec", f.Codec)}) && ok
 		}
@@ -316,8 +302,28 @@ func (g *generator) format(ctx context.Context, f *formatDecl) {
 	}
 }
 
-// checkFamily holds a codec family's spec to what a family is: a required,
-// positive ReleaseTitle condition with a pattern.
+// formatSpecs reads a format file's specs into gf: every spec of a streaming
+// format, a codec family's one family spec. A spec is keyed by its position
+// among the specs emitted, which is where upstream's oracle finds it.
+func (g *generator) formatSpecs(gf *genFormat, specs []cfSpec) bool {
+	ok := true
+	for i := range specs {
+		s := &specs[i]
+		id := specKey(gf.decl.ID, gf.kind, len(gf.specs))
+		if gf.decl.Codec != "" {
+			if s.Name != gf.file.Family {
+				ok = !g.refuse(checkPolicy(id, s, gf.file.Policy)) && ok
+				continue
+			}
+			ok = !g.refuse(checkFamily(id, s)) && ok
+		}
+		gsp, good := g.spec(id, s)
+		ok = ok && good
+		gf.specs = append(gf.specs, gsp)
+	}
+	return ok
+}
+
 func checkFamily(id string, s *cfSpec) *refusal {
 	var pattern string
 	if s.Implementation != "ReleaseTitleSpecification" || s.Negate || !s.Required || json.Unmarshal(s.Value, &pattern) != nil || pattern == "" {
