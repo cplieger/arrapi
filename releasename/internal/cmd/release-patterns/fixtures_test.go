@@ -213,6 +213,11 @@ public partial class F
 {
     static object[] Cases = { "a" };
 }
+
+public class F<T>
+{
+    static object[] Cases = { "other arity" };
+}
 `
 	methods, err := extractFixture([]byte(src))
 	if err != nil {
@@ -272,6 +277,8 @@ func TestExtractFixtureRefuses(t *testing.T) {
 		{"a named test case property", method(`[TestCase("a", ExpectedResult = true)]`, void), "line 3: a named test case property is not read"},
 		{"a Values parameter after another list", method(`[Test]`, `public void m([NotNull][Values(1, 2)] int a)`), "line 4: an attribute that makes test cases the reader cannot see"},
 		{"a global TestCaseSource outside NUnit", method(`[global::TestCaseSource("Cases")]`, void), "line 3: an attribute that names TestCase in a form that is not read"},
+		{"a cast case data element", "public class F\n{\n    static object[] Cases = { (object)new TestCaseData(\"a\") };\n    [TestCaseSource(\"Cases\")]\n    public void m(string a) { }\n}\n", "line 3: a test case source element that is not read"},
+		{"a Values parameter of a method named async", method(`[Test]`, `public void async([Values(1, 2)] int a)`), "line 4: an attribute that makes test cases the reader cannot see"},
 		{"a wrapped case data element", "public class F\n{\n    static object[] Cases = { (new TestCaseData(\"a\")) };\n    [TestCaseSource(\"Cases\")]\n    public void m(string a) { }\n}\n", "line 3: a test case source element that is not read"},
 		{"an empty source element", "public class F\n{\n    static object[] Cases = { , };\n    [TestCaseSource(\"Cases\")]\n    public void m(string a) { }\n}\n", "line 4: an empty test case source element"},
 		{"a Values parameter after a tuple return", method(`[Test]`, `public (int, int) m([Values(1, 2)] int a)`), "line 4: an attribute that makes test cases the reader cannot see"},

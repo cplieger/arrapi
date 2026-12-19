@@ -541,9 +541,9 @@ func (w *watcher) logicReport(ctx context.Context, k watchKey, from, to string) 
 
 // codeLines is src's code with comments and the manifest's declarations
 // from this file blanked, one line per non-blank line, its whitespace
-// collapsed outside the string and character literals and the directive
-// lines, which keep every byte; a directive's bytes, from its # to the line
-// end, are never blanked, and a blanked line break still splits. A declaration renamed upstream is not
+// collapsed outside the string and character literal tokens and the
+// directive tokens (from a # to its line end), which keep every byte and are
+// never blanked; a blanked line break still splits. A declaration renamed upstream is not
 // found, so it shows as a change. Source.Code's refusal of a conditional
 // sends the caller to its byte compare.
 func (w *watcher) codeLines(src []byte, k watchKey) ([]string, error) {

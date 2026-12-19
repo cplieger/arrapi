@@ -258,7 +258,7 @@ func (f *fixtureReader) sourceRows(src source) ([][]json.RawMessage, error) {
 			return nil, fail(src.name, "an empty test case source element")
 		case ok:
 			args = initializer(inner)
-		case bare[0].Keyword("new"):
+		case slices.ContainsFunc(bare, func(t cslex.Token) bool { return t.Keyword("new") }):
 			return nil, fail(bare[0], "a test case source element that is not read")
 		}
 		row, err := f.row(src.name, args)

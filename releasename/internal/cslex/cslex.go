@@ -735,8 +735,8 @@ func (l *lexer) number(s string) (n int, refusal string) {
 		if s[1]|0x20 == 'b' {
 			digit = func(c byte) bool { return c == '0' || c == '1' }
 		}
-		switch i := l.digits(s, 2, digit); {
-		case strings.Trim(s[2:i], "_") == "":
+		switch i, seen := l.digits(s, 2, digit); {
+		case !seen:
 			return 0, "a numeric literal with no digits"
 		case s[i-1] == '_':
 			return 0, trailing
@@ -745,15 +745,15 @@ func (l *lexer) number(s string) (n int, refusal string) {
 		}
 	}
 	allowed := "uldfm"
-	i := l.digits(s, 0, isDec)
+	i, _ := l.digits(s, 0, isDec)
 	ends := []int{i}
 	if i+1 < len(s) && s[i] == '.' && isDec(s[i+1]) {
-		i, allowed = l.digits(s, i+1, isDec), "dfm"
-		ends = append(ends, i)
+		i, _ = l.digits(s, i+1, isDec)
+		allowed, ends = "dfm", append(ends, i)
 	}
 	if j := exponent(s, i); j > i {
-		i, allowed = l.digits(s, j, isDec), "dfm"
-		ends = append(ends, i)
+		i, _ = l.digits(s, j, isDec)
+		allowed, ends = "dfm", append(ends, i)
 	}
 	for _, e := range ends {
 		if e > 0 && s[e-1] == '_' {
@@ -763,12 +763,13 @@ func (l *lexer) number(s string) (n int, refusal string) {
 	return suffix(s, i, allowed), ""
 }
 
-func (l *lexer) digits(s string, i int, digit func(byte) bool) int {
+func (l *lexer) digits(s string, i int, digit func(byte) bool) (end int, seen bool) {
 	for i < len(s) && (digit(s[i]) || s[i] == '_') {
 		l.steps++
+		seen = seen || s[i] != '_'
 		i++
 	}
-	return i
+	return i, seen
 }
 
 // exponent is the offset of the first exponent digit of the decimal literal

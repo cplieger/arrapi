@@ -365,13 +365,14 @@ func assertions(t *testing.T, id, name string, body []string, c fixtureCase) (as
 }
 
 // formatsItsNames reports whether body assigns string.Format's result to a
-// variable (var X = string.Format) and later passes X to the parser.
+// variable (var X = string.Format) and passes X to the parser with no other
+// mention of X between, so no reassignment can replace the formatted name.
 func formatsItsNames(body []string) bool {
 	for i := 0; i+2 < len(body); i++ {
 		if body[i] != "var" || body[i+2] != "string.Format" {
 			continue
 		}
-		for j := i + 3; j+1 < len(body); j++ {
+		for j := i + 3; j+1 < len(body) && body[j] != body[i+1]; j++ {
 			if (body[j] == "ParseAndVerifyQuality" || body[j] == "QualityParser.ParseQuality") && body[j+1] == body[i+1] {
 				return true
 			}
@@ -396,6 +397,10 @@ func TestCheckFormatted(t *testing.T) {
 		}, want: formatted[0] + " is listed as formatted, but no fixture holds it"},
 		{name: "a listed method without string.Format", files: map[string]fixtureFile{
 			"quality/episode": {Methods: []fixtureMethod{{Name: formatted[0], Body: []string{"ParseAndVerifyQuality", "title"}}}},
+			"quality/movie":   {Methods: []fixtureMethod{format}},
+		}, want: "quality/episode " + formatted[0] + " is listed as formatted, but its body does not parse a name it builds with string.Format"},
+		{name: "a formatted name reassigned before the parse", files: map[string]fixtureFile{
+			"quality/episode": {Methods: []fixtureMethod{{Name: formatted[0], Body: []string{"var", "title", "string.Format", "title", "qualityString", "ParseAndVerifyQuality", "title", "quality"}}}},
 			"quality/movie":   {Methods: []fixtureMethod{format}},
 		}, want: "quality/episode " + formatted[0] + " is listed as formatted, but its body does not parse a name it builds with string.Format"},
 		{name: "string.Format kept only for a message", files: map[string]fixtureFile{

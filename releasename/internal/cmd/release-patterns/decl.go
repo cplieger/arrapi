@@ -78,10 +78,12 @@ func extractSymbol(src []byte, symbol, kind string) (csSymbol, error) {
 var errRenamed = errors.New("renamed or removed")
 
 // decl is where a declaration is: typ is its type's text, first the index
-// of the type's first token, at the index after its name, and end the index
-// of the token that ends its member's head.
+// of the type's first token, at the index after its name, end the index of
+// the token that ends its member's head, and text its member's tokens to the
+// terminator.
 type decl struct {
 	typ            string
+	text           []cslex.Token
 	first, at, end int
 }
 
@@ -105,6 +107,9 @@ func findDecl(toks []cslex.Token, symbol, kind string) (decl, error) {
 		return decl{}, fail(toks[found[1].at-1], "declared more than once")
 	}
 	d := found[0]
+	if kind != kindEnum && !single(d.text) {
+		return decl{}, fail(toks[d.at-1], "declared in a form that is not read")
+	}
 	for d.first < d.at-1 && isModifier(toks[d.first]) {
 		d.first++
 	}
@@ -121,12 +126,27 @@ func findDecl(toks []cslex.Token, symbol, kind string) (decl, error) {
 	case kind == kindEnum:
 		form = d.at == d.end && toks[d.end].Is(cslex.Punct, "{")
 	default:
-		form = assignment(toks[d.at:d.end]) && single(toks[d.first:d.end])
+		form = assignment(toks[d.at:d.end])
 	}
 	if !form {
 		return decl{}, fail(toks[d.at-1], "declared in a form that is not read")
 	}
 	return d, nil
+}
+
+// aliasHead reports whether head is a using alias of a name the grammar
+// reads: [global] using [unsafe] Name = ...
+func aliasHead(head []cslex.Token) bool {
+	if len(head) > 0 && head[0].Keyword("global") {
+		head = head[1:]
+	}
+	if len(head) == 0 || !head[0].Keyword("using") {
+		return false
+	}
+	if head = head[1:]; len(head) > 0 && head[0].Keyword("unsafe") {
+		head = head[1:]
+	}
+	return len(head) > 1 && slices.ContainsFunc(aliased, func(n string) bool { return head[0].Is(cslex.Ident, n) }) && assignment(head[1:])
 }
 
 // candidates are the mentions of symbol in the declaration parts of the
@@ -136,14 +156,12 @@ func candidates(toks []cslex.Token, symbol string) ([]decl, error) {
 	var found []decl
 	err := r.walkMembers(func(m csMember) (bool, error) {
 		head := toks[m.head:m.end]
-		if alias := head; len(alias) > 1 && alias[0].Keyword("global") {
-			head = alias[1:]
-		}
-		if len(head) > 2 && head[0].Keyword("using") && slices.ContainsFunc(aliased, func(n string) bool { return head[1].Is(cslex.Ident, n) }) && assignment(head[2:]) {
+		if aliasHead(head) {
 			return false, fail(head[0], "a using alias of a name the reader interprets")
 		}
-		for _, i := range mentions(toks[m.head:m.end], symbol) {
-			found = append(found, decl{first: m.head, at: m.head + i + 1, end: m.end})
+		text := r.memberText(m)
+		for _, i := range mentions(text, symbol) {
+			found = append(found, decl{first: m.head, at: m.head + i + 1, end: m.end, text: text})
 		}
 		return false, nil
 	})

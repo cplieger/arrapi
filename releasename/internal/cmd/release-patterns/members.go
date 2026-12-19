@@ -2,6 +2,7 @@ package main
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/cplieger/arrapi/v4/releasename/internal/cslex"
@@ -109,7 +110,6 @@ func closer(t cslex.Token) bool {
 	return t.Kind == cslex.Punct && t.Text != "" && strings.IndexByte(")]}", t.Text[0]) >= 0
 }
 
-// arrow reports whether the tokens at pos are =>, written as one.
 func (r *tokReader) arrow() bool {
 	return r.pos+1 < len(r.toks) && r.toks[r.pos].Is(cslex.Punct, "=") && r.toks[r.pos+1].Is(cslex.Punct, ">") && r.toks[r.pos+1].Start == r.toks[r.pos].End
 }
@@ -134,7 +134,7 @@ func opensScope(head []cslex.Token) bool {
 func scopeKeyword(head []cslex.Token) int {
 	for i, t := range head {
 		switch {
-		case t.Keyword("record") && (i+1 == len(head) || head[i+1].Is(cslex.Punct, ".")):
+		case t.Keyword("record") && (i+1 == len(head) || head[i+1].Is(cslex.Punct, ".") || head[i+1].Is(cslex.Punct, ":")):
 			return -1
 		case slices.ContainsFunc(scopeKeywords, t.Keyword):
 			return i
@@ -155,6 +155,11 @@ func scopeName(head []cslex.Token) string {
 	var b strings.Builder
 	for ; i < len(head) && (head[i].Kind == cslex.Ident || head[i].Is(cslex.Punct, ".")); i++ {
 		b.WriteString(head[i].Text)
+	}
+	if i < len(head) && head[i].Is(cslex.Punct, "<") {
+		r := &tokReader{toks: head, pos: i + 1}
+		params, _ := r.until(">")
+		b.WriteString("`" + strconv.Itoa(len(split(params))))
 	}
 	return b.String()
 }
@@ -240,49 +245,84 @@ func assignAt(head []cslex.Token) int {
 	return len(head)
 }
 
-// mentions returns the indexes at which head names symbol in its
-// declaration part: anywhere before its first = at depth 0, and after it as
-// another declarator (", name ="). Any such mention is a declaration
-// candidate, so no form the reader does not parse can hide one.
-func mentions(head []cslex.Token, symbol string) []int {
+// mentions returns the indexes at which a member's text, from its head to
+// its terminator, names symbol in its declaration part: anywhere before its
+// first = at depth 0, and after it as another variable (", name") at depth
+// 0. Any such mention is a declaration candidate, so no form the reader does
+// not parse can hide one.
+func mentions(text []cslex.Token, symbol string) []int {
 	var out []int
-	eq := assignAt(head)
-	for i, t := range head {
-		after := i > eq && i > 0 && head[i-1].Is(cslex.Punct, ",") && assignment(head[i+1:])
-		if t.Is(cslex.Ident, symbol) && (i < eq || after) {
+	eq := assignAt(text)
+	for i, t := range text {
+		if t.Is(cslex.Ident, symbol) && (i < eq || declarator(text, eq, i)) {
 			out = append(out, i)
 		}
 	}
 	return out
 }
 
-// single reports whether a field head declares one variable: no comma at
-// depth 0 of brackets and angle brackets before its =, and no ", name =" at
-// depth 0 after it.
-func single(head []cslex.Token) bool {
-	eq := assignAt(head)
+// declarator reports whether text[i], after the first = at eq, follows a
+// comma at depth 0: another variable of the declaration.
+func declarator(text []cslex.Token, eq, i int) bool {
+	if !text[i-1].Is(cslex.Punct, ",") {
+		return false
+	}
 	depth := 0
-	for i, t := range head {
+	for _, t := range text[eq:i] {
 		switch {
-		case opener(t) || i < eq && t.Is(cslex.Punct, "<"):
+		case opener(t):
 			depth++
-		case closer(t) || i < eq && t.Is(cslex.Punct, ">"):
+		case closer(t):
 			depth--
-		case depth == 0 && t.Is(cslex.Punct, ",") && (i < eq || i+2 < len(head) && head[i+1].Kind == cslex.Ident && assignment(head[i+2:])):
+		}
+	}
+	return depth == 0
+}
+
+// single reports whether a member's text declares one variable: no comma at
+// depth 0 of brackets and angle brackets.
+func single(text []cslex.Token) bool {
+	depth := 0
+	for _, t := range text {
+		switch {
+		case opener(t) || t.Is(cslex.Punct, "<"):
+			depth++
+		case closer(t) || t.Is(cslex.Punct, ">"):
+			depth--
+		case depth == 0 && t.Is(cslex.Punct, ","):
 			return false
 		}
 	}
 	return true
 }
 
+// memberText is a member's tokens from its head to its terminator: through
+// an initializer's block to the ; after it.
+func (r *tokReader) memberText(m csMember) []cslex.Token {
+	end := m.end
+	if r.toks[min(end, len(r.toks)-1)].Is(cslex.Punct, "{") && assigns(r.toks[m.head:m.end]) {
+		s := &tokReader{toks: r.toks, pos: end + 1}
+		if _, err := s.until("}"); err == nil {
+			if _, err := s.until(";"); err == nil {
+				end = s.pos - 1
+			}
+		}
+	}
+	return r.toks[m.head:end]
+}
+
 // parameterList is the index of the ( that opens a method head's
-// parameters: the first at depth 0, before any =, after a name that is no
-// modifier or after a name's type parameters; -1 when head has none.
+// parameters: the first at depth 0, past the leading modifiers and before
+// any =, after a name or a name's type parameters; -1 when head has none.
 func parameterList(head []cslex.Token) int {
+	start := 0
+	for start < len(head) && isModifier(head[start]) {
+		start++
+	}
 	depth := 0
-	for i, t := range head[:assignAt(head)] {
-		switch {
-		case depth == 0 && t.Is(cslex.Punct, "(") && i > 0 && (head[i-1].Is(cslex.Punct, ">") || head[i-1].Kind == cslex.Ident && !isModifier(head[i-1])):
+	for i := start; i < assignAt(head); i++ {
+		switch t := head[i]; {
+		case depth == 0 && t.Is(cslex.Punct, "(") && i > start && (head[i-1].Is(cslex.Punct, ">") || head[i-1].Kind == cslex.Ident):
 			return i
 		case opener(t):
 			depth++

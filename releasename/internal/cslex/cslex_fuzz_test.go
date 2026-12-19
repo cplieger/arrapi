@@ -107,6 +107,7 @@ func TestLexStepsGrowLinearly(t *testing.T) {
 	for name, build := range map[string]func(n int) string{
 		"one identifier":     func(n int) string { return strings.Repeat("a", n) },
 		"one number":         func(n int) string { return strings.Repeat("1", n) + "." + strings.Repeat("2", n) },
+		"one hex number":     func(n int) string { return "0x" + strings.Repeat("_", n) + "1" },
 		"one string":         func(n int) string { return `"` + strings.Repeat("a", n) + `"` },
 		"one verbatim":       func(n int) string { return `@"` + strings.Repeat("a\n", n) + `"` },
 		"one comment":        func(n int) string { return "/*" + strings.Repeat("a", n) + "*/" },

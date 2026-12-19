@@ -109,7 +109,13 @@ var aliased = []string{typeRegex, typeRegexReplace, "RegexOptions", typeDictiona
 // aliasAt reports whether toks[i:] opens a using alias of a name the
 // grammar reads.
 func aliasAt(toks []cslex.Token, i int) bool {
-	return i+2 < len(toks) && toks[i].Keyword("using") && slices.ContainsFunc(aliased, func(n string) bool { return toks[i+1].Is(cslex.Ident, n) }) && toks[i+2].Is(cslex.Punct, "=")
+	if !toks[i].Keyword("using") {
+		return false
+	}
+	if i+1 < len(toks) && toks[i+1].Keyword("unsafe") {
+		i++
+	}
+	return i+2 < len(toks) && slices.ContainsFunc(aliased, func(n string) bool { return toks[i+1].Is(cslex.Ident, n) }) && toks[i+2].Is(cslex.Punct, "=")
 }
 
 func failAt(t cslex.Token, what string) error { return &cslex.Error{Line: t.Line, What: what} }

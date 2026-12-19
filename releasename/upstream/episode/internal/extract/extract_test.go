@@ -148,6 +148,7 @@ func TestParseRefusesWithAReason(t *testing.T) {
 		{"a comparer written as a string", `static readonly Dictionary<string, int> R = new("StringComparer.OrdinalIgnoreCase") { { "a", 1 } };`, "line 1: a dictionary takes no argument or only StringComparer.OrdinalIgnoreCase"},
 		{"an empty dictionary value", `static readonly Dictionary<string, int> R = new() { { "a", } };`, "line 1: an empty dictionary value"},
 		{"a using alias of a name the grammar reads", "using Regex = Other.Regex;\nstatic readonly Regex R = new Regex(@\"x\");", "line 1: a using alias of a name the reader interprets"},
+		{"an unsafe using alias", "global using unsafe RegexOptions = Other;\nstatic readonly Regex R = new Regex(@\"x\");", "line 1: a using alias of a name the reader interprets"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			_, err := Parse([]byte(c.src))
