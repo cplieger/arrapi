@@ -740,7 +740,7 @@ func TestDetectJudgesTheStatusInOrder(t *testing.T) {
 		}, arrapi.ReasonNoVersionHeader},
 	} {
 		for _, hidden := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s, /api hidden %v", name, hidden), func(t *testing.T) {
+			t.Run(fmt.Sprintf("%s, API root hidden %v", name, hidden), func(t *testing.T) {
 				f := newFake().sonarr4(v4)
 				if hidden {
 					f.on("GET /api", ans(404, v4, ""))

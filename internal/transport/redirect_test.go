@@ -271,8 +271,8 @@ func TestDefaultClientKeepsKeyOnOrigin(t *testing.T) {
 // X-Api-Key on every redirect it follows (a nil CheckRedirect follows 10 to any host).
 func TestCallerClientKeepsKeyOnOrigin(t *testing.T) {
 	for name, policy := range map[string]func(*http.Request, []*http.Request) error{
-		"net/http's default policy":         nil,
-		"a policy following every redirect": func(*http.Request, []*http.Request) error { return nil },
+		"the standard library's default policy": nil,
+		"a policy following every redirect":     func(*http.Request, []*http.Request) error { return nil },
 	} {
 		t.Run(name, func(t *testing.T) {
 			keepsKeyOnOrigin(t, func(t *testing.T, base string) *sonarr.Client {

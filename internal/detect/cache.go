@@ -45,9 +45,9 @@ func (c *cache) run(ctx context.Context) (*transport.Detection, error) {
 	return d, err
 }
 
-// join leads or joins the lazy run. A waiter whose leader's context ended, or whose
-// run was doomed when it joined, leads or joins the next run once, never a run
-// beside it; that next run's outcome is final.
+// join leads or joins the lazy run. A waiter whose run failed on its leader's ended
+// context, or was stale when it joined, leads or joins the next run once, never a
+// run beside it; that next run's outcome is final.
 func (c *cache) join(ctx context.Context, lazy bool) (*transport.Detection, bool, error) {
 	for again := true; ; again = false {
 		cur, f, joined, lead := c.claim(lazy)
@@ -63,11 +63,11 @@ func (c *cache) join(ctx context.Context, lazy bool) (*transport.Detection, bool
 		case <-ctx.Done():
 			return nil, true, ctx.Err()
 		}
-		// A run anchored before the epoch the waiter read could not pass its end
-		// check, since the epoch only grows: its failure says nothing about the
-		// server the waiter asked about.
-		doomed := f.anchored && f.anchor < joined
-		if f.err == nil || !again || (!f.canceled && !doomed) {
+		// A run anchored before the epoch the waiter read tells the waiter nothing
+		// about the server it asked about: such a run failed, or passed its end check
+		// before the epoch moved.
+		stale := f.anchored && f.anchor < joined
+		if !again || !stale && (f.err == nil || !f.canceled) {
 			return f.det, true, f.err
 		}
 	}

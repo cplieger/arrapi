@@ -422,8 +422,8 @@ func TestObserverReportsTheBlockedV5Probe(t *testing.T) {
 		hidden   bool
 		requests []string
 	}{
-		"announced":   {false, detectV5},
-		"/api hidden": {true, []string{"GET /api", "GET /api/v5/system/status", "GET /api/v3/system/status"}},
+		"announced":       {false, detectV5},
+		"API root hidden": {true, []string{"GET /api", "GET /api/v5/system/status", "GET /api/v3/system/status"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFake().sonarr5(v5)
@@ -449,7 +449,7 @@ func TestObserverReportsTheBlockedV5Probe(t *testing.T) {
 }
 
 func TestDetectEndsOnA404FromAnotherVersion(t *testing.T) {
-	for name, hidden := range map[string]bool{"announced": false, "/api hidden": true} {
+	for name, hidden := range map[string]bool{"announced": false, "API root hidden": true} {
 		t.Run(name, func(t *testing.T) {
 			f := newFake().sonarr5(v5)
 			if hidden {

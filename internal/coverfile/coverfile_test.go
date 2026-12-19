@@ -1,6 +1,8 @@
 package coverfile_test
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/cplieger/arrapi/v4/internal/coverfile"
@@ -33,7 +35,7 @@ func TestValid(t *testing.T) {
 		"-.jpg":             true,
 		"poster.jpg.backup": false,
 	} {
-		t.Run(file, func(t *testing.T) {
+		t.Run(strings.ReplaceAll(fmt.Sprintf("%q", file), "/", "slash"), func(t *testing.T) {
 			if got := coverfile.Valid(file); got != want {
 				t.Errorf("Valid(%q) = %v, want %v", file, got, want)
 			}
@@ -52,7 +54,7 @@ func TestMediaType(t *testing.T) {
 		"../x.jpg":       "",
 		"":               "",
 	} {
-		t.Run(file, func(t *testing.T) {
+		t.Run(strings.ReplaceAll(fmt.Sprintf("%q", file), "/", "slash"), func(t *testing.T) {
 			if got := coverfile.MediaType(file); got != want {
 				t.Errorf("MediaType(%q) = %q, want %q", file, got, want)
 			}

@@ -11,9 +11,9 @@ import (
 // when it was readable, else the generation of the status path that answered.
 type evidence struct {
 	current    string   // /api "current", or the answering status path's generation
+	missing    string   // the generation whose status probe ended on a 404; "" when none did
 	deprecated []string // well-formed tokens only; nil when /api was hidden
 	announced  bool     // /api was readable
-	v5Missing  bool     // a Sonarr client's /api/v5 status probe ended on a 404
 }
 
 // selection is the engine a detection chose.
@@ -41,11 +41,17 @@ func (e evidence) lists(tok string) bool {
 	return e.current == tok || slices.Contains(e.deprecated, tok)
 }
 
-// v5Unreachable is ReasonV5Unreachable's rule on both paths: the v5 status probe ended
-// on a 404, and /api announced v5 as current or the /api/v3 status that followed is at
-// major 5 or later; major is 0 when no status answered.
-func (e evidence) v5Unreachable(major int) bool {
-	return e.v5Missing && (e.announced && e.current == "v5" || major >= 5)
+// v5Unreachable is ReasonV5Unreachable's rule on both paths: a Sonarr client's v5
+// status probe ended on a 404, and /api announced v5 as current or the hidden path's
+// /api/v3 status answered at major 5 or later. major is that status's, nil at the 404.
+func (e evidence) v5Unreachable(app string, major *int) bool {
+	if app != arrapi.AppSonarr || e.missing != "v5" {
+		return false
+	}
+	if e.announced {
+		return e.current == "v5"
+	}
+	return major != nil && *major >= 5
 }
 
 // selectEngine applies the selection rule to a status answer from the application
@@ -67,7 +73,7 @@ func selectEngine(want string, ev evidence, major int) (selection, arrapi.Unsupp
 		return selection{api: arrapi.APIv5, deprecated: ev.current != "v5"}, 0
 	case ev.current == "v3" && major == 4:
 		return selection{api: arrapi.APIv3}, 0
-	case ev.v5Unreachable(major):
+	case ev.v5Unreachable(want, &major):
 		return selection{}, arrapi.ReasonV5Unreachable
 	case ev.lists("v5") || ev.current == "v3":
 		return selection{}, arrapi.ReasonUnsupportedVersion

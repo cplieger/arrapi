@@ -3,6 +3,7 @@ package detect
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"sync"
 	"testing"
@@ -329,3 +330,59 @@ func TestCacheWaiterTakesASuccessItsLeaderOutlived(t *testing.T) {
 		wantRequests(t, f, "GET /api", "GET /api/v3/system/status")
 	})
 }
+
+// TestCacheWaiterRerunsASuccessStaleWhenItJoined: the leader's run passes its end
+// check, an answer then moves the epoch, and a waiter joins before the run ends; the
+// run's detection was stale for that waiter, so the waiter leads the next run and
+// gets its detection, which is installed.
+func TestCacheWaiterRerunsASuccessStaleWhenItJoined(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFake()
+		serveSonarr4(f, v4)
+		passed, release := make(chan struct{}), make(chan struct{})
+		h := &onDetected{reached: passed, release: release}
+		c := newClient(t, f, transport.Config{Logger: slog.New(h)})
+		cache := newCache(c, arrapi.AppSonarr)
+		type outcome struct {
+			d   *transport.Detection
+			err error
+		}
+		leader, waiter := make(chan outcome, 1), make(chan outcome, 1)
+		go func() { d, err := cache.run(t.Context()); leader <- outcome{d, err} }()
+		<-passed
+		c.MarkUnknown(series)
+		go func() { d, err := cache.run(t.Context()); waiter <- outcome{d, err} }()
+		synctest.Wait()
+		close(release)
+		l, w := <-leader, <-waiter
+		if l.err != nil {
+			t.Fatalf("leader = %v, want its run's detection", l.err)
+		}
+		if w.err != nil || w.d == l.d || c.Current() != w.d {
+			t.Errorf("waiter = (%p, %v), want a detection of its own run, installed (Current %p), not the leader's %p",
+				w.d, w.err, c.Current(), l.d)
+		}
+		wantRequests(t, f, "GET /api", "GET /api/v3/system/status", "GET /api", "GET /api/v3/system/status")
+	})
+}
+
+// onDetected holds the first "arrapi: detected" record, which a run writes after its
+// end check, until release closes.
+type onDetected struct {
+	reached chan<- struct{}
+	release <-chan struct{}
+	once    sync.Once
+}
+
+func (*onDetected) Enabled(context.Context, slog.Level) bool { return true }
+func (h *onDetected) Handle(_ context.Context, rec slog.Record) error {
+	if rec.Message == "arrapi: detected" {
+		h.once.Do(func() {
+			close(h.reached)
+			<-h.release
+		})
+	}
+	return nil
+}
+func (h *onDetected) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h *onDetected) WithGroup(string) slog.Handler      { return h }

@@ -182,22 +182,22 @@ func TestDetectionArms(t *testing.T) {
 		check    func(*testing.T, Info, error)
 		requests []string
 	}{
-		"arm A: a Radarr /api announcing API v3": {
+		"arm A: a Radarr API root announcing API v3": {
 			serve:    func(f *fake) { f.radarr(vRadarr) },
 			requests: detectRadarr,
 			check:    detected,
 		},
-		"arms B, C and E: /api hidden behind a 404": {
+		"arms B, C and E: the API root hidden behind a 404": {
 			serve:    func(f *fake) { f.radarr(vRadarr).on("GET /api", ans(404, "", "")) },
 			requests: detectRadarr,
 			check:    detected,
 		},
-		"arms B, C and E: a web page at /api": {
+		"arms B, C and E: a web page at the API root": {
 			serve:    func(f *fake) { f.radarr(vRadarr).on("GET /api", ans(200, "", "<!doctype html><html></html>")) },
 			requests: detectRadarr,
 			check:    detected,
 		},
-		"arm G: a 401 on /api stays a 401": {
+		"arm G: a 401 on the API root stays a 401": {
 			serve:    func(f *fake) { f.radarr(vRadarr).on("GET /api", ans(401, "", "")) },
 			requests: []string{"GET /api"},
 			check:    func(t *testing.T, _ Info, err error) { wantStatus(t, err, 401) },
@@ -226,7 +226,7 @@ func TestDetectionArms(t *testing.T) {
 			requests: detectRadarr,
 			check:    func(t *testing.T, _ Info, err error) { wantUnsupported(t, err, arrapi.ReasonWrongApp) },
 		},
-		"arm I: a Sonarr v5 (API v5) is probed on /api/v5, never on /api/v3": {
+		"arm I: a Sonarr v5 (API v5) is probed on its v5 status, never on its v3 status": {
 			serve:    func(f *fake) { f.sonarr5(v5Sonarr) },
 			requests: []string{"GET /api", "GET /api/v5/system/status"},
 			check:    func(t *testing.T, _ Info, err error) { wantUnsupported(t, err, arrapi.ReasonWrongApp) },
@@ -275,7 +275,7 @@ func TestDetectionArms(t *testing.T) {
 			requests: detectRadarr,
 			check:    func(t *testing.T, _ Info, err error) { wantChanged(t, err) },
 		},
-		"arm K: /api fails at dial": {
+		"arm K: the API root fails at dial": {
 			serve:    func(f *fake) { f.radarr(vRadarr).on("GET /api", dialFails) },
 			requests: []string{"GET /api"},
 			check: func(t *testing.T, _ Info, err error) {
@@ -522,13 +522,13 @@ func TestRepointToSonarrIsWrongApp(t *testing.T) {
 		serve  func(*fake)
 		detect []string
 	}{
-		"a Sonarr v4 (API v3) on the shared /api/v3/tag route": {
+		"a Sonarr v4 (API v3) on the shared v3 tag route": {
 			serve: func(f *fake) {
 				f.sonarr4(v4Sonarr).on("GET /api/v3/tag", ans(200, v4Sonarr, `[{"id":1,"label":"sonarr-tag"}]`))
 			},
 			detect: detectRadarr,
 		},
-		"a Sonarr v5 (API v5), probed on /api/v5": {
+		"a Sonarr v5 (API v5), probed on its v5 status": {
 			serve: func(f *fake) {
 				f.sonarr5(v5Sonarr).on("GET /api/v3/tag", ans(200, v5Sonarr, `[{"id":1,"label":"sonarr-tag"}]`))
 			},
