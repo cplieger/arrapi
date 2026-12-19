@@ -269,8 +269,6 @@ func (w *walk) after(m *Member) error {
 	return nil
 }
 
-// qualify is the path of name inside m's owner: a type nested in a type
-// joins with +, anything else with a dot.
 func qualify(m *Member, name string) string {
 	switch {
 	case m.Owner == "":

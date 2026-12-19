@@ -106,7 +106,9 @@ const fixtureCF = `{
 `
 
 // fixtureTests is a parser test file in the arrs' NUnit shape.
-const fixtureTests = `namespace Arr.Test
+const fixtureTests = `using NUnit.Framework;
+
+namespace Arr.Test
 {
     public class QualityParserFixture
     {
@@ -561,8 +563,8 @@ func TestImportRefusesDrift(t *testing.T) {
 		{"options changed", func(f *fixture) { setSymbol(f, 0, "options", []string{"IgnoreCase"}) }, "options changed"},
 		{"fixture missing", func(f *fixture) { delete(f.files, fixtureRepo+"/"+fixtureTest) }, "quality/episode: fetch"},
 		{"fixture has no test case", func(f *fixture) {
-			f.files[fixtureRepo+"/"+fixtureTest] = strings.Replace(fixtureTests, "[TestCase(", "[Ignore(", 1)
-		}, "no [TestCase] method: renamed or removed"},
+			f.files[fixtureRepo+"/"+fixtureTest] = strings.Replace(fixtureTests, `[TestCase("Name.One.STREAM-X", false)]`, "[Test]", 1)
+		}, "no test case method: renamed or removed"},
 		{"enum members changed", func(f *fixture) {
 			f.files[fixtureRepo+"/"+enumPath] = strings.Replace(fixtureEnum, "Online\n", "Online,\n        Offline\n", 1)
 		}, "members changed"},

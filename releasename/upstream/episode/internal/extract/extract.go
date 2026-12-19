@@ -163,9 +163,10 @@ func opening(toks []cslex.Token, m cslex.Member) (name cslex.Token, init int, pr
 	return cslex.Token{}, 0, false
 }
 
-// declaration reports whether m's head is `<type> <name> =` of a read type
-// after modifiers that include static and readonly, in any order, with the
-// name token and the initializer's first index.
+// declaration reports whether m's head, after modifiers that include static
+// and readonly in any order, opens with a read type and assigns; it returns
+// the identifier before the first assigning = (B in `Regex A, B = ...`) and
+// the initializer's first index.
 func declaration(toks []cslex.Token, m cslex.Member) (cslex.Token, int, bool) {
 	i, static, readonly := m.Head, false, false
 	for ; i < m.End && cslex.Modifier(toks[i]); i++ {
