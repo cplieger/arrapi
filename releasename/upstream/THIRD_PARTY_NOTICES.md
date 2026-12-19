@@ -13,7 +13,7 @@
 - `sonarr_quality.go`: a port of `QualityParser.cs` (ParseQuality and ParseQualityName) and `src/NzbDrone.Core/Qualities/QualityFinder.cs` (FindBySourceAndResolution), the same code at both commits, only as far as what a reading depends on: whether the quality is Unknown, and whether ParseQualityModifiers throws.
 - `dotnet.go` and `tokens.go`: written to the behaviour of `Parser.cs`'s ConvertToNumerals and `StringExtensions.cs`'s ContainsIgnoreCase, as the port calls them.
 - `testdata/sonarr-v4`: the v4 commit's files above, `RegexReplace.cs`, `src/NzbDrone.Core/Qualities/Quality.cs` and `LICENSE.md` unchanged (their sha256 in `manifest.json`), and Sonarr's own answers for the test names (`sonarr-v4.tsv`, `sonarr2-v4.tsv`) and for the culture probe names (`culture.tsv`).
-- `testdata/sonarr-v5`: the same for the v5 commit, with Sonarr 5.0.0.3119's own answers (`sonarr-v5.tsv`, `sonarr2-v5.tsv`, `culture.tsv`).
+- `testdata/sonarr-v5`: the same for the v5 commit, with `src/NzbDrone.Common/Sonarr.Common.csproj`, whose Diacritical.Net version the v5 table's character map follows, and Sonarr 5.0.0.3119's own answers (`sonarr-v5.tsv`, `sonarr2-v5.tsv`, `culture.tsv`).
 - `testdata/markers.txt`: the report patterns of both commits' `Parser.cs`, each with its marker slots enclosed in « and ».
 - Test cases taken from Sonarr's `src/NzbDrone.Core.Test/ParserTests` fixtures at both commits, in `read_test.go` and `sonarr_parse_test.go`.
 

@@ -534,7 +534,7 @@ func (w *watcher) logicReport(ctx context.Context, k watchKey, from, to string) 
 		return r, nil
 	}
 	if d := lineDiff(a, b); len(d) > 0 {
-		r.sections = []string{"Changed lines, leaving out comments, blank lines and the imported declarations:\n\n" + codeBlock("diff", d, maxDiffLines)}
+		r.sections = []string{"Changed lines, leaving out comments, blank lines and the imported declarations:\n\n" + diffBlock(d, maxDiffLines)}
 	}
 	return r, nil
 }

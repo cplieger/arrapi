@@ -26,6 +26,7 @@ var errNotFound = errors.New("not found")
 type upstream struct {
 	client  *http.Client
 	cache   map[string][]byte
+	heads   map[string]string // owner/name@branch -> its commit
 	rawBase string
 	apiBase string
 }
@@ -43,6 +44,7 @@ func newUpstream(rawBase, apiBase, token string) *upstream {
 		rawBase: strings.TrimSuffix(rawBase, "/"),
 		apiBase: apiBase,
 		cache:   map[string][]byte{},
+		heads:   map[string]string{},
 	}
 }
 
@@ -121,10 +123,14 @@ func (u *upstream) dir(ctx context.Context, repo, ref, path string) ([]string, e
 	return files, nil
 }
 
-// head resolves branch to its commit. git/ref/ answers one exact ref, where
-// commits/ also takes a tag or a SHA prefix:
+// head resolves branch to its commit once per run, so every reader of a
+// branch reads one commit. git/ref/ answers one exact ref, where commits/
+// also takes a tag or a SHA prefix:
 // https://docs.github.com/en/rest/git/refs#get-a-reference
 func (u *upstream) head(ctx context.Context, repo, branch string) (string, error) {
+	if sha, ok := u.heads[repo+"@"+branch]; ok {
+		return sha, nil
+	}
 	b, err := u.get(ctx, u.apiBase+"/repos/"+repo+"/git/ref/heads/"+branch, "application/vnd.github+json")
 	if err != nil {
 		return "", err
@@ -140,6 +146,7 @@ func (u *upstream) head(ctx context.Context, repo, branch string) (string, error
 	if !commitHex.MatchString(ref.Object.SHA) {
 		return "", fmt.Errorf("%s %s: head %q is not a 40-hex commit", repo, branch, textsafe.SanitizeSingleLineBounded(ref.Object.SHA, 80))
 	}
+	u.heads[repo+"@"+branch] = ref.Object.SHA
 	return ref.Object.SHA, nil
 }
 

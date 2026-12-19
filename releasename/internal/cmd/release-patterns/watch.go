@@ -33,6 +33,9 @@ type notice struct {
 	From     string   `json:"from,omitempty"`
 	To       string   `json:"to,omitempty"`
 	Labels   []string `json:"labels"`
+	// regenerate is set on an episode set's notice, which only the set's
+	// regeneration retires, never a merged refresh.
+	regenerate bool
 }
 
 // The limits ci's scripts/community_data_refresh.py refuses a notices.json
@@ -188,15 +191,19 @@ func (w *watcher) keys(ctx context.Context) ([]watchKey, error) {
 }
 
 // notices reports each key whose watched content differs between the
-// recorded commit and the head, at most maxNotices with the last one
-// listing the rest.
-func (w *watcher) notices(ctx context.Context) ([]notice, error) {
+// recorded commit and the head, after the sets' notices, at most maxNotices
+// with the last one listing the rest. The sets' come first so the cap never
+// folds one: only its set's regeneration retires it.
+func (w *watcher) notices(ctx context.Context, sets []notice) ([]notice, error) {
 	keys, err := w.keys(ctx)
 	if err != nil {
 		return nil, err
 	}
-	out := []notice{}
+	out := append([]notice{}, sets...)
 	seen := map[string]string{}
+	for i := range sets {
+		seen[sets[i].ID] = "set " + sets[i].ID
+	}
 	for _, k := range keys {
 		from, to := w.from[k.upstream], w.to[k.upstream]
 		r, err := w.report(ctx, k, from, to)

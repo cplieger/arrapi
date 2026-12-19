@@ -16,6 +16,7 @@ import (
 	"path"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -161,10 +162,14 @@ var specs = []tableSpec{
 }
 
 // manifest records each donor file of a folder at its repository's commit.
+// A dependency's folder beneath a set's donors also names the package and
+// version a project file of the set references.
 type manifest struct {
 	Files      map[string]manifestFile `json:"files"`
 	Commit     string                  `json:"commit"`
 	Repository string                  `json:"repository"`
+	Package    string                  `json:"package"`
+	Version    string                  `json:"version"`
 }
 
 type manifestFile struct {
@@ -300,7 +305,7 @@ func checkManifest(t *testing.T, folder string) {
 	}
 	var donors []string
 	for _, e := range entries {
-		if n := e.Name(); strings.HasSuffix(n, ".cs") || n == "LICENSE.md" || n == "LICENSE" {
+		if n := e.Name(); strings.HasSuffix(n, ".cs") || strings.HasSuffix(n, ".csproj") || n == "LICENSE.md" || n == "LICENSE" {
 			donors = append(donors, n)
 		}
 	}
@@ -321,6 +326,41 @@ func checkManifest(t *testing.T, folder string) {
 		sum := sha256.Sum256(b)
 		if got := hex.EncodeToString(sum[:]); got != f.SHA256 {
 			t.Errorf("%s/%s: sha256 %s, manifest %s", folder, n, got, f.SHA256)
+		}
+	}
+}
+
+// TestDependencyVersions holds each dependency folder beneath a set's donors
+// to the package version the set's project files reference, so a project
+// file copied at a new version cannot land beside the old package's files.
+func TestDependencyVersions(t *testing.T) {
+	reference := regexp.MustCompile(`<PackageReference Include="([^"]+)" Version="([^"]+)" />`)
+	for _, spec := range specs {
+		entries, err := os.ReadDir(filepath.Join("testdata", spec.set))
+		if err != nil {
+			t.Fatal(err)
+		}
+		versions := map[string]string{}
+		var deps []string
+		for _, e := range entries {
+			switch {
+			case e.IsDir():
+				deps = append(deps, e.Name())
+			case strings.HasSuffix(e.Name(), ".csproj"):
+				b, err := os.ReadFile(filepath.Join("testdata", spec.set, e.Name()))
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, m := range reference.FindAllStringSubmatch(string(b), -1) {
+					versions[m[1]] = m[2]
+				}
+			}
+		}
+		for _, dep := range deps {
+			m := readManifest(t, spec.set+"/"+dep)
+			if v, ok := versions[m.Package]; !ok || v != m.Version {
+				t.Errorf("%s/%s: package %q version %q, the set's project files reference %q", spec.set, dep, m.Package, m.Version, v)
+			}
 		}
 	}
 }

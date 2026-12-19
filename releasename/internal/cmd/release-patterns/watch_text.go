@@ -37,9 +37,9 @@ func quotable(s string) string { return strings.ReplaceAll(s, "<!--", "<! --") }
 
 func runesafeName(s string) string { return textsafe.SanitizeSingleLineBounded(s, maxSpanRunes) }
 
-// codeBlock fences at most max lines, saying how many it left out. A line
-// break inside a line, which a multi-line literal keeps, shows as ⏎.
-func codeBlock(lang string, lines []string, limit int) string {
+// diffBlock fences at most limit diff lines, saying how many it left out. A
+// line break inside a line, which a multi-line literal keeps, shows as ⏎.
+func diffBlock(lines []string, limit int) string {
 	more := 0
 	if len(lines) > limit {
 		more, lines = len(lines)-limit, lines[:limit]
@@ -51,7 +51,7 @@ func codeBlock(lang string, lines []string, limit int) string {
 		run = max(run, longestRun(clean[i], '`'))
 	}
 	fence := strings.Repeat("`", max(3, run+1))
-	out := fence + lang + "\n" + strings.Join(clean, "\n") + "\n" + fence
+	out := fence + "diff\n" + strings.Join(clean, "\n") + "\n" + fence
 	if more > 0 {
 		out += "\n\n" + strconv.Itoa(more) + " more changed lines; the compare link lists them."
 	}

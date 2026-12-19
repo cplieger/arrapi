@@ -1,6 +1,8 @@
 {
   "commit": "476b8303a8e1dd110d2627e5bddd5b8a60111513",
   "repository": "https://github.com/anth12/diacritical-dotnet",
+  "package": "Diacritical.Net",
+  "version": "1.0.5",
   "files": {
     "DefaultDiacriticProvider.cs": {
       "path": "Diacritical/DefaultDiacriticProvider.cs",
