@@ -3,6 +3,7 @@ package radarr
 import (
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"testing"
@@ -53,6 +54,15 @@ func TestCheckReasons(t *testing.T) {
 		err := checkVia(t, newFake().sonarr4("4.0.20.3014"), fakeBase, testKey)
 		wantCheck(t, err, arrapi.CheckWrongApp)
 		wantUnsupported(t, err, arrapi.ReasonWrongApp)
+	})
+	t.Run("a status body that fails to read", func(t *testing.T) {
+		f := newFake().radarr(vRadarr)
+		rt := failingBody{f: f, route: "GET /api/v3/system/status", err: io.ErrUnexpectedEOF}
+		_, err := Check(t.Context(), fakeBase, testKey, WithHTTPClient(&http.Client{Transport: rt}), WithLogger(slog.New(slog.DiscardHandler)))
+		wantCheck(t, err, arrapi.CheckServer)
+		if !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Errorf("errors.Is(err, io.ErrUnexpectedEOF) = false: %v", err)
+		}
 	})
 	t.Run("a 502", func(t *testing.T) {
 		f := newFake().radarr(vRadarr)

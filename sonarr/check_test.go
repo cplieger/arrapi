@@ -339,8 +339,8 @@ func TestCheckBodyReadFailure(t *testing.T) {
 				if !ok {
 					t.Fatalf("err = %v, want *arrapi.CheckError", err)
 				}
-				if ce.Reason != arrapi.CheckURL {
-					t.Errorf("Reason = %d, want CheckURL (%d)", ce.Reason, arrapi.CheckURL)
+				if ce.Reason != arrapi.CheckServer {
+					t.Errorf("Reason = %d, want CheckServer (%d)", ce.Reason, arrapi.CheckServer)
 				}
 				if !errors.Is(err, tc.read) {
 					t.Errorf("errors.Is(err, the read error) = false: %v", err)
@@ -367,6 +367,43 @@ func TestCheckBodyReadFailure(t *testing.T) {
 			})
 		}
 	}
+}
+
+// stallingBody is f with the body of each answer to route blocking until its request's
+// context ends.
+type stallingBody struct {
+	f     *fake
+	route string
+}
+
+func (b stallingBody) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := b.f.RoundTrip(req)
+	if err == nil && req.Method+" "+req.URL.Path == b.route {
+		resp.Body = io.NopCloser(ctxReader{req.Context()})
+	}
+	return resp, err
+}
+
+type ctxReader struct{ ctx context.Context }
+
+func (r ctxReader) Read([]byte) (int, error) {
+	<-r.ctx.Done()
+	return 0, r.ctx.Err()
+}
+
+func TestCheckBoundExpiringMidBody(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFake().sonarr4(v4)
+		start := time.Now()
+		_, err := Check(t.Context(), fakeBase, testKey, WithLogger(slog.New(slog.DiscardHandler)), WithHTTPClient(&http.Client{Transport: stallingBody{f: f, route: "GET /api/v3/system/status"}}))
+		wantCheck(t, err, arrapi.CheckServer)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("errors.Is(err, DeadlineExceeded) = false: %v", err)
+		}
+		if d := time.Since(start); d != 5*time.Second {
+			t.Errorf("Check returned after %v, want 5s", d)
+		}
+	})
 }
 
 // A media type is matched in ASCII only: mime.ParseMediaType would lowercase the

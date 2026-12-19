@@ -195,7 +195,7 @@ func (c *Client) send(ctx context.Context, a *attempt) (Meta, Result) {
 		if readErr != nil {
 			read := c.fail(ctx, actx, t.path, readErr)
 			r.Verdict, r.Next = Decide(sent, a.call, End{Kind: EndTransport, Transient: read.transient})
-			err, r.Cause, r.RetryAfter = read.err, read.cause, read.retryAfter
+			err, r.Cause, r.RetryAfter = &bodyReadError{read.err}, read.cause, read.retryAfter
 		}
 		r.Err, r.CutJSON = err, cutJSON
 	case VerdictAbsent:
@@ -366,6 +366,18 @@ func (c *Client) markRecorded(t *tag) bool {
 	}
 	c.markHeaderless(t)
 	return true
+}
+
+// bodyReadError marks the failure to read the body of an answer the attempt accepted.
+type bodyReadError struct{ err error }
+
+func (e *bodyReadError) Error() string { return e.err.Error() }
+func (e *bodyReadError) Unwrap() error { return e.err }
+
+// IsBodyRead reports whether err holds the failure to read an accepted answer's body.
+func IsBodyRead(err error) bool {
+	_, ok := errors.AsType[*bodyReadError](err)
+	return ok
 }
 
 type failure struct {

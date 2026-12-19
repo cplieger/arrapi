@@ -65,5 +65,8 @@ func classify(err error) arrapi.CheckReason {
 			return arrapi.CheckServer
 		}
 	}
+	if transport.IsBodyRead(err) {
+		return arrapi.CheckServer
+	}
 	return arrapi.CheckURL
 }
