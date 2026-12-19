@@ -302,7 +302,8 @@ func TestEpisodeSetsAreTheRepos(t *testing.T) {
 		for i := range sets {
 			s := &sets[i]
 			sections := []string{codeSpan("src/a.cs") + ":\n\n" + diffBlock([]string{"- @x #12", "+ https://e.example"}, maxDiffLines)}
-			checkCIAccepts(t, []notice{changedNotice(s, []string{codeSpan("src/a.cs")}, sections, commitH), goneBranchNotice(s)})
+			checkCIAccepts(t, []notice{changedNotice(s, []string{codeSpan("src/a.cs")}, sections, commitH)})
+			checkCIAccepts(t, []notice{goneBranchNotice(s)})
 		}
 	})
 }
