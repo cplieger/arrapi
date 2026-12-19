@@ -8,32 +8,17 @@
 
 package episode
 
-import (
-	"strings"
-	"testing"
-)
+import "testing"
 
-// TestReadLongNames reads long names near MaxNameLen, read and near misses,
-// on both sets with the production match timeout and set budget: none may run
-// out of time. v5 reads each near miss as a season title (ParseSeasonTitle
-// keeps a bracket-free title).
+// TestReadLongNames reads maxLenNames on both sets with the production match
+// timeout and set budget: none may run out of time.
 func TestReadLongNames(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		v4, v5 Outcome
-	}{
-		{strings.Repeat("Show.Name.", 48) + "S01E05.720p", OutcomeRead, OutcomeRead},
-		{strings.Repeat("Show.Name.", 49) + "S01E", OutcomeNoReading, OutcomeRead},
-		{"[Grp] " + strings.Repeat("Show Name ", 48) + "- 05 [1080p]", OutcomeRead, OutcomeRead},
-		{"[Grp] " + strings.Repeat("Show Name ", 49) + "- 0", OutcomeNoReading, OutcomeRead},
-	} {
-		for set, want := range map[Set]Outcome{SetSonarrV4: tc.v4, SetSonarrV5: tc.v5} {
-			if got := Read(t.Context(), set, tc.name); got.Outcome != want {
-				t.Errorf("%v, %d bytes: outcome %v %v, want %v", set, len(tc.name), got.Outcome, got.Refusal, want)
+	for i, tc := range maxLenNames {
+		for _, set := range []Set{SetSonarrV4, SetSonarrV5} {
+			checkMaxLen(t, i, set, Read(t.Context(), set, tc.name))
+			if key, err := TitleKey(t.Context(), set, tc.name); err != nil || key == "" {
+				t.Errorf("%v row %d: TitleKey %q, %v", set, i, key, err)
 			}
-		}
-		if key, err := TitleKey(t.Context(), SetSonarrV5, tc.name); err != nil || key == "" {
-			t.Errorf("TitleKey, %d bytes: %q, %v", len(tc.name), key, err)
 		}
 	}
 }

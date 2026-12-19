@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -507,7 +508,7 @@ func sourceAnswers(srcs []releasename.Source) []string {
 func heightAnswers(name string, heights []releasename.Resolution) []string {
 	lower := strings.ToLower(spacedName(name))
 	for _, h := range heights {
-		if spells(lower, strconv.Itoa(int(h))+"p", false) {
+		if heightSpelled[h].MatchString(lower) {
 			return []string{"resolution " + strconv.Itoa(int(h))}
 		}
 	}
@@ -517,6 +518,16 @@ func heightAnswers(name string, heights []releasename.Resolution) []string {
 	}
 	return out
 }
+
+// heightSpelled matches each height with its p and no decimal digit beside
+// it, by the standard library, so the oracle shares no code with the reader.
+var heightSpelled = func() map[releasename.Resolution]*regexp.Regexp {
+	m := map[releasename.Resolution]*regexp.Regexp{}
+	for _, h := range allHeights {
+		m[h] = regexp.MustCompile(`(?:^|[^\p{Nd}])` + strconv.Itoa(int(h)) + `p(?:[^\p{Nd}]|$)`)
+	}
+	return m
+}()
 
 // formatsItsNames reports whether body assigns string.Format's result to a
 // variable (var X = string.Format) and passes X to the parser with no other

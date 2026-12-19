@@ -374,8 +374,6 @@ func (g *generator) spec(id string, spec *cfSpec) (genSpec, bool) {
 	return gs, true
 }
 
-// specKey names a specification by its format, kind and upstream position,
-// as testdata/upstream.json keys it.
 func specKey(id, kind string, i int) string { return id + " " + kind + " " + strconv.Itoa(i) }
 
 // shareLine reports how many unique upstream patterns import as published.

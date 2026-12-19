@@ -294,8 +294,6 @@ func (m *manifest) validateFormat(f *formatDecl, seen map[string]bool) error {
 	return nil
 }
 
-// checkRoles holds a codec family's file to one family spec and a policy
-// role for every other spec, and a streaming format's file to neither.
 func checkRoles(f *formatDecl, file *formatFile) error {
 	if f.Codec == "" {
 		if file.Family != "" || len(file.Policy) > 0 {

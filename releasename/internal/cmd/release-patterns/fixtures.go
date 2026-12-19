@@ -521,11 +521,10 @@ func objectArray(e []cslex.Token) ([]cslex.Token, bool) {
 	return inner, err == nil && r.pos == len(e)
 }
 
-// block moves past the { block at pos, returning the names it mentions:
-// dotted names rebuilt, and a member access after a call or an index kept
-// with its leading dot.
-// block refuses an assignment or a named argument inside parentheses: the
-// projection keeps no operators, so either would read as the variable passed.
+// block moves past the { block at pos and returns the names it mentions, a
+// member access after a call or an index with its leading dot. The
+// projection keeps no operators, so an assignment or a named argument inside
+// parentheses would read as the variable passed: both are refused.
 func (f *fixtureReader) block() ([]string, error) {
 	open := f.next()
 	var out []string
@@ -559,8 +558,6 @@ func (f *fixtureReader) block() ([]string, error) {
 	}
 }
 
-// writes reports whether toks[i] writes a variable: =, a compound
-// assignment (<<= and >>= included), ++ or --; ==, !=, <=, >= and => do not.
 func writes(toks []cslex.Token, i int) bool {
 	glued := func(a int) bool { return a >= 0 && a+1 < len(toks) && toks[a].End == toks[a+1].Start }
 	t := toks[i]
@@ -581,8 +578,6 @@ func writes(toks []cslex.Token, i int) bool {
 	return false
 }
 
-// namedArgument reports whether toks[i] is the colon of a named argument:
-// an identifier right after ( or , then a colon that is not ::.
 func namedArgument(toks []cslex.Token, i int) bool {
 	if !toks[i].Is(cslex.Punct, ":") || i < 2 || toks[i-1].Kind != cslex.Ident {
 		return false

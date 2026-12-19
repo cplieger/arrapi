@@ -9,7 +9,6 @@ import (
 	"errors"
 	"strings"
 	"testing"
-	"time"
 )
 
 // TestTitleKey pins each line's CleanSeriesTitle on series text: the percent
@@ -54,7 +53,7 @@ func TestTitleKeyOfReadings(t *testing.T) {
 }
 
 // TestTitleKeyRefusals: TitleKey refuses what Refuses and Read refuse, with
-// the reason, a done ctx, and a title its budget runs out on.
+// the reason, and a done ctx; TestBudget holds both to the set budget.
 func TestTitleKeyRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		name, title string
@@ -94,7 +93,7 @@ func TestTitleKeyRefusals(t *testing.T) {
 	}
 	during, stop := context.WithCancel(t.Context())
 	defer stop()
-	if _, err := titleKeyOf(during, &fakePort{onKey: stop}, "Show", setBudget); err == nil {
+	if _, err := titleKeyOf(during, &fakePort{work: stop}, "Show", setBudget); err == nil {
 		t.Error("a ctx done during the work gave a key")
 	} else if re, ok := errors.AsType[*RefusalError](err); !ok || re.Reason != ReasonCanceled {
 		t.Errorf("a ctx done during the work: %v, want a refusal for canceled", err)
@@ -103,12 +102,6 @@ func TestTitleKeyRefusals(t *testing.T) {
 		t.Error("a done ctx gave a key")
 	} else if re, ok := errors.AsType[*RefusalError](err); !ok || re.Reason != ReasonCanceled {
 		t.Errorf("a done ctx: %v, want a refusal for canceled", err)
-	}
-	for _, title := range []string{"Show", "2016"} { // "2016" returns before any regex
-		_, err := titleKeyOf(t.Context(), unbounded[SetSonarrV5], title, time.Nanosecond)
-		if re, ok := errors.AsType[*RefusalError](err); !ok || re.Reason != ReasonBudget {
-			t.Errorf("%q, a budget that runs out at once: %v, want a refusal for budget", title, err)
-		}
 	}
 }
 
@@ -120,22 +113,32 @@ func TestRemoveDiacritics(t *testing.T) {
 	}
 }
 
-// fakePort records whether a call compiled its rules and runs onKey inside
-// the title key work.
+func isRefusal(err error, want ReadReason) bool {
+	re, ok := errors.AsType[*RefusalError](err)
+	return ok && re.Reason == want
+}
+
+// fakePort records whether a call compiled its rules and runs work inside
+// a read or a title key, with no engine call.
 type fakePort struct {
-	onKey   func()
+	work    func()
 	readied bool
 }
 
 func (*fakePort) commit() string { return "" }
 func (p *fakePort) ready()       { p.readied = true }
-func (*fakePort) read(*clock, string) (SetReading, error) {
-	return SetReading{}, nil
+func (p *fakePort) read(*clock, string) (SetReading, error) {
+	p.run()
+	return SetReading{Outcome: OutcomeRead}, nil
 }
 
 func (p *fakePort) titleKey(*clock, string) (string, error) {
-	if p.onKey != nil {
-		p.onKey()
-	}
+	p.run()
 	return "key", nil
+}
+
+func (p *fakePort) run() {
+	if p.work != nil {
+		p.work()
+	}
 }

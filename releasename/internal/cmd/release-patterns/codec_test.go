@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"maps"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -56,30 +57,40 @@ func codecFile(f *fixture) map[string]any {
 	return codecRow(f)["files"].(map[string]any)["sonarr"].(map[string]any)
 }
 
-// TestGenerateCodecFamily: a codec row emits its family spec alone, with its
-// Codec; its policy spec is checked, not read, so a Source member no Source
-// stands for imports there.
+func emittedFamily(t *testing.T, f *fixture) {
+	t.Helper()
+	var rows []tableRow
+	for _, r := range readTable(t, rootPath(f.root, generated), "formatTable") {
+		if r.id == "codec/wide" {
+			rows = append(rows, r)
+		}
+	}
+	if len(rows) != 1 {
+		t.Fatalf("%d codec/wide rows, want 1", len(rows))
+	}
+	if r := rows[0].fields; r["Codec"] != "releasename.CodecWide" || r["Label"] != "" {
+		t.Errorf("codec/wide row: Codec %q, Label %q; want releasename.CodecWide and none", r["Codec"], r["Label"])
+	}
+	specs := readList(t, rows[0].fields["Specs"])
+	if len(specs) != 1 {
+		t.Fatalf("codec/wide row: %d specs, want the family's alone", len(specs))
+	}
+	kind, _ := strconv.Unquote(specs[0].fields["Kind"])
+	pattern, _ := strconv.Unquote(specs[0].fields["Pattern"])
+	if kind != "title" || pattern != `\bwide265\b` {
+		t.Errorf("codec/wide spec: Kind %q, Pattern %q; want title %s", kind, pattern, `\bwide265\b`)
+	}
+}
+
+// TestGenerateCodecFamily: the policy spec is checked, not read, so a Source
+// member no Source stands for imports there.
 func TestGenerateCodecFamily(t *testing.T) {
 	f := codecFixture(t)
 	f.write(t)
 	if code, stderr := f.generate(t); code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
-	b, err := os.ReadFile(rootPath(f.root, generated))
-	if err != nil {
-		t.Fatal(err)
-	}
-	gen := string(b)
-	row := gen[strings.Index(gen, `{ID: "codec/wide"`):]
-	row = row[:strings.Index(row, "}},")]
-	for _, want := range []string{"Codec: releasename.CodecWide", `Pattern: "\\bwide265\\b"`} {
-		if !strings.Contains(row, want) && !strings.Contains(row, strings.ReplaceAll(want, `"\\bwide265\\b"`, "`\\bwide265\\b`")) {
-			t.Errorf("codec row %q lacks %s", row, want)
-		}
-	}
-	if strings.Contains(row, "Not Raw") || strings.Contains(row, "Label:") {
-		t.Errorf("codec row %q holds its policy spec or a label", row)
-	}
+	emittedFamily(t, f)
 }
 
 // TestGenerateCodecFamilyAfterItsPolicy: with the policy spec first, the one
@@ -108,19 +119,9 @@ func TestGenerateCodecFamilyAfterItsPolicy(t *testing.T) {
 	if _, ok := recorded["codec/wide episode 1"]; ok {
 		t.Error("upstream.json records a second spec of the codec row")
 	}
-	gen, err := os.ReadFile(rootPath(f.root, generated))
-	if err != nil {
-		t.Fatal(err)
-	}
-	row := string(gen[strings.Index(string(gen), `{ID: "codec/wide"`):])
-	row = row[:strings.Index(row, "}},")]
-	if strings.Count(row, "{Kind:") != 1 || !strings.Contains(row, "wide265") {
-		t.Errorf("codec row %q: want exactly the family spec", row)
-	}
+	emittedFamily(t, f)
 }
 
-// TestGenerateRefusesCodecRows: each wrong codec row or Source condition is
-// refused, and nothing is written.
 func TestGenerateRefusesCodecRows(t *testing.T) {
 	spec := func(f *fixture, old, new string) {
 		f.files[trashRepo+"/"+codecPath] = strings.Replace(fixtureCodecCF, old, new, 1)
