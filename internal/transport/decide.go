@@ -24,9 +24,9 @@ type End struct {
 	Header    http.Header // EndAnswer: the answer's header
 	Kind      endKind
 	Code      int  // EndAnswer: the answer's status
-	Transient bool // EndTransport: httpclient.IsTransient of the error as fail reads it, marked when its own bound expired
+	Transient bool // EndTransport: fail's transient verdict on the attempt's error; false for a refused redirect
 	HopFailed bool // EndTransport: a header-less 301, 302, 303, 307 or 308 whose hop failed marked the detection stale; never set for an unanchored probe
-	Unsent    bool // EndNotSent, EndTransport: no request byte of the attempt was written
+	Unsent    bool // EndNotSent, EndTransport: true proves no request byte of the attempt was written
 }
 
 // endKind is the kind of an attempt's terminal outcome. Callers name its values,
@@ -67,22 +67,22 @@ const (
 )
 
 // Result is one attempt's outcome. Err is the public error: nil on Accept and Absent,
-// except an accepted body over its cap or one that does not decode. Sent is what the
-// call's retry budget charges, and is no proof that a request byte was written:
-// End.Unsent is that proof. Status, RetryAfter, Cause and CutJSON are read from the
-// answer as sent or from the error as fail reads it, before any presentation: arrapi
-// decides on them, never on Err.
+// except an accepted body over its cap or one that does not decode; a body that fails
+// to read ends as VerdictTransport. Sent is what the call's retry budget charges, and
+// is no proof that a request byte was written: End.Unsent is that proof. Status,
+// RetryAfter, Cause and CutJSON are facts Err's presentation can drop; each field says
+// where it comes from.
 type Result struct {
 	Err        error
 	Path       string        // the attempt's path as its errors carry it
 	SelfMark   uint64        // the epoch the attempt's own header-less answer stored at its admitted epoch; 0 otherwise
 	Status     int           // the status of the failure answer the attempt ended on, the one inside a version change included; 0 otherwise
-	RetryAfter time.Duration // the wait the attempt asked for, clamped to [0, httpclient.RetryAfterCap]: a failure answer's Retry-After, or a transport, body-read or redirect-refusal error's RetryAfterHint; 0 when none
+	RetryAfter time.Duration // the wait the attempt asked for, clamped to [0, httpclient.RetryAfterCap]: a failure answer's Retry-After, or the RetryAfterHint of a transport, body-read or redirect-refusal error reduced by httpclient.LogSafeError; 0 when none
 	Verdict    Verdict
 	Next       Next
-	Cause      httpclient.Cause // httpclient.CauseOf of the attempt's transport or body-read error; CauseUnknown otherwise
+	Cause      httpclient.Cause // httpclient.CauseOf as fail, or endAttempt's redirect-refusal arm, reads the attempt's error; CauseUnknown otherwise
 	Sent       bool             // the call's retry budget charges this attempt; false when arrapi refused it before, or could not build its request
-	CutJSON    bool             // an accepted answer whose media type, as sent, is JSON and whose JSON, as sent, does not parse
+	CutJSON    bool             // readInto's verdict: an accepted answer read whole within its cap, whose media type as sent is JSON and whose JSON does not parse
 }
 
 // Decide judges how one attempt ended, as transport selected it (an answer net/http

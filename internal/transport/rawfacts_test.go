@@ -16,8 +16,6 @@ import (
 	"github.com/cplieger/go/masked"
 )
 
-// keyedErr is a caller transport's error whose text renders the key it was handed, so
-// the public error keeps none of its facts: they must be read before presentation.
 type keyedErr struct {
 	key     string
 	timeout bool
@@ -67,23 +65,20 @@ func rawFactsClient(t *testing.T, fail error, body bool, cfg transport.Config) (
 	return c, d
 }
 
-// TestFailureFactsReadTheRawError pins that a Do or body-read failure's retry verdict,
-// wait and cause are read from the error as the attempt met it: the public error of an
-// error rendering the key is a redacted copy that keeps none of them.
-func TestFailureFactsReadTheRawError(t *testing.T) {
+func TestFailureFactsSurviveKeyRedaction(t *testing.T) {
 	for name, tc := range map[string]struct {
 		err        error
 		next       transport.Next
 		retryAfter time.Duration
 		cause      httpclient.Cause
 	}{
-		"a transient error":      {&keyedTransient{keyedErr{key: testKeyText}}, transport.NextRetry, 0, httpclient.CauseUnknown},
-		"a terminal error":       {&keyedErr{key: testKeyText}, transport.NextDone, 0, httpclient.CauseUnknown},
-		"a hint":                 {&keyedTransient{keyedErr{key: testKeyText, hint: 5 * time.Second}}, transport.NextRetry, 5 * time.Second, httpclient.CauseUnknown},
-		"a hint above the cap":   {&keyedTransient{keyedErr{key: testKeyText, hint: 2 * httpclient.RetryAfterCap}}, transport.NextRetry, httpclient.RetryAfterCap, httpclient.CauseUnknown},
-		"a negative hint":        {&keyedTransient{keyedErr{key: testKeyText, hint: -time.Second}}, transport.NextRetry, 0, httpclient.CauseUnknown},
-		"a cause the copy loses": {&keyedErr{key: testKeyText, timeout: true}, transport.NextRetry, 0, httpclient.CauseTimeout},
-		"a wrapped timeout":      {fmt.Errorf("proxy hop: %w", &keyedErr{key: "other", timeout: true}), transport.NextRetry, 0, httpclient.CauseTimeout},
+		"a transient error":     {&keyedTransient{keyedErr{key: testKeyText}}, transport.NextRetry, 0, httpclient.CauseUnknown},
+		"a terminal error":      {&keyedErr{key: testKeyText}, transport.NextDone, 0, httpclient.CauseUnknown},
+		"a hint":                {&keyedTransient{keyedErr{key: testKeyText, hint: 5 * time.Second}}, transport.NextRetry, 5 * time.Second, httpclient.CauseUnknown},
+		"a hint above the cap":  {&keyedTransient{keyedErr{key: testKeyText, hint: 2 * httpclient.RetryAfterCap}}, transport.NextRetry, httpclient.RetryAfterCap, httpclient.CauseUnknown},
+		"a negative hint":       {&keyedTransient{keyedErr{key: testKeyText, hint: -time.Second}}, transport.NextRetry, 0, httpclient.CauseUnknown},
+		"a key-bearing timeout": {&keyedErr{key: testKeyText, timeout: true}, transport.NextRetry, 0, httpclient.CauseTimeout},
+		"a wrapped timeout":     {fmt.Errorf("proxy hop: %w", &keyedErr{key: "other", timeout: true}), transport.NextRetry, 0, httpclient.CauseTimeout},
 	} {
 		for _, body := range []bool{false, true} {
 			t.Run(name+map[bool]string{false: " on Do", true: " on the body read"}[body], func(t *testing.T) {

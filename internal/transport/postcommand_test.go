@@ -141,7 +141,7 @@ func TestPostCommandOtherVerdictsLogNothing(t *testing.T) {
 	}
 }
 
-func TestPostDiscardsTheAnswerUnread(t *testing.T) {
+func TestPostAcceptsAnInvalidAnswerWithoutWarning(t *testing.T) {
 	rec := &records{}
 	f := newFake(t, nil)
 	c := newClient(t, f.srv.URL, transport.Config{Logger: slog.New(rec)})

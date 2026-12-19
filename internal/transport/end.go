@@ -127,7 +127,7 @@ func (c *Client) PostCommand(ctx context.Context, d *Detection, path string, bod
 	return answer.ID, r
 }
 
-// post sends a command; answer nil discards the accepted answer unread.
+// post sends a command; answer nil discards the accepted answer without decoding it.
 func (c *Client) post(ctx context.Context, d *Detection, path string, body any, answer *CommandAnswer, grab bool) Result {
 	data, err := json.Marshal(body)
 	if err != nil {
@@ -368,8 +368,6 @@ func (c *Client) markRecorded(t *tag) bool {
 	return true
 }
 
-// failure is a transport or body-read error as it leaves transport, made safe, and
-// the facts fail read from it.
 type failure struct {
 	err        error
 	retryAfter time.Duration
@@ -377,12 +375,13 @@ type failure struct {
 	transient  bool
 }
 
-// fail reads the facts of raw, a Do or body-read error, then makes it safe. It
-// classifies httpclient.LogSafeError(raw), since a *url.Error can hide a timeout
-// behind a wrapper with no Timeout method; a fact only a wrapper LogSafeError drops
-// carries is lost. The classified and the returned error get the same per-attempt
-// timeout mark, which httpclient cannot infer from the caller's own deadline; once the
-// caller's context has ended no error is transient.
+// fail reads the facts of raw, a Do or body-read error, from
+// httpclient.LogSafeError(raw), then makes raw safe. (*url.Error).Timeout reads only
+// its direct cause, so it misses a timeout under a wrapper
+// (https://pkg.go.dev/net/url#Error.Timeout); the reduction replaces the *url.Error
+// and can drop the wrappers above it, with any fact only they carry. When only the
+// attempt's context has ended, the classified and the returned error both get the
+// per-attempt timeout mark; once the caller's context has ended no error is transient.
 func (c *Client) fail(ctx, actx context.Context, path string, raw error) failure {
 	mark := func(err error) error { return err }
 	if actx.Err() != nil && ctx.Err() == nil {

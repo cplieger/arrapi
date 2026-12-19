@@ -287,10 +287,7 @@ func answeredCommand(t *testing.T, f *fake, h http.HandlerFunc) transport.Result
 	return c.Post(t.Context(), det, cmdPath, commandBody)
 }
 
-// TestReadsKeepTheirCauseUnwrapped pins that the command verdicts are command-scoped:
-// a read, a by-id read and an interactive search carry the same failure with neither
-// sentinel, since a GET's repeat is safe.
-func TestReadsKeepTheirCauseUnwrapped(t *testing.T) {
+func TestReadsCarryNoCommandSentinel(t *testing.T) {
 	sends := map[string]func(*transport.Client, *transport.Detection) transport.Result{
 		"a read": func(c *transport.Client, d *transport.Detection) transport.Result {
 			var out []any

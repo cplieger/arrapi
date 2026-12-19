@@ -90,9 +90,7 @@ func TestRedirectToKeyBearingHostRedacted(t *testing.T) {
 	}
 }
 
-// TestCallerPolicyRefusalToKeyBearingHostRedacted: a WithHTTPClient client under httpclient's
-// own policy gets the same typed, redacted refusal as the default client.
-func TestCallerPolicyRefusalToKeyBearingHostRedacted(t *testing.T) {
+func TestWithHTTPClientRedactsRefusedCrossOriginTarget(t *testing.T) {
 	other := newFake(t, reply(200, v4, `[]`))
 	target := strings.Replace(other.srv.URL, "127.0.0.1", testKeyText+".localhost", 1)
 	f := newFake(t, nil)
@@ -418,7 +416,7 @@ func TestCallerPolicyClearingAURLIsRefused(t *testing.T) {
 	}
 }
 
-func TestCallerHTTPClientRefusalComesBackAsIs(t *testing.T) {
+func TestCallerHTTPClientRefusalRemainsReachable(t *testing.T) {
 	f := newFake(t, nil)
 	own := httpclient.RedirectPolicy(httpclient.WithSameOrigin(true), httpclient.WithSchemes("https"))
 	var returned atomic.Pointer[httpclient.RedirectRefusedError]
@@ -438,8 +436,8 @@ func TestCallerHTTPClientRefusalComesBackAsIs(t *testing.T) {
 	var out any
 	res := c.GetJSON(t.Context(), d, "/api/v3/series", transport.MaxListBytes, &out)
 	refused, ok := errors.AsType[*httpclient.RedirectRefusedError](res.Err)
-	if !ok || refused != returned.Load() || refused.Reason != httpclient.RedirectScheme {
-		t.Fatalf("Err = %v, want the very *httpclient.RedirectRefusedError the caller returned (%v)", res.Err, httpclient.RedirectScheme)
+	if !ok || refused.Reason != httpclient.RedirectScheme || !errors.Is(res.Err, returned.Load()) {
+		t.Fatalf("Err = %v, want the *httpclient.RedirectRefusedError the caller returned (%v)", res.Err, httpclient.RedirectScheme)
 	}
 	if _, ok := errors.AsType[*arrapi.RedirectRefusedError](res.Err); ok {
 		t.Errorf("Err = %v, want no arrapi refusal for a hop the caller refused", res.Err)

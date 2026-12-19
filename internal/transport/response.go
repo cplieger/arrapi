@@ -121,8 +121,9 @@ type ErrorDoc struct {
 	Title   json.RawMessage `json:"title"`
 }
 
-// rawMessage is the server's one-line message from the raw, uncut error text: its
-// message, else its title, unpresented; "" when neither holds text.
+// rawMessage is the server's message in raw, the error text as read: its message,
+// else its title, decoded from its JSON string, so it can span lines; "" when raw
+// does not decode or neither holds non-blank text.
 func rawMessage(raw string) string {
 	var doc ErrorDoc
 	if json.Unmarshal([]byte(raw), &doc) != nil {
@@ -140,7 +141,8 @@ func rawMessage(raw string) string {
 // readInto reads at most a.limit bytes of the accepted answer resp and decodes it into
 // a.out. An over-cap body is rejected, never decoded cut. A failed read is returned as
 // the raw error for the caller to judge as a transport outcome. cutJSON is the verdict
-// on the answer as sent: a JSON media type and JSON that does not parse.
+// on the answer as sent: read whole within its cap, with a JSON media type, it does
+// not parse (a *json.SyntaxError).
 func (c *Client) readInto(a *attempt, resp *http.Response) (cutJSON bool, readErr, err error) {
 	if a.media != "" {
 		readErr, err = c.readFile(a, resp)
@@ -348,7 +350,7 @@ func ASCIIEqualFold(a, b string) bool {
 // key, an UnmarshalJSON method anything), and a server can echo the key there. A
 // *json.SyntaxError keeps its text, which quotes at most one escaped character or
 // escape sequence; an UnmarshalTypeError is rebuilt from the kind word, declared names
-// and answerType; no other error has a form without the value. Both lose Offset: the
+// and answerType; any other cause is dropped. Both lose Offset: the
 // answer's bytes choose where decoding stops, and a field type can set any integer.
 func newDecodeError(out reflect.Type, err error) decodeFault {
 	if se, ok := errors.AsType[*json.SyntaxError](err); ok {

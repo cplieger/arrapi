@@ -91,8 +91,8 @@ func randomKey(r *rand.Rand, alphabet string) string {
 // kind, that a decode error's text does not depend on the value the server sent:
 // it holds no 8-byte window of the key, equals the text of the same slot holding
 // another value, and wraps at most the decoder's error with its server values
-// removed: a *json.SyntaxError as it came, a rebuilt *json.UnmarshalTypeError, or
-// nothing. A key opening with four digits parses as a year, which time.ParseError
+// removed: a copy of the *json.SyntaxError with Offset 0, a rebuilt
+// *json.UnmarshalTypeError, or nothing. A key opening with four digits parses as a year, which time.ParseError
 // then follows with the rest of the key.
 func TestDecodeErrorCarriesNoServerText(t *testing.T) {
 	const hex = "0123456789abcdef"
@@ -163,9 +163,9 @@ func TestDecodeErrorSyntax(t *testing.T) {
 	}
 }
 
-// TestDecodeErrorFieldOnlyFromTheType pins that a field path keeps only JSON names
-// out's type declares, never a Go name, an unexported field's name or a segment the
-// input chose.
+// TestDecodeErrorFieldOnlyFromTheType pins that a field path keeps only names out's
+// type declares (declaredNames), never the Go name of a tagged field that is not
+// embedded or an unexported field's name: an index or empty segment is dropped, any other segment drops the path.
 func TestDecodeErrorFieldOnlyFromTheType(t *testing.T) {
 	names := declaredNames(reflect.TypeFor[[]decodeProbe]())
 	for field, want := range map[string]string{
@@ -191,8 +191,9 @@ type decodeKeyed struct {
 }
 
 // TestDecodeErrorFieldThroughTheDecoder pins the field path the toolchain's decoder
-// really reports: it carries list indices and map keys, an empty key included, and a
-// key the type does not declare drops the path, from the sentence and from Err. Err's
+// really reports: it carries list indices and map keys, an empty key included; an
+// index or a numeric or empty key is dropped, and any other key the type does not
+// declare drops the whole path, from the sentence and from Err. Err's
 // Struct is the root type's name, "" for a list (encoding/json v2_inject.go).
 func TestDecodeErrorFieldThroughTheDecoder(t *testing.T) {
 	c := internalClient(t, "unrelated-client-key")

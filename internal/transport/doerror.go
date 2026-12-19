@@ -15,11 +15,11 @@ import (
 
 const maxOriginBytes = 255
 
-// safeDoError is the only way a transport or body-read error leaves transport; the
-// send check's refusal is arrapi's own error and needs none of this.
-// net/http's *url.Error renders the request URL, which after a redirect is a Location
-// a server chose and can carry the key; it is replaced by transport's own text, which
-// leaves through leaving.
+// safeDoError is how a Do or body-read error leaves transport; the send check's
+// refusal is arrapi's own error and needs none of this. It reduces err with
+// httpclient.LogSafeError first: net/http's *url.Error renders the request URL, which
+// after a redirect is a Location a server chose and can carry the key, so transport's
+// own text with the request path replaces it and leaves through leaving.
 func (c *Client) safeDoError(path string, err error) error {
 	cause := httpclient.LogSafeError(err)
 	var safe error
@@ -66,9 +66,9 @@ func (e *redactedError) Unwrap() []error { return e.kept }
 // keyFree appends to kept each largest subtree of err that renders no key, a copy of a
 // *arrapi.RedirectRefusedError with Path, Origin and URL redacted, a
 // *httpclient.ProxyConnectError whose dial cause renders no key, and each leaf that
-// renders the key behind keyedLeafError, so a key that is a word of fixed wording
-// ("refused", "transport", "proxy") cuts neither errors.Is nor httpclient's transient
-// verdict.
+// renders the key behind keyedLeafError, which forwards the leaf's errors.Is, so a key
+// that is a word of fixed wording ("refused", "transport", "proxy") keeps those
+// matches; a key-rendering wrapper's own Is method is not kept.
 func (c *Client) keyFree(err error, kept []error) []error {
 	if err == nil {
 		return kept
@@ -145,8 +145,9 @@ func (e *oneLineError) Error() string {
 }
 func (e *oneLineError) Unwrap() error { return e.err }
 
-// treeRendersKey walks both Unwrap forms, as errors.Is and errors.As do, so a key
-// below a branch whose parent renders it not is still found.
+// treeRendersKey checks Error and %+v of err and of every error below it, through both
+// Unwrap forms as errors.Is walks them and into a proxy error's dial cause, which only
+// As reaches, so a key below a parent that renders none is still found.
 func (c *Client) treeRendersKey(err error) bool {
 	if err == nil {
 		return false

@@ -135,10 +135,7 @@ func (hintedKeyErr) Error() string                   { return "upstream refused 
 func (hintedKeyErr) IsTransient() bool               { return true }
 func (e hintedKeyErr) RetryAfterHint() time.Duration { return e.wait }
 
-// TestObserverReadsTheRawFailure pins, through a public read, that a transport error
-// rendering the key is still retried after the wait it asked for, and that the
-// observer reports that wait, no status and the redacted error.
-func TestObserverReadsTheRawFailure(t *testing.T) {
+func TestObserverReportsRetryHintForKeyBearingTransportError(t *testing.T) {
 	const wait = 50 * time.Millisecond
 	f := newFake().sonarr4(v4)
 	f.on(v4Series, func(http.ResponseWriter, *http.Request) error { return hintedKeyErr{wait} }, ans(200, v4, v4SeriesList))
@@ -335,14 +332,11 @@ func TestObserverSentOnceCallsReportOneAttempt(t *testing.T) {
 	}
 }
 
-// TestObserverNeverRendersTheURLOrTheKey pins that no record reaches the observer
-// holding the request URL, which net/http's *url.Error carries, or the API key, which
-// a server can echo in an error body.
-func TestObserverNeverRendersTheURLOrTheKey(t *testing.T) {
+func TestObserverErrorsOmitFailedDialHostAndRedactEchoedKey(t *testing.T) {
 	tests := []struct {
 		name  string
 		step  step
-		carry string // the text the raw failure would render
+		carry string
 	}{
 		{name: "a failed dial renders no URL", step: dialFails, carry: "sonarr.test"},
 		{
@@ -373,17 +367,19 @@ func TestObserverNeverRendersTheURLOrTheKey(t *testing.T) {
 					t.Errorf("outcome error = %q, want no %q", o.Err, tc.carry)
 				}
 			}
-			if o := w.lastOutcome(t); o.Err == nil {
-				t.Error("the read's outcome carries no error")
+			last, o := w.attempts[len(w.attempts)-1], w.lastOutcome(t)
+			if last.Err == nil || o.Err == nil {
+				t.Fatalf("the read's last attempt and outcome carry %v and %v, want its failure", last.Err, o.Err)
+			}
+			for _, e := range []error{last.Err, o.Err} {
+				if se, ok := errors.AsType[*arrapi.StatusError](e); ok && (strings.Contains(se.Message, tc.carry) || strings.Contains(se.Body, tc.carry)) {
+					t.Errorf("a record's StatusError holds %q: Message %q, Body %q", tc.carry, se.Message, se.Body)
+				}
 			}
 		})
 	}
 }
 
-// TestObserverReadsTheCommandVerdict pins that a command's verdict reaches an
-// observer's records: httpclient.LogSafeError keeps every branch of the join, so the
-// last Attempt.Err and the Outcome.Err both answer errors.Is, while Attempt.Cause
-// still names the refused connection. No record field carries it.
 func TestObserverReadsTheCommandVerdict(t *testing.T) {
 	f := newFake().sonarr4(v4)
 	w := &watcher{}
@@ -403,7 +399,7 @@ func TestObserverReadsTheCommandVerdict(t *testing.T) {
 		t.Errorf("Attempt.Err = %v, want ErrCommandNotSent", last.Err)
 	}
 	if last.Cause != httpclient.CauseRefused {
-		t.Errorf("Attempt.Cause = %v, want CauseRefused, which the join keeps reachable", last.Cause)
+		t.Errorf("Attempt.Cause = %v, want CauseRefused", last.Cause)
 	}
 	if o := w.lastOutcome(t); !errors.Is(o.Err, arrapi.ErrCommandNotSent) {
 		t.Errorf("Outcome.Err = %v, want ErrCommandNotSent", o.Err)
