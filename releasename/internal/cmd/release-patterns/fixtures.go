@@ -613,7 +613,7 @@ func (f *fixtureReader) attribute(a *attrs, param bool) error {
 	switch {
 	case nunit == testCase || nunit == testCaseSource:
 		a.marks = append(a.marks, t)
-		return f.nunitAttribute(a, t, nunit, split(inner), param)
+		return nunitAttribute(a, t, nunit, split(inner), param)
 	case !param && slices.Contains(methodProducers, base), param && slices.Contains(paramProducers, base):
 		return fail(t, "an attribute that makes test cases the reader cannot see")
 	case len(inner) > 0 && slices.Contains(modeled, nunit): // TestFixture's run it once per argument set
@@ -650,7 +650,7 @@ func (f *fixtureReader) attributeName() (first, last cslex.Token, nunit string, 
 	return first, last, nunit, nil
 }
 
-func (f *fixtureReader) nunitAttribute(a *attrs, t cslex.Token, nunit string, args [][]cslex.Token, param bool) error {
+func nunitAttribute(a *attrs, t cslex.Token, nunit string, args [][]cslex.Token, param bool) error {
 	switch {
 	case param:
 		return fail(t, "a test case attribute on a parameter is not read")
