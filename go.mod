@@ -11,6 +11,6 @@ require (
 )
 
 require (
-	github.com/cplieger/go/filesafe v1.3.0-dev.8 // indirect
+	github.com/cplieger/go/filesafe v1.3.0-dev.14 // indirect
 	golang.org/x/net v0.65.0 // indirect
 )
