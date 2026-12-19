@@ -141,6 +141,8 @@ func TestExtractSymbolRefusesWhatItDoesNotRead(t *testing.T) {
 		{"two variables in one field", "regex", `static readonly Regex L, Other = new(@"x");`, "line 1: declared in a form that is not read"},
 		{"a later variable with no initializer beside a nested helper's field", "regex", "static Regex Other = new(@\"a\"), L;\nclass Helper { static readonly Regex L = new(@\"y\"); }", "line 2: declared more than once"},
 		{"a later variable after an initializer block beside a nested helper's field", "regex", "static Regex[] Other = new[] { new Regex(@\"a\") }, L = new(@\"x\");\nclass Helper { static readonly Regex L = new(@\"y\"); }", "line 2: declared more than once"},
+		{"a later variable after a lambda beside a nested helper's field", "regex", "static Func<Regex> Other = () => new Regex(@\"a\"), L;\nclass Helper { static readonly Regex L = new(@\"y\"); }", "line 2: declared more than once"},
+		{"a comparison before a sibling variable", "regex", `static readonly Regex L = new(Limit < 8 ? "x" : "y"), Helper = new(@"z");`, "line 1: declared in a form that is not read"},
 		{"a global unsafe using alias", "regex", "global using unsafe RegexOptions = Other.Options;\nstatic readonly Regex L = new(@\"x\", RegexOptions.IgnoreCase);", "line 1: a using alias of a name the reader interprets"},
 		{"a global using alias", "regex", "global using RegexOptions = Other.Options;\nstatic readonly Regex L = new(@\"x\", RegexOptions.IgnoreCase);", "line 1: a using alias of a name the reader interprets"},
 		{"a property with an expression body", "regex", `static Regex L => new(@"x");`, "line 1: declared in a form that is not read"},
@@ -240,6 +242,12 @@ func TestExtractSymbolReads(t *testing.T) {
 	}
 	t.Run("a method whose return type is qualified through record keeps its body closed", func(t *testing.T) {
 		s, err := extractSymbol([]byte("static readonly Regex L = new(@\"x\");\nstatic record.Result M() { Regex L = new(@\"y\"); return null; }"), "L", "regex")
+		if err != nil || s.pattern != "x" {
+			t.Errorf("got %+v, %v", s, err)
+		}
+	})
+	t.Run("a generic argument in another field's initializer is no declaration", func(t *testing.T) {
+		s, err := extractSymbol([]byte("static object Other = new Dictionary<string, L>();\nstatic readonly Regex L = new(@\"x\");"), "L", "regex")
 		if err != nil || s.pattern != "x" {
 			t.Errorf("got %+v, %v", s, err)
 		}

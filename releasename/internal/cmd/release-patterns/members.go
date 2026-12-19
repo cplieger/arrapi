@@ -261,10 +261,11 @@ func mentions(text []cslex.Token, symbol string) []int {
 	return out
 }
 
-// declarator reports whether text[i], after the first = at eq, follows a
-// comma at depth 0: another variable of the declaration.
+// declarator reports whether text[i], after the first = at eq, is another
+// variable of the declaration: after a comma at depth 0 of brackets, and
+// before an =, a comma or the terminator.
 func declarator(text []cslex.Token, eq, i int) bool {
-	if !text[i-1].Is(cslex.Punct, ",") {
+	if !text[i-1].Is(cslex.Punct, ",") || i+1 < len(text) && !assignment(text[i+1:]) && !text[i+1].Is(cslex.Punct, ",") {
 		return false
 	}
 	depth := 0
@@ -280,10 +281,12 @@ func declarator(text []cslex.Token, eq, i int) bool {
 }
 
 // single reports whether a member's text declares one variable: no comma at
-// depth 0 of brackets and angle brackets.
+// depth 0 of brackets and angle brackets before its first =, and no other
+// variable after it.
 func single(text []cslex.Token) bool {
+	eq := assignAt(text)
 	depth := 0
-	for _, t := range text {
+	for _, t := range text[:eq] {
 		switch {
 		case opener(t) || t.Is(cslex.Punct, "<"):
 			depth++
@@ -293,19 +296,22 @@ func single(text []cslex.Token) bool {
 			return false
 		}
 	}
+	for i := eq + 1; i < len(text); i++ {
+		if text[i].Kind == cslex.Ident && declarator(text, eq, i) {
+			return false
+		}
+	}
 	return true
 }
 
-// memberText is a member's tokens from its head to its terminator: through
-// an initializer's block to the ; after it.
+// memberText is a member's tokens from its head to its terminator: a field
+// initializer's runs through its blocks and lambdas to its ;.
 func (r *tokReader) memberText(m csMember) []cslex.Token {
 	end := m.end
-	if r.toks[min(end, len(r.toks)-1)].Is(cslex.Punct, "{") && assigns(r.toks[m.head:m.end]) {
-		s := &tokReader{toks: r.toks, pos: end + 1}
-		if _, err := s.until("}"); err == nil {
-			if _, err := s.until(";"); err == nil {
-				end = s.pos - 1
-			}
+	if end < len(r.toks) && !r.toks[end].Is(cslex.Punct, ";") && assigns(r.toks[m.head:m.end]) {
+		s := &tokReader{toks: r.toks, pos: end}
+		if _, err := s.until(";"); err == nil {
+			end = s.pos - 1
 		}
 	}
 	return r.toks[m.head:end]
