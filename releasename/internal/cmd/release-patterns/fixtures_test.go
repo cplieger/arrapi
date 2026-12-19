@@ -10,7 +10,6 @@ import (
 func TestExtractFixture(t *testing.T) {
 	const src = `using FluentAssertions;
 using NUnit.Framework;
-using NzbDrone.Core.Parser;
 
 public class F
 {
@@ -30,6 +29,12 @@ public class F
     {
         Parser.Other();
     }
+}
+
+static class Parser
+{
+    public static string ParseReleaseGroup(string title) => title;
+    public static void Other() { }
 }`
 	methods, err := extractFixture([]byte(src))
 	if err != nil {
@@ -81,10 +86,10 @@ func rows(t *testing.T, m fixtureMethod) []string {
 func TestExtractFixtureMembers(t *testing.T) {
 	const src = `namespace Arr.Test;
 
-using NUnit.Framework;
+using NUnit.Framework; using FluentAssertions;
 
 [TestFixture]
-public class F : CoreTest<Parser>
+public class F
 {
     private static readonly int[] Unused = { 1, 2 };
 
@@ -111,6 +116,15 @@ public class F : CoreTest<Parser>
         [TestCase("g")]
         public static void third(string title) => throw null;
     }
+}
+
+public enum Quality { Bluray720p }
+
+static class Parser
+{
+    public static object Parse(string title) => title;
+    public static void Other() { }
+    public static void Third(string title) { }
 }
 `
 	_, err := extractFixture([]byte(src))
@@ -145,10 +159,12 @@ public class F : CoreTest<Parser>
 
 // TestExtractFixtureSources: a TestCaseSource names a static object[] field
 // of its method's type whose elements are new object[] rows, each argument a
-// string literal for a string parameter or Type.Member for a parameter of
-// that type; the rows join the method's own, and two methods may share one.
+// string literal for a string parameter or Type.Member for a parameter of an
+// upstream value type; the rows join the method's own, and two methods may
+// share one.
 func TestExtractFixtureSources(t *testing.T) {
 	const src = `using NUnit.Framework;
+using NzbDrone.Core.Qualities;
 
 [TestFixture]
 [Parallelizable]
@@ -187,7 +203,7 @@ public class F
     [TestCaseSource(nameof(Defaults))]
     public void defaults(string title, Quality quality, Modifier modifier = Modifier.REMUX) { Parse(title); }
 
-    [TestCase("x", "y")]
+    [global::NUnit.Framework.TestCase("x", "y")]
     [TestCaseSource(nameof(Names))]
     public void names(string title, string expected) { Parse(title); }
 
@@ -285,6 +301,7 @@ func TestExtractFixtureRefuses(t *testing.T) {
 		{"a test case method that returns a value", method(`[TestCase("a")]`, "public int m(string a)"), "line 4: test cases on a method that is not a plain void method"},
 		{"an async void test case method", method(`[TestCase("a")]`, "public async void m(string a)"), "line 4: test cases on a method that is not a plain void method"},
 		{"an async test case method", method(`[TestCase("a")]`, "public async Task m(string a)"), "line 4: test cases on a method that is not a plain void method"},
+		{"a test case method that returns a Task", method(`[TestCase("a")]`, "public Task m(string a)"), "line 4: test cases on a method that is not a plain void method"},
 		{"a test case method that returns a Task of a value", method(`[TestCase("a")]`, "public async Task<int> m(string a)"), "line 4: test cases on a method that is not a plain void method"},
 		{"a generic method", method(`[TestCase("a")]`, "public void m<T>(string a)"), "line 4: test cases on a member that is not a method of the form read"},
 		{"a constraint after the parameters", method(`[TestCase("a")]`, "public void m(string a) where T : class"), "line 4: test cases on a member that is not a method of the form read"},
@@ -328,7 +345,7 @@ func TestExtractFixtureRefusesSources(t *testing.T) {
 	const otherStatic = "a test case source whose type has another static member"
 	const mention = "a test case source named outside its declaration"
 	const element = "a test case source element that is not new object[] { ... }"
-	const argument = "a test case source argument that is not a string literal or a member of its parameter's type"
+	const argument = "a test case source argument in a form its parameter's type does not admit"
 	const param = "a test case source method parameter that is not read"
 	const unmodeled = "a test case source in a file with an attribute the reader does not model"
 	for _, c := range []struct{ name, src, want string }{
@@ -352,6 +369,7 @@ func TestExtractFixtureRefusesSources(t *testing.T) {
 		{"an async void source method", strings.Replace(sourceFile(cases, "string a"), "public void m(", "public async void m(", 1), "line 7: test cases on a method that is not a plain void method"},
 		{"a source method that returns a task by reference", strings.Replace(sourceFile(cases, "string a"), "public void m(", "public ref Task m(", 1), "line 7: test cases on a method that is not a plain void method"},
 		{"a parameter attribute", sourceFile(cases, "[NotNull] string a"), "line 7: " + unmodeled},
+		{"a verbatim modeled name without its suffix", sourceFile(cases2("[@Category(\"x\")]\n    public void n() { }"), "string a"), "line 6: " + unmodeled},
 		{"an attribute outside NUnit of a modeled name", sourceFile(cases2("[Vendor.Category(\"x\")]\n    public void n() { }"), "string a"), "line 6: " + unmodeled},
 		{"a method group argument", sourceFile(`static object[] Cases = { new object[] { object.ReferenceEquals } };`, "object a"), "line 5: " + argument},
 		{"the Type.Missing sentinel", sourceFile(`static object[] Cases = { new object[] { "a", Type.Missing } };`, "string a, Type b = null"), "line 5: " + argument},

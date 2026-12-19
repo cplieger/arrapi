@@ -145,8 +145,6 @@ var (
 	paramProducers  = []string{"Values", "Range", "Random", "ValueSource"}
 )
 
-// member reads m's attribute lists and its parameters', records m for
-// sourceType and, for a test method, reads its body.
 func (f *fixtureReader) member(m cslex.Member) error {
 	var a attrs
 	for f.pos = m.Attrs; f.pos < m.Head; {
@@ -392,7 +390,7 @@ func (f *fixtureReader) sourceRow(src *source, e []cslex.Token) ([]json.RawMessa
 	}
 	for i, arg := range args {
 		if !pairs(arg, src.params[i]) {
-			return nil, fail(e[0], "a test case source argument that is not a string literal or a member of its parameter's type")
+			return nil, fail(e[0], "a test case source argument in a form its parameter's type does not admit")
 		}
 	}
 	return f.row(src.name, args)
@@ -594,10 +592,12 @@ func nunitName(parts []cslex.Token, global bool) (string, error) {
 }
 
 // modeledName reports whether parts, an attribute's name, is one of modeled
-// or caseless, written the way NUnit's are.
+// or caseless, written the way NUnit's are (a verbatim name without the
+// suffix names no NUnit type).
 func modeledName(parts []cslex.Token, global bool) bool {
-	base := strings.TrimSuffix(parts[len(parts)-1].Text, "Attribute")
-	return nunitPath(parts, global) && (slices.Contains(modeled, base) || slices.Contains(caseless, base))
+	last := parts[len(parts)-1]
+	base := strings.TrimSuffix(last.Text, "Attribute")
+	return nunitPath(parts, global) && (base != last.Text || !last.Verbatim) && (slices.Contains(modeled, base) || slices.Contains(caseless, base))
 }
 
 // nunitPath reports whether parts name a type the way NUnit's are written:
@@ -711,8 +711,7 @@ func methodName(head []cslex.Token) (string, bool) {
 }
 
 // runnable reports whether head, a method methodName read, is void and not
-// async: a case of any other method needs an expected result the reader
-// does not read, or is one NUnit does not run.
+// async, the one test method form the reader reads.
 func runnable(head []cslex.Token) bool {
 	i := 0
 	for ; cslex.Modifier(head[i]); i++ {
