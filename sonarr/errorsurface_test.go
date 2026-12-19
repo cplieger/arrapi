@@ -37,11 +37,9 @@ func holdsType[T error](err error) bool {
 	return ok
 }
 
-// TestSelectedFailuresUseArrapiErrorTypes pins that each failure below is the error its
-// row names and reaches no httpclient error type. The named errors.As checks
-// find boxed types the Unwrap walk misses, so a type a later httpclient release boxes
-// needs a named check here and in radarr's copy. A proxy's *ProxyConnectError and a
-// caller's own errors stay reachable by design (docs/request-behavior.md).
+// The walk finds the exported httpclient types Unwrap exposes, and the named errors.As checks
+// find boxed types it misses, so a type a later httpclient release boxes needs a named
+// check here and in radarr's copy.
 func TestSelectedFailuresUseArrapiErrorTypes(t *testing.T) {
 	for name, tc := range map[string]struct {
 		run  func(*testing.T) error

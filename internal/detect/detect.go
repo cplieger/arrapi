@@ -155,8 +155,7 @@ func (p *prober) hidden(ctx context.Context) (*transport.Detection, error) {
 	return p.status(o, st, pathV3Status, evidence{current: "v3"})
 }
 
-// status applies the status checks, then the selection rule; path is the status path
-// as an error shows it.
+// path is the status path as an error shows it.
 func (p *prober) status(o *probeOutcome, st StatusDoc, path string, ev evidence) (*transport.Detection, error) {
 	if !o.verdictAccept() {
 		return nil, o.err

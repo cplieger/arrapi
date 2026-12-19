@@ -31,11 +31,6 @@ var decodeContentTypes = []struct{ header, want string }{
 	{"application/problem+json \t; q=1", "application/problem+json"},
 }
 
-// FuzzDecodeErrorTextIsArrapis pins that whatever body is accepted, the decode error
-// is one of arrapi's own sentences over names its code declares, carries the answer's
-// media type, and wraps at most the decoder's error with its server values removed:
-// a copy of the *json.SyntaxError with Offset 0, a rebuilt *json.UnmarshalTypeError,
-// or nothing.
 func FuzzDecodeErrorTextIsArrapis(f *testing.F) {
 	for i, seed := range []string{
 		`[{"date":"20241f3c9a7b4e2d8c6a5b3f1e0d9c8b"}]`,
@@ -71,10 +66,6 @@ func FuzzDecodeErrorTextIsArrapis(f *testing.F) {
 	})
 }
 
-// FuzzGetFileContentType pins that a file read accepts an answer exactly when its
-// Content-Type's media type, before any parameters, is ASCII and parses as the media
-// type the call reads, and that a refusal's
-// ContentType is one line of at most ServerTextBytes.
 func FuzzGetFileContentType(f *testing.F) {
 	for _, seed := range []string{
 		"image/jpeg",
