@@ -1,19 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 cplieger
 
-// Package extract reads the regular expressions and fixed arrays a Sonarr C#
-// donor file declares, and renders them as the Go rule table the episode
-// reader runs. It reads only static readonly members (cslex.Members, heads
-// as declaration reads them) of type Regex, RegexReplace, string[] or a
-// dictionary, whose initializer is a
-// `new Regex(...)`, `new RegexReplace(...)`, target-typed `new (...)`, an array
-// of those or of string literals, or a dictionary initializer (ordinal or
-// OrdinalIgnoreCase) whose keys are string literals; and a diacritic
-// provider's `public IDictionary<char, string> Provide() { return new
-// Dictionary<char, string> { ... }; }`, whose entries are a char and a string
-// literal, as the declaration Provide. Anything else in such a declaration,
-// or a Provide of any other form, is an error, so a donor change the table
-// cannot express fails the regeneration test.
+// Package extract reads the regular expressions, fixed arrays and
+// dictionaries a Sonarr C# donor file declares as static readonly members,
+// and a diacritic provider's Provide, and renders them as the Go rule table
+// the episode reader runs. A declaration or Provide in a form it does not
+// read is an error, so a donor change the table cannot express fails the
+// regeneration test.
 package extract
 
 import (

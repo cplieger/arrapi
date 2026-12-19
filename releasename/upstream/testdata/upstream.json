@@ -23,6 +23,102 @@
       "IgnoreCase"
     ]
   },
+  "codec/av1 episode 0": {
+    "pattern": "\\bAV1\\b",
+    "spec": "AV1",
+    "options": [
+      "IgnoreCase"
+    ]
+  },
+  "codec/av1 movie 0": {
+    "pattern": "\\bAV1\\b",
+    "spec": "AV1",
+    "options": [
+      "IgnoreCase"
+    ]
+  },
+  "codec/episode": {
+    "pattern": "\\b(?:(?<x264>x264)|(?<h264>h264)|(?<xvidhd>XvidHD)|(?<xvid>Xvid)|(?<divx>divx))\\b",
+    "options": [
+      "IgnoreCase"
+    ]
+  },
+  "codec/h264 episode 0": {
+    "pattern": "[xh][ ._-]?264|\\bAVC(\\b|\\d)",
+    "spec": "x|h264",
+    "options": [
+      "IgnoreCase"
+    ]
+  },
+  "codec/h264 movie 0": {
+    "pattern": "[xh][ ._-]?264|\\bAVC(\\b|\\d)",
+    "spec": "x|h264",
+    "options": [
+      "IgnoreCase"
+    ]
+  },
+  "codec/h265 episode 0": {
+    "pattern": "[xh][ ._-]?265|\\bHEVC(\\b|\\d)",
+    "spec": "x|h265",
+    "options": [
+      "IgnoreCase"
+    ]
+  },
+  "codec/h265 movie 0": {
+    "pattern": "[xh][ ._-]?265|\\bHEVC(\\b|\\d)",
+    "spec": "x|h265",
+    "options": [
+      "IgnoreCase"
+    ]
+  },
+  "codec/h266 episode 0": {
+    "pattern": "[xh][ ._-]?266|\\bVVC(\\b|\\d)",
+    "spec": "x|h266",
+    "options": [
+      "IgnoreCase"
+    ]
+  },
+  "codec/h266 movie 0": {
+    "pattern": "[xh][ ._-]?266|\\bVVC(\\b|\\d)",
+    "spec": "x|h266",
+    "options": [
+      "IgnoreCase"
+    ]
+  },
+  "codec/movie": {
+    "pattern": "\\b(?:(?<x264>x264)|(?<h264>h264)|(?<xvidhd>XvidHD)|(?<xvid>X-?vid)|(?<divx>divx))\\b",
+    "options": [
+      "IgnoreCase"
+    ]
+  },
+  "codec/mpeg2 episode 0": {
+    "pattern": "MPEG[-.]?2",
+    "spec": "MPEG2",
+    "options": [
+      "IgnoreCase"
+    ]
+  },
+  "codec/mpeg2 movie 0": {
+    "pattern": "MPEG[-.]?2",
+    "spec": "MPEG2",
+    "options": [
+      "IgnoreCase"
+    ]
+  },
+  "codec/vc-1 episode 0": {
+    "pattern": "\\bVC[-_. ]?1\\b",
+    "spec": "VC-1",
+    "options": [
+      "IgnoreCase"
+    ]
+  },
+  "codec/vc-1 movie 0": {
+    "pattern": "\\bVC[-_. ]?1\\b",
+    "spec": "VC-1",
+    "options": [
+      "IgnoreCase"
+    ]
+  },
   "edition/movie": {
     "pattern": "\\(?\\b(?<edition>(((Recut.|Extended.|Ultimate.)?(Director.?s|Collector.?s|Theatrical|Ultimate|Extended|Despecialized|(Special|Rouge|Final|Assembly|Imperial|Diamond|Signature|Hunter|Rekall)(?=(.(Cut|Edition|Version)))|\\d{2,3}(th)?.Anniversary)(?:.(Cut|Edition|Version))?(.(Extended|Uncensored|Remastered|Unrated|Uncut|Open.?Matte|IMAX|Fan.?Edit))?|((Uncensored|Remastered|Unrated|Uncut|Open?.Matte|IMAX|Fan.?Edit|Restored|Encore|Redux|((2|3|4)in1))))))\\b\\)?",
     "options": [
@@ -113,6 +209,14 @@
       "IgnoreCase"
     ]
   },
+  "mpeg2/episode": {
+    "pattern": "\\b(?<mpeg2>MPEG[-_. ]?2)\\b",
+    "options": null
+  },
+  "mpeg2/movie": {
+    "pattern": "\\b(?<mpeg2>MPEG[-_. ]?2)\\b",
+    "options": null
+  },
   "prefix/website/episode": {
     "pattern": "^(?:(?:\\[|\\()\\s*)?(?:www\\.)?[-a-z0-9-]{1,256}\\.(?<!Naruto-Kun\\.)(?:[a-z]{2,6}\\.[a-z]{2,6}|xn--[a-z0-9-]{4,}|[a-z]{2,})\\b(?:\\s*(?:\\]|\\))|[ -]{2,})[ -]*",
     "options": [
@@ -121,6 +225,18 @@
   },
   "prefix/website/movie": {
     "pattern": "^(?:(?:\\[|\\()\\s*)?(?:www\\.)?[-a-z0-9-]{1,256}\\.(?<!Naruto-Kun\\.)(?:[a-z]{2,6}\\.[a-z]{2,6}|xn--[a-z0-9-]{4,}|[a-z]{2,})\\b(?:\\s*(?:\\]|\\))|[ -]{2,})[ -]*",
+    "options": [
+      "IgnoreCase"
+    ]
+  },
+  "proper/episode": {
+    "pattern": "\\b(?<proper>proper)\\b",
+    "options": [
+      "IgnoreCase"
+    ]
+  },
+  "proper/movie": {
+    "pattern": "\\b(?<proper>proper)\\b",
     "options": [
       "IgnoreCase"
     ]
@@ -137,6 +253,14 @@
       "IgnoreCase"
     ]
   },
+  "real/episode": {
+    "pattern": "\\b(?<real>REAL)\\b",
+    "options": null
+  },
+  "real/movie": {
+    "pattern": "\\b(?<real>REAL)\\b",
+    "options": null
+  },
   "remux/episode": {
     "pattern": "(?:[_. ]|\\d{4}p-|\\bHybrid-)(?<remux>(?:(BD|UHD)[-_. ]?)?Remux)\\b|(?<remux>(?:(BD|UHD)[-_. ]?)?Remux[_. ]\\d{4}p)",
     "options": [
@@ -145,6 +269,42 @@
   },
   "remux/movie": {
     "pattern": "(?:[_. \\[]|\\d{4}p-|\\bHybrid-)(?<remux>(?:(BD|UHD)[-_. ]?)?Remux)\\b|(?<remux>(?:(BD|UHD)[-_. ]?)?Remux[_. ]\\d{4}p)",
+    "options": [
+      "IgnoreCase"
+    ]
+  },
+  "repack/episode": {
+    "pattern": "\\b(?<repack>repack\\d?|rerip\\d?)\\b",
+    "options": [
+      "IgnoreCase"
+    ]
+  },
+  "repack/movie": {
+    "pattern": "\\b(?<repack>repack\\d?|rerip\\d?)\\b",
+    "options": [
+      "IgnoreCase"
+    ]
+  },
+  "resolution-alt/episode": {
+    "pattern": "\\b(?<R2160p>UHD)\\b|(?<R2160p>\\[4K\\])",
+    "options": [
+      "IgnoreCase"
+    ]
+  },
+  "resolution-alt/movie": {
+    "pattern": "\\b(?<R2160p>UHD)\\b|(?<R2160p>\\[4K\\])",
+    "options": [
+      "IgnoreCase"
+    ]
+  },
+  "resolution/episode": {
+    "pattern": "\\b(?:(?<R360p>360p)|(?<R480p>480p|480i|640x480|848x480)|(?<R540p>540p)|(?<R576p>576p)|(?<R720p>720p|1280x720|960p)|(?<R1080p>1080p|1920x1080|1440p|FHD|1080i|4kto1080p)|(?<R2160p>2160p|3840x2160|4k[-_. ](?:UHD|HEVC|BD|H26[56])|(?:UHD|HEVC|BD|H26[56])[-_. ]4k))\\b",
+    "options": [
+      "IgnoreCase"
+    ]
+  },
+  "resolution/movie": {
+    "pattern": "\\b(?:(?<R360p>360p)|(?<R480p>480p|480i|640x480|848x480)|(?<R540p>540p)|(?<R576p>576p)|(?<R720p>720p|1280x720|960p)|(?<R1080p>1080p|1920x1080|1440p|FHD|1080i|4kto1080p)|(?<R2160p>2160p|3840x2160|4k[-_. ](?:UHD|HEVC|BD|H\\.?26[56])|(?:UHD|HEVC|BD|H\\.?26[56])[-_. ]4k))\\b",
     "options": [
       "IgnoreCase"
     ]
@@ -1226,6 +1386,18 @@
   },
   "suffix/torrent/movie": {
     "pattern": "\\[(?:ettv|rartv|rarbg|cttv|publichd)\\]$",
+    "options": [
+      "IgnoreCase"
+    ]
+  },
+  "version/episode": {
+    "pattern": "\\d[-._ ]?v(?<version>\\d)[-._ ]|\\[v(?<version>\\d)\\]|repack(?<version>\\d)|rerip(?<version>\\d)|(?:480|576|720|1080|2160)p[._ ]v(?<version>\\d)",
+    "options": [
+      "IgnoreCase"
+    ]
+  },
+  "version/movie": {
+    "pattern": "\\d[-._ ]?v(?<version>\\d)[-._ ]|\\[v(?<version>\\d)\\]|repack(?<version>\\d)|rerip(?<version>\\d)",
     "options": [
       "IgnoreCase"
     ]

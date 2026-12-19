@@ -11,6 +11,7 @@ package upstream
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"slices"
 	"strconv"
@@ -69,7 +70,10 @@ var oracleCases = sync.OnceValues(func() ([]oracleCase, error) {
 	}
 	var cases []oracleCase
 	add := func(c oracleCase) error {
-		o := upstream[c.id]
+		o, ok := upstream[c.id]
+		if !ok {
+			return errors.New("testdata/upstream.json has no " + c.id)
+		}
 		re, err := regexp2.Compile(o.Pattern, dotnetOptions(o.Options))
 		if err != nil {
 			return err

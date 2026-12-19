@@ -21,11 +21,13 @@ type Symbol struct {
 	Options     netregex.Options
 }
 
-// Format is one kind's file of a TRaSH streaming custom format.
+// Format is one kind's file of a TRaSH custom format: a streaming format
+// with its Label, or a codec family with its Codec and one title spec.
 type Format struct {
 	ID, Label string
 	Specs     []Spec
 	Kind      releasename.Kind
+	Codec     releasename.Codec
 }
 
 // KindSuffix is the suffix the manifest puts on a kind's ids.

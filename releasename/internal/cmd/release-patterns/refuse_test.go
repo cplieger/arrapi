@@ -121,9 +121,9 @@ namespace Arr.Test
 }
 `
 
-// fixtureTypes is releasename.go's Source declaration, which a manifest
-// group or member must name.
-const fixtureTypes = "package releasename\n\ntype Source uint8\n\nconst (\n\tSourceUnknown Source = iota\n\tDisc\n\tStream\n)\n"
+// fixtureTypes is releasename.go's Source and Codec declarations, which a
+// manifest group, member or codec row must name.
+const fixtureTypes = "package releasename\n\ntype Source uint8\n\nconst (\n\tSourceUnknown Source = iota\n\tDisc\n\tStream\n)\n\ntype Codec uint8\n\nconst (\n\tCodecWide Codec = 1 << iota\n)\n"
 
 // fixtureOverrides holds the CrewRegex override, written from its upstream
 // text, and extra, which the "override unused" case names nowhere.

@@ -32,7 +32,7 @@ func TestReadLongNames(t *testing.T) {
 				t.Errorf("%v, %d bytes: outcome %v %v, want %v", set, len(tc.name), got.Outcome, got.Refusal, want)
 			}
 		}
-		if key, err := TitleKey(SetSonarrV5, tc.name); err != nil || key == "" {
+		if key, err := TitleKey(t.Context(), SetSonarrV5, tc.name); err != nil || key == "" {
 			t.Errorf("TitleKey, %d bytes: %q, %v", len(tc.name), key, err)
 		}
 	}

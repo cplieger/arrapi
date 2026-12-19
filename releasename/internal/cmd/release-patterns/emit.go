@@ -128,17 +128,17 @@ func stripRecord(b []byte) []byte {
 	return slices.Concat(b[:loc[0]+1], b[end:])
 }
 
-// readSourceNames lists the constants of type Source, so a manifest naming
+// readConstNames lists the constants of type typ, so a manifest naming
 // a missing one is refused instead of generating code that does not build.
 // The block's first spec carries the type; the rest repeat it by iota.
-func readSourceNames(name string) (map[string]bool, error) {
+func readConstNames(name, typ string) (map[string]bool, error) {
 	f, err := parseGo(name)
 	if err != nil {
 		return nil, err
 	}
 	names := map[string]bool{}
 	for _, block := range constBlocks(f) {
-		if id, ok := block[0].Type.(*ast.Ident); !ok || id.Name != "Source" {
+		if id, ok := block[0].Type.(*ast.Ident); !ok || id.Name != typ {
 			continue
 		}
 		for _, vs := range block {
@@ -148,7 +148,7 @@ func readSourceNames(name string) (map[string]bool, error) {
 		}
 	}
 	if len(names) == 0 {
-		return nil, fmt.Errorf("%s: no Source constants", name)
+		return nil, fmt.Errorf("%s: no %s constants", name, typ)
 	}
 	return names, nil
 }
@@ -266,7 +266,11 @@ func (g *generator) emitSymbol(b *bytes.Buffer, s *genSymbol) {
 func (g *generator) emitFormat(b *bytes.Buffer, f *genFormat) {
 	repo, _ := g.ref(upstreamTrash)
 	fmt.Fprintf(b, "// %s: %s %s, trash_id %s\n", f.decl.ID, repo, f.file.Path, f.file.TrashID)
-	fmt.Fprintf(b, "{ID: %s, Label: %s, Kind: %s, Specs: []table.Spec{\n", quote(f.decl.ID), quote(f.decl.Label), kinds[f.kind])
+	if f.decl.Codec != "" {
+		fmt.Fprintf(b, "{ID: %s, Codec: releasename.%s, Kind: %s, Specs: []table.Spec{\n", quote(f.decl.ID), f.decl.Codec, kinds[f.kind])
+	} else {
+		fmt.Fprintf(b, "{ID: %s, Label: %s, Kind: %s, Specs: []table.Spec{\n", quote(f.decl.ID), quote(f.decl.Label), kinds[f.kind])
+	}
 	for i := range f.specs {
 		s := &f.specs[i]
 		fmt.Fprintf(b, "// %s: %s\n", s.spec.Name, s.rule)

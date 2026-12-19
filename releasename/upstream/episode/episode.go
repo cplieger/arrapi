@@ -290,7 +290,7 @@ const setBudget = 250 * time.Millisecond
 // none.
 func readSet(ctx context.Context, set Set, port porter, name string, budget time.Duration) SetReading {
 	out := SetReading{Set: set, Commit: port.commit()}
-	if reason, refused := guard(name); refused {
+	if reason, refused := Refuses(name); refused {
 		out.Outcome, out.Refusal = OutcomeRefused, reason
 		return out
 	}
@@ -314,23 +314,28 @@ func readSet(ctx context.Context, set Set, port porter, name string, budget time
 
 // TitleKey is set's CleanSeriesTitle of series text the caller holds, such
 // as its own show title, to compare with a Reading's TitleKey on the same set.
-// It refuses with a *RefusalError what Read's upfront guards refuse (length,
-// UTF-8, a rune the engines read differently) and a call over the set's time
-// budget; a set this package does not carry is an error too.
-func TitleKey(set Set, title string) (string, error) {
+// ctx bounds the call as it bounds Read: one match in flight can overrun it by
+// about 200 ms, and a ctx done before the call skips the set's first-use
+// compile. It
+// refuses with a *RefusalError what Refuses refuses, a done ctx and a call
+// over the set's time budget; a set this package does not carry is an error.
+func TitleKey(ctx context.Context, set Set, title string) (string, error) {
 	port, ok := ports[set]
 	if !ok {
 		return "", fmt.Errorf("episode: no set %d", set)
 	}
-	return titleKeyOf(port, title, setBudget)
+	return titleKeyOf(ctx, port, title, setBudget)
 }
 
-func titleKeyOf(port porter, title string, budget time.Duration) (string, error) {
-	if reason, refused := guard(title); refused {
+func titleKeyOf(ctx context.Context, port porter, title string, budget time.Duration) (string, error) {
+	if reason, refused := Refuses(title); refused {
 		return "", &RefusalError{Reason: reason}
 	}
+	if ctx.Err() != nil {
+		return "", &RefusalError{Reason: ReasonCanceled}
+	}
 	port.ready()
-	c := newClock(context.Background(), budget)
+	c := newClock(ctx, budget)
 	key, err := port.titleKey(c, title)
 	if err == nil {
 		err = c.check()
@@ -368,7 +373,10 @@ func portsOf(timeout time.Duration) map[Set]porter {
 	return out
 }
 
-func guard(name string) (ReadReason, bool) {
+// Refuses reports whether Read and TitleKey refuse name before any engine
+// work, and why: a name over MaxNameLen bytes, not valid UTF-8, or holding a
+// rune no set reads the way its Sonarr line does.
+func Refuses(name string) (ReadReason, bool) {
 	switch {
 	case len(name) > MaxNameLen:
 		return ReasonLength, true

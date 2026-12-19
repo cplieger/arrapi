@@ -12,6 +12,7 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -22,7 +23,7 @@ import (
 )
 
 var sourceNames = []string{
-	"SourceUnknown", "BluRay", "Remux", "BDRip", "BRRip", "WebDL", "WebRip", "HDTV", "SDTV", "PDTV", "DSR",
+	"SourceUnknown", "BluRay", "BDRip", "BRRip", "WebDL", "WebRip", "HDTV", "SDTV", "PDTV", "DSR",
 	"TVRip", "RawHD", "DVDSource", "DVDR", "Cam", "Telesync", "Telecine", "Screener", "Regional", "Workprint",
 }
 
@@ -41,9 +42,46 @@ func cutLabel(c releasename.Cut) string {
 	return strings.Join(out, " ")
 }
 
-// label is a Parsed as testdata/golden/labels.json spells it.
-func label(p releasename.Parsed) [4]string {
-	return [4]string{sourceNames[p.Source], p.Group, p.Service, cutLabel(p.Cut)}
+// label is a Parsed as testdata/golden/labels.json spells it: source, group,
+// service, cut, resolution, revision, codec and remux.
+func label(p releasename.Parsed) [8]string {
+	l := [8]string{sourceNames[p.Source], p.Group, p.Service, cutLabel(p.Cut), "", revisionLabel(p.Revision), codecLabel(p.Codec), ""}
+	if p.Resolution != 0 {
+		l[4] = strconv.Itoa(int(p.Resolution))
+	}
+	if p.Remux {
+		l[7] = "remux"
+	}
+	return l
+}
+
+func revisionLabel(r releasename.Revision) string {
+	var out []string
+	if r.HasVersion {
+		out = append(out, "v"+strconv.Itoa(int(r.Version)))
+	}
+	if r.Proper {
+		out = append(out, "proper")
+	}
+	if r.Repack {
+		out = append(out, "repack")
+	}
+	if r.Real > 0 {
+		out = append(out, "real"+strconv.Itoa(int(r.Real)))
+	}
+	return strings.Join(out, " ")
+}
+
+var codecNames = []string{"H264", "H265", "H266", "AV1", "VC1", "MPEG2", "XviD", "DivX"}
+
+func codecLabel(c releasename.Codec) string {
+	var out []string
+	for i, n := range codecNames {
+		if c&(1<<i) != 0 {
+			out = append(out, n)
+		}
+	}
+	return strings.Join(out, " ")
 }
 
 // pinned are labels asserted by hand, independent of labels.json, so an
@@ -51,22 +89,22 @@ func label(p releasename.Parsed) [4]string {
 var pinned = []struct {
 	name string
 	kind releasename.Kind
-	want [4]string
+	want [8]string
 }{
-	{"Movie_2020_BluRay_x264-GRP", releasename.Movie, [4]string{"BluRay", "GRP", "", ""}},
-	{"Show.S01.720p.HDTV.x264-E02", releasename.Episode, [4]string{"HDTV", "", "", ""}},
-	{"Show.S01E01.720p.HDTV.x264-1A2B3C4D", releasename.Episode, [4]string{"HDTV", "", "", ""}},
-	{"Show.S01E01.HDTV.x264-1080p", releasename.Episode, [4]string{"HDTV", "", "", ""}},
-	{"Show.S01E01.HS.1080p.BluRay.x264-GRP", releasename.Episode, [4]string{"BluRay", "GRP", "", ""}},
-	{"Show.S01E01.DCU.1080p.BluRay.x264-GRP", releasename.Episode, [4]string{"BluRay", "GRP", "", ""}},
-	{"Show.S01E01.MY5.1080p.BluRay.x264-GRP", releasename.Episode, [4]string{"BluRay", "GRP", "", ""}},
-	{"Show.S01E01.DCU.1080p.WEB-DL.x264-GRP", releasename.Episode, [4]string{"WebDL", "GRP", "DCU", ""}},
-	{"Movie.2020.Extended.Cut.1080p.BluRay.x264-GRP", releasename.Movie, [4]string{"BluRay", "GRP", "", "Extended"}},
+	{"Movie_2020_BluRay_x264-GRP", releasename.Movie, [8]string{"BluRay", "GRP", "", "", "", "", "H264", ""}},
+	{"Show.S01.720p.HDTV.x264-E02", releasename.Episode, [8]string{"HDTV", "", "", "", "720", "", "H264", ""}},
+	{"Show.S01E01.720p.HDTV.x264-1A2B3C4D", releasename.Episode, [8]string{"HDTV", "", "", "", "720", "", "H264", ""}},
+	{"Show.S01E01.HDTV.x264-1080p", releasename.Episode, [8]string{"HDTV", "", "", "", "1080", "", "H264", ""}},
+	{"Show.S01E01.HS.1080p.BluRay.x264-GRP", releasename.Episode, [8]string{"BluRay", "GRP", "", "", "1080", "", "H264", ""}},
+	{"Show.S01E01.DCU.1080p.BluRay.x264-GRP", releasename.Episode, [8]string{"BluRay", "GRP", "", "", "1080", "", "H264", ""}},
+	{"Show.S01E01.MY5.1080p.BluRay.x264-GRP", releasename.Episode, [8]string{"BluRay", "GRP", "", "", "1080", "", "H264", ""}},
+	{"Show.S01E01.DCU.1080p.WEB-DL.x264-GRP", releasename.Episode, [8]string{"WebDL", "GRP", "DCU", "", "1080", "", "H264", ""}},
+	{"Movie.2020.Extended.Cut.1080p.BluRay.x264-GRP", releasename.Movie, [8]string{"BluRay", "GRP", "", "Extended", "1080", "", "H264", ""}},
 }
 
 // goldenLabels is testdata/golden/labels.json: per kind, each corpus name's
 // label.
-type goldenLabels map[string]map[string][4]string
+type goldenLabels map[string]map[string][8]string
 
 const updateGolden = "UPDATE_GOLDEN=1 go test ./releasename/upstream/ -run '^TestGoldenLabels$'"
 
@@ -221,44 +259,64 @@ func readFixtures(t *testing.T) map[string]fixtureFile {
 	return files
 }
 
-// Each arr Quality's source as the Source labels it stands for: Sonarr's by
-// Quality member (Qualities/Quality.cs), Radarr's by QualitySource and
-// Modifier. Bluray at 720p and below also takes Remux, which the arrs file
-// as Bluray at those sizes; RAWHD also takes HDTV, since MPEG2Regex, which
-// turns an HDTV capture into RAWHD, is not imported.
+// Each arr Quality as the Source labels and heights it stands for: Sonarr's
+// by Quality member (Qualities/Quality.cs), Radarr's by QualitySource and
+// Modifier with the row's Resolution. A remux is no source, so a remux
+// quality stands for BluRay; RAWHD also takes HDTV, since MPEG2Regex, which
+// turns an HDTV capture into RAWHD, is not a source step. A Quality's height
+// also stands for the heights the arr files under it.
 var (
 	tvSources   = []releasename.Source{releasename.HDTV, releasename.SDTV, releasename.PDTV, releasename.DSR, releasename.TVRip}
 	discSources = []releasename.Source{releasename.BluRay, releasename.BDRip, releasename.BRRip}
-	smallDisc   = []releasename.Source{releasename.BluRay, releasename.BDRip, releasename.BRRip, releasename.Remux}
 
-	sonarrQualities = map[string][]releasename.Source{
-		"Unknown": {releasename.SourceUnknown},
-		"SDTV":    tvSources, "HDTV720p": tvSources, "HDTV1080p": tvSources, "HDTV2160p": tvSources,
-		"RAWHD":     {releasename.RawHD, releasename.HDTV},
-		"WEBDL480p": {releasename.WebDL}, "WEBDL720p": {releasename.WebDL}, "WEBDL1080p": {releasename.WebDL}, "WEBDL2160p": {releasename.WebDL},
-		"WEBRip480p": {releasename.WebRip}, "WEBRip720p": {releasename.WebRip}, "WEBRip1080p": {releasename.WebRip}, "WEBRip2160p": {releasename.WebRip},
-		"Bluray480p": smallDisc, "Bluray576p": smallDisc, "Bluray720p": smallDisc,
-		"Bluray1080p": discSources, "Bluray2160p": discSources,
-		"Bluray1080pRemux": {releasename.Remux}, "Bluray2160pRemux": {releasename.Remux},
-		"DVD": {releasename.DVDSource},
+	sd   = []releasename.Resolution{releasename.R360p, releasename.R480p, releasename.R540p, releasename.R576p}
+	hd   = []releasename.Resolution{releasename.R720p, releasename.R960p}
+	fhd  = []releasename.Resolution{releasename.R1080p, releasename.R1440p}
+	uhd  = []releasename.Resolution{releasename.R2160p}
+	none []releasename.Resolution
+
+	sonarrQualities = map[string]quality{
+		"Unknown": {[]releasename.Source{releasename.SourceUnknown}, none, false},
+		"SDTV":    {tvSources, sd, false}, "HDTV720p": {tvSources, hd, false}, "HDTV1080p": {tvSources, fhd, false}, "HDTV2160p": {tvSources, uhd, false},
+		"RAWHD":     {[]releasename.Source{releasename.RawHD, releasename.HDTV}, fhd, false},
+		"WEBDL480p": {[]releasename.Source{releasename.WebDL}, sd, false}, "WEBDL720p": {[]releasename.Source{releasename.WebDL}, hd, false},
+		"WEBDL1080p": {[]releasename.Source{releasename.WebDL}, fhd, false}, "WEBDL2160p": {[]releasename.Source{releasename.WebDL}, uhd, false},
+		"WEBRip480p": {[]releasename.Source{releasename.WebRip}, sd, false}, "WEBRip720p": {[]releasename.Source{releasename.WebRip}, hd, false},
+		"WEBRip1080p": {[]releasename.Source{releasename.WebRip}, fhd, false}, "WEBRip2160p": {[]releasename.Source{releasename.WebRip}, uhd, false},
+		"Bluray480p": {discSources, sd[:3], false}, "Bluray576p": {discSources, sd[3:], false}, "Bluray720p": {discSources, hd, false},
+		"Bluray1080p": {discSources, fhd, false}, "Bluray2160p": {discSources, uhd, false},
+		"Bluray1080pRemux": {discSources, fhd, true}, "Bluray2160pRemux": {discSources, uhd, true},
+		"DVD": {[]releasename.Source{releasename.DVDSource}, sd, false},
 	}
-	radarrQualities = map[string][]releasename.Source{
+	radarrSources = map[string][]releasename.Source{
 		"UNKNOWN": {releasename.SourceUnknown}, "CAM": {releasename.Cam}, "TELESYNC": {releasename.Telesync}, "TELECINE": {releasename.Telecine}, "WORKPRINT": {releasename.Workprint},
 		"TV": tvSources, "TV RAWHD": {releasename.RawHD, releasename.HDTV},
 		"DVD": {releasename.DVDSource}, "DVD REMUX": {releasename.DVDR}, "DVD SCREENER": {releasename.Screener}, "DVD REGIONAL": {releasename.Regional},
 		"WEBDL": {releasename.WebDL}, "WEBRIP": {releasename.WebRip},
-		"BLURAY": discSources, "BLURAY small": smallDisc, "BLURAY REMUX": {releasename.Remux}, "BLURAY BRDISK": {releasename.BluRay},
+		"BLURAY": discSources, "BLURAY REMUX": discSources, "BLURAY BRDISK": {releasename.BluRay},
+	}
+	radarrHeights = map[string][]releasename.Resolution{
+		"R360p": sd[:1], "R480p": sd[1:2], "R540p": sd[2:3], "R576p": sd[3:], "R720p": hd, "R1080p": fhd, "R2160p": uhd,
 	}
 )
 
+// quality is what a ParseAndVerifyQuality row's Quality stands for: the
+// sources, the heights (none asserts none) and whether it is a Blu-ray remux.
+type quality struct {
+	sources []releasename.Source
+	heights []releasename.Resolution
+	remux   bool
+}
+
 // qualityAssertion reads the Quality, or Radarr's QualitySource, Resolution
-// and Modifier, that a ParseAndVerifyQuality call names.
-func qualityAssertion(args []string) ([]releasename.Source, string, bool) {
+// and Modifier, that a ParseAndVerifyQuality call names; Radarr's helper
+// asserts no height for Resolution.Unknown, so asserted is false then.
+func qualityAssertion(args []string) (q quality, what string, asserted, known bool) {
 	var source, modifier, resolution string
 	for _, tok := range args {
-		if q, ok := strings.CutPrefix(tok, "Quality."); ok {
-			srcs, known := sonarrQualities[q]
-			return srcs, "Quality." + q, known
+		if v, ok := strings.CutPrefix(tok, "Quality."); ok {
+			q, known = sonarrQualities[v]
+			return q, "Quality." + v, true, known
 		}
 		if v, ok := strings.CutPrefix(tok, "QualitySource."); ok {
 			source = v
@@ -271,16 +329,58 @@ func qualityAssertion(args []string) ([]releasename.Source, string, bool) {
 		}
 	}
 	key := strings.TrimSpace(source + " " + modifier)
-	if key == "BLURAY" && slices.Contains([]string{"R480p", "R576p", "R720p"}, resolution) {
-		key = "BLURAY small"
-	}
-	srcs, known := radarrQualities[key]
-	return srcs, "QualitySource." + key, known && source != ""
+	srcs, known := radarrSources[key]
+	q = quality{sources: srcs, heights: radarrHeights[resolution], remux: key == "BLURAY REMUX"}
+	return q, "QualitySource." + key, resolution != "Unknown" && resolution != "", known && source != ""
 }
 
-// unasserted are the upstream methods whose assertions no label carries:
-// revision and version numbers.
-var unasserted = []string{"should_be_able_to_parse_repack", "should_be_able_to_parse_anime_version"}
+// proper is the proper argument of a ParseAndVerifyQuality call: a literal,
+// or the case's second argument when the call passes its proper parameter.
+func proper(args []string, c fixtureCase) (bool, bool) {
+	if len(args) < 3 {
+		return false, false
+	}
+	switch args[2] {
+	case "true", "false":
+		return args[2] == "true", true
+	case "proper":
+		return codeBool(c, 1)
+	}
+	return false, false
+}
+
+// codeBool and codeInt read a case argument written as code.
+func codeBool(c fixtureCase, i int) (bool, bool) {
+	s, ok := code(c, i)
+	return s == "true", ok && (s == "true" || s == "false")
+}
+
+func codeInt(c fixtureCase, i int) (int, bool) {
+	s, ok := code(c, i)
+	n, err := strconv.Atoi(s)
+	return n, ok && err == nil
+}
+
+func code(c fixtureCase, i int) (string, bool) {
+	var v struct{ Code string }
+	if i >= len(c) || json.Unmarshal(c[i], &v) != nil || v.Code == "" {
+		return "", false
+	}
+	return v.Code, true
+}
+
+// arrVersion is the revision number the arrs derive from a name's revision
+// tokens: the stated version, else 1, plus 1 on PROPER or REPACK.
+func arrVersion(r releasename.Revision) int {
+	v := 1
+	if r.HasVersion {
+		v = int(r.Version)
+	}
+	if r.Proper || r.Repack {
+		v++
+	}
+	return v
+}
 
 // formatted are the upstream methods whose body builds each release name
 // from its case's arguments with string.Format, so no argument is a name the
@@ -310,69 +410,125 @@ func checkFormatted(files map[string]fixtureFile) error {
 	return nil
 }
 
-// fixtureExceptions is testdata/fixture_exceptions.json: per fixture id,
-// the case names Parse answers differently on purpose, each with the label
-// it gives instead and why.
-type fixtureExceptions map[string]map[string]struct{ Want, Reason string }
+// fixtureExceptions is testdata/fixture_exceptions.json: per fixture id and
+// fact, the case names Parse answers differently on purpose, each with the
+// answer it gives instead and why.
+type fixtureExceptions map[string]map[string]map[string]struct{ Want, Reason string }
 
-// assertion is what one fixture case asserts: a Source set, a group or an
-// edition.
+// assertion is one fact a fixture case asserts and the answers that agree.
 type assertion struct {
-	sources        []releasename.Source
-	group, edition string
-	kind           string
+	fact string
+	want []string
 }
 
-// assertions reads each case of a fixture method from what its body calls;
-// a method it cannot read fails the test, so a new upstream method is
-// classified before it counts.
-func assertions(t *testing.T, id, name string, body []string, c fixtureCase) (assertion, bool) {
+// assertions reads what each case of a fixture method asserts from what its
+// body calls; a method it cannot read fails the test, so a new upstream
+// method is classified before it counts.
+func assertions(t *testing.T, id, method string, body []string, c fixtureCase) []assertion {
 	expected := func() string {
 		s, ok := c.label()
 		if !ok {
-			t.Errorf("%s %s: a case whose label is not a string: %s", id, name, c[1])
+			t.Errorf("%s %s: a case whose label is not a string: %s", id, method, c[1])
 		}
 		return s
 	}
+	name, _ := c.str(0)
 	switch {
-	case slices.Contains(formatted, name):
-		return assertion{}, false
+	case slices.Contains(formatted, method):
+		return nil
 	case slices.Contains(body, "ParseAndVerifyQuality"):
-		srcs, what, known := qualityAssertion(body[slices.Index(body, "ParseAndVerifyQuality")+1:])
-		if !known {
-			t.Errorf("%s %s: %s has no row in sonarrQualities or radarrQualities", id, name, what)
+		args := body[slices.Index(body, "ParseAndVerifyQuality")+1:]
+		q, what, asserted, known := qualityAssertion(args)
+		pr, prOK := proper(args, c)
+		if !known || !prOK {
+			t.Errorf("%s %s: %s or its proper argument has no reading", id, method, what)
+			return nil
 		}
-		return assertion{kind: "source", sources: srcs}, known
+		out := []assertion{{"source", sourceAnswers(q.sources)}, {"revision", []string{"revision " + strconv.Itoa(map[bool]int{false: 1, true: 2}[pr])}}}
+		if asserted {
+			out = append(out, assertion{"resolution", heightAnswers(name, q.heights)})
+		}
+		if q.remux {
+			out = append(out, assertion{"remux", []string{"remux true"}})
+		}
+		return out
 	case slices.Contains(body, "result.SourceDetectionSource.Should"):
-		i := slices.Index(body, "result.SourceDetectionSource.Should")
-		for _, tok := range body[i+1:] {
-			switch tok {
-			case "QualityDetectionSource.Name":
-				return assertion{kind: "named source"}, true
-			case "QualityDetectionSource.Unknown", "QualityDetectionSource.Extension":
-				return assertion{kind: "source", sources: []releasename.Source{releasename.SourceUnknown}}, true
-			}
+		return []assertion{detection(body, "result.SourceDetectionSource.Should", "source"), detection(body, "result.ResolutionDetectionSource.Should", "resolution")}
+	case slices.Contains(body, "result.Revision.IsRepack.Should"):
+		repack, ok1 := codeBool(c, 1)
+		v, ok2 := codeInt(c, 2)
+		if !ok1 || !ok2 {
+			t.Errorf("%s %s: a case whose repack or version is not code", id, method)
+			return nil
 		}
+		return []assertion{{"revision", []string{"revision " + strconv.Itoa(v)}}, {"repack", []string{fmt.Sprintf("repack %t", repack)}}}
+	case slices.Contains(body, "result.Revision.Version.Should"):
+		v, ok := codeInt(c, 1)
+		if !ok {
+			t.Errorf("%s %s: a case whose version is not code", id, method)
+			return nil
+		}
+		return []assertion{{"revision", []string{"revision " + strconv.Itoa(v)}}}
 	case slices.Contains(body, "Parser.ReleaseGroupParser.ParseReleaseGroup"):
-		return assertion{kind: "group", group: expected()}, true
+		return []assertion{{"group", []string{"group " + expected()}}}
 	case slices.Contains(body, "parsed.Edition.Should"):
-		return assertion{kind: "edition", edition: expected()}, true
-	case slices.Contains(unasserted, name):
-		return assertion{}, false
+		return []assertion{{"edition", []string{"edition " + expected()}}}
 	}
-	t.Errorf("%s %s: asserts nothing TestFixtureAssertions reads; classify it", id, name)
-	return assertion{}, false
+	t.Errorf("%s %s: asserts nothing TestFixtureAssertions reads; classify it", id, method)
+	return nil
+}
+
+// detection reads a detection-source assertion: Name asks for a fact the
+// name states, Unknown and Extension for none.
+func detection(body []string, call, fact string) assertion {
+	i := slices.Index(body, call)
+	for _, tok := range body[i+1:] {
+		switch tok {
+		case "QualityDetectionSource.Name":
+			return assertion{"named " + fact, []string{"named " + fact}}
+		case "QualityDetectionSource.Unknown", "QualityDetectionSource.Extension":
+			return assertion{"named " + fact, []string{fact + " none"}}
+		}
+	}
+	return assertion{"named " + fact, []string{"unread detection"}}
+}
+
+func sourceAnswers(srcs []releasename.Source) []string {
+	var out []string
+	for _, s := range srcs {
+		out = append(out, "source "+sourceNames[s])
+	}
+	return out
+}
+
+// heightAnswers are the heights a quality row agrees with: one of its
+// Quality's, or none; a name that spells one of those heights itself agrees
+// only with that height.
+func heightAnswers(name string, heights []releasename.Resolution) []string {
+	lower := strings.ToLower(spacedName(name))
+	for _, h := range heights {
+		if spells(lower, strconv.Itoa(int(h))+"p", false) {
+			return []string{"resolution " + strconv.Itoa(int(h))}
+		}
+	}
+	out := []string{"resolution none"}
+	for _, h := range heights {
+		out = append(out, "resolution "+strconv.Itoa(int(h)))
+	}
+	return out
 }
 
 // formatsItsNames reports whether body assigns string.Format's result to a
 // variable (var X = string.Format) and passes X to the parser with no other
-// mention of X between, so no reassignment can replace the formatted name.
+// mention of X between: the projection keeps no operators, so a read (X or
+// X.Member) and a write look alike, and both are refused.
 func formatsItsNames(body []string) bool {
 	for i := 0; i+2 < len(body); i++ {
 		if body[i] != "var" || body[i+2] != "string.Format" {
 			continue
 		}
-		for j := i + 3; j+1 < len(body) && body[j] != body[i+1]; j++ {
+		v := body[i+1]
+		for j := i + 3; j+1 < len(body) && body[j] != v && !strings.HasPrefix(body[j], v+"."); j++ {
 			if (body[j] == "ParseAndVerifyQuality" || body[j] == "QualityParser.ParseQuality") && body[j+1] == body[i+1] {
 				return true
 			}
@@ -397,6 +553,10 @@ func TestCheckFormatted(t *testing.T) {
 		}, want: formatted[0] + " is listed as formatted, but no fixture holds it"},
 		{name: "a listed method without string.Format", files: map[string]fixtureFile{
 			"quality/episode": {Methods: []fixtureMethod{{Name: formatted[0], Body: []string{"ParseAndVerifyQuality", "title"}}}},
+			"quality/movie":   {Methods: []fixtureMethod{format}},
+		}, want: "quality/episode " + formatted[0] + " is listed as formatted, but its body does not parse a name it builds with string.Format"},
+		{name: "a member of the formatted name read before the parse", files: map[string]fixtureFile{
+			"quality/episode": {Methods: []fixtureMethod{{Name: formatted[0], Body: []string{"var", "title", "string.Format", "title.Length.Should", ".BeGreaterThan", "ParseAndVerifyQuality", "title", "quality"}}}},
 			"quality/movie":   {Methods: []fixtureMethod{format}},
 		}, want: "quality/episode " + formatted[0] + " is listed as formatted, but its body does not parse a name it builds with string.Format"},
 		{name: "a formatted name reassigned before the parse", files: map[string]fixtureFile{
@@ -450,7 +610,7 @@ func TestFixtureCaseArguments(t *testing.T) {
 	}
 }
 
-// TestFixtureAssertions checks Parse against the labels the arrs' own tests
+// TestFixtureAssertions checks Parse against the facts the arrs' own tests
 // assert, so re-recording labels.json cannot hide a regression.
 func TestFixtureAssertions(t *testing.T) {
 	var except fixtureExceptions
@@ -469,69 +629,73 @@ func TestFixtureAssertions(t *testing.T) {
 		t.Run(strings.ReplaceAll(id, "/", " "), func(t *testing.T) {
 			for _, m := range f.Methods {
 				for _, c := range m.Cases {
+					as := assertions(t, id, m.Name, m.Body, c)
 					name, ok := c.str(0)
-					a, read := assertions(t, id, m.Name, m.Body, c)
-					if !read {
-						continue
-					}
-					if !ok {
+					if len(as) > 0 && !ok {
 						t.Errorf("%s: a case whose first argument is not a name", m.Name)
 						continue
 					}
-					got, want := fixtureAnswer(name, kind, a), fixtureWant(a)
-					if e, listed := except[id][name]; listed {
-						used[id+" "+name] = true
-						if got != e.Want {
-							t.Errorf("%s %q: Parse gives %s, the exception says %s (%s)", m.Name, name, got, e.Want, e.Reason)
+					for _, a := range as {
+						got := fixtureAnswer(name, kind, a.fact)
+						if e, listed := except[id][a.fact][name]; listed {
+							used[id+" "+a.fact+" "+name] = true
+							if got != e.Want {
+								t.Errorf("%s %q: Parse gives %s, the exception says %s (%s)", m.Name, name, got, e.Want, e.Reason)
+							}
+							if slices.Contains(a.want, e.Want) {
+								t.Errorf("%s %q: the %s exception agrees with upstream's %v; drop it", m.Name, name, a.fact, a.want)
+							}
+							continue
 						}
-						continue
-					}
-					if !slices.Contains(want, got) {
-						t.Errorf("%s %q: Parse gives %s, upstream asserts %v", m.Name, name, got, want)
+						if !slices.Contains(a.want, got) {
+							t.Errorf("%s %q: Parse gives %s, upstream asserts %v", m.Name, name, got, a.want)
+						}
 					}
 				}
 			}
 		})
 	}
-	for id, names := range except {
-		for name := range names {
-			if !used[id+" "+name] {
-				t.Errorf("exception %s %q matches no fixture case", id, name)
+	for id, facts := range except {
+		for fact, names := range facts {
+			for name := range names {
+				if !used[id+" "+fact+" "+name] {
+					t.Errorf("exception %s %s %q matches no fixture case", id, fact, name)
+				}
 			}
 		}
 	}
 }
 
-func fixtureAnswer(name string, k releasename.Kind, a assertion) string {
+func fixtureAnswer(name string, k releasename.Kind, fact string) string {
 	p := Parse(name, k)
-	switch a.kind {
+	switch fact {
 	case "group":
 		return "group " + p.Group
 	case "edition":
 		return "edition " + firstEdition(spacedName(name))
 	case "named source":
 		if p.Source == releasename.SourceUnknown {
-			return "source SourceUnknown"
+			return "source none"
 		}
 		return "named source"
+	case "named resolution":
+		if p.Resolution == 0 {
+			return "resolution none"
+		}
+		return "named resolution"
+	case "resolution":
+		if p.Resolution == 0 {
+			return "resolution none"
+		}
+		return "resolution " + strconv.Itoa(int(p.Resolution))
+	case "revision":
+		return "revision " + strconv.Itoa(arrVersion(p.Revision))
+	case "repack":
+		return fmt.Sprintf("repack %t", p.Revision.Repack)
+	case "remux":
+		return fmt.Sprintf("remux %t", p.Remux)
 	}
 	return "source " + sourceNames[p.Source]
-}
-
-func fixtureWant(a assertion) []string {
-	switch a.kind {
-	case "group":
-		return []string{"group " + a.group}
-	case "edition":
-		return []string{"edition " + a.edition}
-	case "named source":
-		return []string{"named source"}
-	}
-	var out []string
-	for _, s := range a.sources {
-		out = append(out, "source "+sourceNames[s])
-	}
-	return out
 }
 
 // spacedName is the text Parse reads cuts from.
@@ -640,8 +804,8 @@ func TestParseNeedsAKind(t *testing.T) {
 
 // TestSourceOfSeveralLabels holds Parse to the order its godoc states:
 // upstream's ParseQualityName checks raw HD before its source table, reads
-// that table's last match, and falls back to a remux token and the other
-// source table's first match.
+// that table's last match, and falls back to a remux token spelled with BD
+// or UHD and the other source table's first match.
 func TestSourceOfSeveralLabels(t *testing.T) {
 	for _, k := range []releasename.Kind{releasename.Episode, releasename.Movie} {
 		for name, want := range map[string]releasename.Source{
@@ -649,7 +813,9 @@ func TestSourceOfSeveralLabels(t *testing.T) {
 			"Title.HDTV.WEB-DL-GRP":   releasename.WebDL,
 			"Title.WEB-DL.HDTV-GRP":   releasename.HDTV,
 			"Title.HD-TV.SD-TV-GRP":   releasename.HDTV,
-			"Title.Remux-GRP":         releasename.Remux,
+			"Title.Remux-GRP":         releasename.SourceUnknown,
+			"Title.BDRemux.HDTV-GRP":  releasename.HDTV,
+			"Title.BDRemux.HD-TV-GRP": releasename.BluRay,
 		} {
 			if got := Parse(name, k).Source; got != want {
 				t.Errorf("Parse(%q, %d).Source = %v, want %v", name, k, got, want)
@@ -687,6 +853,12 @@ func FuzzParse_bounded(f *testing.F) {
 		}
 		if p.Cut>>len(cutNames) != 0 {
 			t.Errorf("cut %b sets a bit outside the set", p.Cut)
+		}
+		if r := p.Resolution; r != 0 && !slices.Contains(allHeights, r) {
+			t.Errorf("resolution %d outside the set", r)
+		}
+		if p.Revision.Version > 9 || p.Revision.Version > 0 && !p.Revision.HasVersion {
+			t.Errorf("revision %+v: a version that is no digit", p.Revision)
 		}
 		if !strings.Contains(name, p.Group) {
 			t.Errorf("group %q is not in the name", p.Group)

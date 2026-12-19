@@ -20,7 +20,7 @@ func FuzzTitleKey_keyOrRefusal(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, title string) {
 		for _, set := range []Set{SetSonarrV4, SetSonarrV5} {
-			key, err := TitleKey(set, title)
+			key, err := TitleKey(t.Context(), set, title)
 			if err != nil {
 				var re *RefusalError
 				if !errors.As(err, &re) || re.Reason == ReasonCanceled || re.Reason.String() == none {

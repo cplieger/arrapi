@@ -298,6 +298,8 @@ func prBody(m *manifest, from, to map[string]string, share string, changed []nam
 	}
 	if !moved {
 		b.WriteString("\nOnly the recorded commits change: no imported pattern or upstream test case differs.\n")
+	} else {
+		b.WriteString("\nTwo upstream quality tests build their names with `string.Format` and are not read: check by hand the display names `parsing_our_own_quality_enum_name` formats and the separators `should_parse_quality_from_other_source` swaps in.\n")
 	}
 	names := make([]string, len(changed))
 	for i, f := range changed {
