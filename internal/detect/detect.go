@@ -1,8 +1,5 @@
 // Package detect finds which API generation a server serves and keeps every call on
-// a detection that still names it. walkArms walks the detection arms; cache shares one
-// lazy run among concurrent callers; loop is the one attempt loop, retrying or moving
-// a call to another detection within one budget; Session is the only path from a
-// public method to an engine.
+// a detection that still names it.
 package detect
 
 import (
@@ -70,31 +67,39 @@ func (p *prober) probe(ctx context.Context, path, shown string, out any) *probeO
 	return o
 }
 
-// walkArms walks the detection arms for app with r, the run's one ProbeRun, and makes the
-// end check. Each probe has its own budget, the client's attempts or 1 when once. A
-// run that fails after any answer marks the client's server unknown; walkArms installs
-// nothing.
-func walkArms(ctx context.Context, t *transport.Client, r *transport.ProbeRun, app string, once bool) (*transport.Detection, error) {
+// walkArms walks the detection arms for app and makes the end check, each probe with
+// the client's attempts or 1 when once; it installs nothing. A failure after any answer
+// marks the server unknown only from the epoch the run judged against, its anchor or
+// else its start, since a later epoch holds newer evidence. through is the last epoch
+// the outcome holds for: the one its own mark stored, else that judged epoch.
+func walkArms(ctx context.Context, t *transport.Client, app string, once bool) (d *transport.Detection, through uint64, err error) {
+	through = t.State().Epoch
 	b := budgetOf(t, app)
 	if once {
 		b.attempts = 1
 	}
+	r := transport.NewProbeRun()
 	p := &prober{t: t, r: r, app: app, b: b}
-	d, err := p.walk(ctx)
+	d, err = p.walk(ctx)
 	if err == nil {
 		if s := t.State(); s.Epoch != d.Epoch {
 			err = t.ChangedError(s, d.Identity.AppVersion)
 			logChangedErr(b, err)
 		}
 	}
+	if e, ok := r.Anchor(); ok {
+		through = e
+	}
 	if err != nil {
 		if path := r.Answered(); path != "" {
-			t.MarkUnknown(path)
+			if e, ok := t.MarkUnknown(path, through); ok {
+				through = e
+			}
 		}
-		return nil, err
+		return nil, through, err
 	}
 	b.logger.Debug("arrapi: detected", "app", app, "version", present(t, d.Identity.AppVersion), "api", string(d.API), "deprecated", d.Deprecated)
-	return d, nil
+	return d, through, nil
 }
 
 func (p *prober) walk(ctx context.Context) (*transport.Detection, error) {

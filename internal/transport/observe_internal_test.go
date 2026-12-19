@@ -140,6 +140,26 @@ type closeTracker struct {
 
 func (b *closeTracker) Close() error { b.closed.Store(true); return nil }
 
+func TestMarkUnknownLosingItsCASToANewerStateKeepsIt(t *testing.T) {
+	c, err := New("http://arr.test", masked.NewSecret("test-key"), Config{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(c.Close)
+	at := c.State().Epoch
+	var once atomic.Bool
+	c.afterCompare = func() {
+		if once.CompareAndSwap(false, true) {
+			storeFromOutside(c, iv5)
+		}
+	}
+	_, ok := c.MarkUnknown("/api/v3/system/status", at)
+	c.afterCompare = nil
+	if s := c.State(); ok || s.Epoch != at+1 || s.AppVersion != iv5 {
+		t.Errorf("mark = %v, State %+v; want no mark over the newer State at epoch %d naming %s", ok, s, at+1, iv5)
+	}
+}
+
 func TestRefusedRequestBodyIsClosed(t *testing.T) {
 	c, err := New("http://sonarr:8989", masked.NewSecret("test-key"), Config{})
 	if err != nil {

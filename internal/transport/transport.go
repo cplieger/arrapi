@@ -28,8 +28,9 @@ type Client struct {
 	state atomic.Pointer[State]
 	data  *http.Client // probes and reads: the exact-origin policy, then the caller's CheckRedirect
 	cmd   *http.Client // commands: no redirect is ever followed
-	// afterCompare, set only by internal tests before the client sends, runs between
-	// the observer's comparison of an answer with the State and its store or anchor.
+	// afterCompare, set only by internal tests while no call runs, runs after each
+	// version comparison in observeVersion and each matching epoch check in
+	// MarkUnknown, before any store or anchor.
 	afterCompare func()
 	key          masked.Secret
 	base         string // the configured base URL without a trailing slash

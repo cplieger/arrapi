@@ -228,7 +228,8 @@ func newClientKey(t *testing.T, f *fakeServer, key masked.Secret, cfg transport.
 
 func run(t *testing.T, c *transport.Client, app string) (*transport.Detection, error) {
 	t.Helper()
-	return walkArms(t.Context(), c, transport.NewProbeRun(), app, false)
+	d, _, err := walkArms(t.Context(), c, app, false)
+	return d, err
 }
 
 // installed runs a detection against f, installs it and clears f's log.

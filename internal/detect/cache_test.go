@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -76,9 +77,9 @@ func TestCacheLazyJoinReusesInstalledDetection(t *testing.T) {
 		t.Fatalf("fresh: %v", err)
 	}
 	f.clearLog()
-	got, ran, err := cache.join(t.Context(), true)
+	got, ran, err := cache.acquire(t.Context(), true)
 	if err != nil || ran || got != d {
-		t.Errorf("lazy join = (%p, ran %v, %v), want the installed %p without a run", got, ran, err, d)
+		t.Errorf("lazy acquire = (%p, ran %v, %v), want the installed %p without a run", got, ran, err, d)
 	}
 	wantRequests(t, f)
 }
@@ -331,9 +332,6 @@ func TestCacheWaiterTakesASuccessItsLeaderOutlived(t *testing.T) {
 	})
 }
 
-// TestCacheWaiterRerunsASuccessStaleWhenItJoined: the leader's run passes its end
-// check, an answer then moves the epoch, and a waiter joins before the run ends; the
-// waiter claims once more and gets a detection of its own run.
 func TestCacheWaiterRerunsASuccessStaleWhenItJoined(t *testing.T) {
 	type outcome struct {
 		d   *transport.Detection
@@ -353,7 +351,7 @@ func TestCacheWaiterRerunsASuccessStaleWhenItJoined(t *testing.T) {
 	t.Run("a run", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			f, c, s, release, leader := setup(t)
-			c.MarkUnknown(series)
+			c.MarkUnknown(series, c.State().Epoch)
 			waiter := make(chan outcome, 1)
 			go func() { d, err := s.cache.run(t.Context()); waiter <- outcome{d, err} }()
 			synctest.Wait()
@@ -373,7 +371,7 @@ func TestCacheWaiterRerunsASuccessStaleWhenItJoined(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			f, c, s, release, leader := setup(t)
 			serveSonarr5(f, v5)
-			c.MarkUnknown(series)
+			c.MarkUnknown(series, c.State().Epoch)
 			read := make(chan error, 1)
 			var out []any
 			go func() { read <- s.Read(t.Context(), readSeries(&out)) }()
@@ -389,10 +387,26 @@ func TestCacheWaiterRerunsASuccessStaleWhenItJoined(t *testing.T) {
 			wantRequests(t, f, "GET /api", "GET /api/v3/system/status", "GET /api", "GET /api/v5/system/status", "GET /api/v5/series")
 		})
 	})
+	t.Run("Current", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			f, c, s, release, leader := setup(t)
+			c.MarkUnknown(series, c.State().Epoch)
+			current := make(chan outcome, 1)
+			go func() { d, _, err := s.Current(t.Context()); current <- outcome{d, err} }()
+			synctest.Wait()
+			close(release)
+			l, got := <-leader, <-current
+			if got.err != nil || got.d == nil || got.d == l.d || c.Current() != got.d {
+				t.Errorf("Current = (%p, %v), want a detection of its own run, installed (Current %p), not the leader's %p",
+					got.d, got.err, c.Current(), l.d)
+			}
+			wantRequests(t, f, "GET /api", "GET /api/v3/system/status", "GET /api", "GET /api/v3/system/status")
+		})
+	})
 }
 
 // onDetected holds the first "arrapi: detected" record until release closes: a run
-// writes it after its end check, so a test can move the epoch between the two.
+// writes it after its end check and before its leader's Install.
 type onDetected struct {
 	reached chan<- struct{}
 	release <-chan struct{}
@@ -412,13 +426,7 @@ func (h *onDetected) Handle(_ context.Context, rec slog.Record) error {
 func (h *onDetected) WithAttrs([]slog.Attr) slog.Handler { return h }
 func (h *onDetected) WithGroup(string) slog.Handler      { return h }
 
-// staleFlight records on f a success anchored one epoch before c's current one, as a
-// run whose end check passed before the epoch moved.
-func staleFlight(c *transport.Client, f *flight) {
-	e := c.State().Epoch - 1
-	f.det = &transport.Detection{Identity: transport.Identity{App: arrapi.AppSonarr, AppVersion: v4}, Epoch: e}
-	f.anchor, f.anchored = e, true
-}
+func newFlight() *flight { return &flight{done: make(chan struct{})} }
 
 func setFlight(c *cache, f *flight) {
 	c.mu.Lock()
@@ -426,48 +434,412 @@ func setFlight(c *cache, f *flight) {
 	c.mu.Unlock()
 }
 
-func TestCacheSecondClaimRefusesAStaleSuccess(t *testing.T) {
+func staleSuccess(f *flight, e uint64) {
+	f.det = &transport.Detection{Identity: transport.Identity{App: arrapi.AppSonarr, AppVersion: v4}, Epoch: e}
+	f.through, f.returned = e, true
+}
+
+func canceledFailure(f *flight, e uint64) {
+	f.err, f.canceled, f.through, f.returned = context.Canceled, true, e, true
+}
+
+type cacheOutcome struct {
+	d   *transport.Detection
+	err error
+}
+
+func goRun(ctx context.Context, c *cache) <-chan cacheOutcome {
+	out := make(chan cacheOutcome, 1)
+	go func() { d, err := c.run(ctx); out <- cacheOutcome{d, err} }()
+	return out
+}
+
+func TestCacheAcquireJoinsTwoRunsThenLeads(t *testing.T) {
+	for name, void := range map[string]func(f *flight, at uint64){
+		"leaders whose contexts ended": canceledFailure,
+		"runs stale at the join":       func(f *flight, at uint64) { staleSuccess(f, at-1) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newFake()
+				serveSonarr4(f, v4)
+				c := newClient(t, f, transport.Config{})
+				cache := newCache(c, arrapi.AppSonarr)
+				at, _ := c.MarkUnknown(series, c.State().Epoch)
+				first, second, third := newFlight(), newFlight(), newFlight()
+				setFlight(cache, first)
+				waiter := goRun(t.Context(), cache)
+				synctest.Wait()
+				void(first, at)
+				setFlight(cache, second)
+				close(first.done)
+				synctest.Wait()
+				select {
+				case w := <-waiter:
+					t.Fatalf("waiter = (%p, %v) after one void join, want it to join the listed run", w.d, w.err)
+				default:
+				}
+				wantRequests(t, f)
+				void(second, at)
+				setFlight(cache, third)
+				close(second.done)
+				w := <-waiter
+				if w.err != nil || w.d == nil || c.Current() != w.d {
+					t.Fatalf("waiter = (%p, %v), want a detection of its own run, installed (Current %p)", w.d, w.err, c.Current())
+				}
+				wantRequests(t, f, "GET /api", "GET /api/v3/system/status")
+				later := goRun(t.Context(), cache)
+				synctest.Wait()
+				third.det, third.through, third.returned = w.d, w.d.Epoch, true
+				close(third.done)
+				if l := <-later; l.err != nil || l.d != w.d {
+					t.Errorf("a call after the waiter's own run = (%p, %v), want the listed run's %p", l.d, l.err, w.d)
+				}
+				wantRequests(t, f, "GET /api", "GET /api/v3/system/status")
+			})
+		})
+	}
+}
+
+// gatedDone holds its caller at the first Done call, which acquire makes after a claim
+// and outside mu, until gate closes.
+type gatedDone struct {
+	context.Context
+	gate <-chan struct{}
+	once sync.Once
+}
+
+func (g *gatedDone) Done() <-chan struct{} {
+	g.once.Do(func() { <-g.gate })
+	return g.Context.Done()
+}
+
+func TestCacheAcquireOutlivesTwoCanceledLeaders(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newFake()
+		serveSonarr4(f, v4)
+		never := make(chan struct{})
+		f.on("GET /api/v3/system/status", held(never, nil), held(never, nil), ans(200, v4, statusBody("Sonarr", v4)))
 		c := newClient(t, f, transport.Config{})
 		cache := newCache(c, arrapi.AppSonarr)
-		first, second := &flight{done: make(chan struct{})}, &flight{done: make(chan struct{})}
-		setFlight(cache, first)
-		c.MarkUnknown(series)
-		waiter := make(chan error, 1)
-		go func() { _, err := cache.run(t.Context()); waiter <- err }()
+		ctx1, cancel1 := context.WithCancel(t.Context())
+		leader1 := goRun(ctx1, cache)
 		synctest.Wait()
-		staleFlight(c, first)
-		c.MarkUnknown(series)
-		setFlight(cache, second)
-		close(first.done)
+		gate := make(chan struct{})
+		waiter := goRun(&gatedDone{Context: t.Context(), gate: gate}, cache)
 		synctest.Wait()
-		staleFlight(c, second)
-		setFlight(cache, nil)
-		close(second.done)
-		if _, ok := errors.AsType[*arrapi.ServerChangedError](<-waiter); !ok {
-			t.Error("the second claim took a success stale at its join, want a *arrapi.ServerChangedError")
+		cancel1()
+		if l := <-leader1; !errors.Is(l.err, context.Canceled) {
+			t.Fatalf("first leader = %v, want its own context.Canceled", l.err)
 		}
-		wantRequests(t, f)
+		ctx2, cancel2 := context.WithCancel(t.Context())
+		leader2 := goRun(ctx2, cache)
+		synctest.Wait()
+		close(gate)
+		synctest.Wait()
+		select {
+		case w := <-waiter:
+			t.Fatalf("waiter = (%p, %v) beside the second leader, want it to join that run", w.d, w.err)
+		default:
+		}
+		wantRequests(t, f, "GET /api", "GET /api/v3/system/status", "GET /api", "GET /api/v3/system/status")
+		cancel2()
+		if l := <-leader2; !errors.Is(l.err, context.Canceled) {
+			t.Fatalf("second leader = %v, want its own context.Canceled", l.err)
+		}
+		if w := <-waiter; w.err != nil || w.d == nil || c.Current() != w.d {
+			t.Errorf("waiter = (%p, %v), want a detection of its own run, installed (Current %p)", w.d, w.err, c.Current())
+		}
+		wantRequests(t, f, "GET /api", "GET /api/v3/system/status", "GET /api", "GET /api/v3/system/status",
+			"GET /api", "GET /api/v3/system/status")
 	})
 }
 
-// TestCacheEndedWaiterClaimsNoMore: a waiter whose context has ended when the stale
-// run it joins has finished returns its context's error, whichever ready case its
-// select picks; the pick is random, so the case runs 32 times.
-func TestCacheEndedWaiterClaimsNoMore(t *testing.T) {
-	for range 32 {
-		c := newClient(t, newFake(), transport.Config{})
+func TestCacheLeaderPanicEndsItsRun(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const value = "a caller's transport"
+		f := newFake()
+		serveSonarr4(f, v4)
+		hold, release := releaser(t)
+		hold2, release2 := releaser(t)
+		f.on("GET /api", held(hold, func(http.ResponseWriter, *http.Request) error { panic(value) }),
+			held(hold2, ans(200, v4, apiBodyNoDeprecated("v3"))))
+		c := newClient(t, f, transport.Config{})
 		cache := newCache(c, arrapi.AppSonarr)
-		c.MarkUnknown(series)
-		run := &flight{done: make(chan struct{})}
-		staleFlight(c, run)
-		close(run.done)
-		setFlight(cache, run)
-		ctx, cancel := context.WithCancel(t.Context())
-		cancel()
-		if _, err := cache.run(ctx); !errors.Is(err, context.Canceled) {
-			t.Fatalf("waiter = %v, want context.Canceled", err)
+		leader := make(chan any, 1)
+		go func() {
+			defer func() { leader <- recover() }()
+			_, _ = cache.run(t.Context())
+		}()
+		synctest.Wait()
+		waiter := goRun(t.Context(), cache)
+		synctest.Wait()
+		release()
+		if p := <-leader; p != value {
+			t.Errorf("leader recovered %v, want its run's panic %q", p, value)
 		}
+		synctest.Wait()
+		later := goRun(t.Context(), cache)
+		synctest.Wait()
+		release2()
+		w, l := <-waiter, <-later
+		if w.err != nil || w.d == nil || l.d != w.d || c.Current() != w.d {
+			t.Errorf("waiter = (%p, %v), later = (%p, %v); want one detection of the waiter's run, installed", w.d, w.err, l.d, l.err)
+		}
+		wantRequests(t, f, "GET /api", "GET /api", "GET /api/v3/system/status")
+	})
+}
+
+func TestCacheLateWaiterTakesTheReplacementItsPeerLed(t *testing.T) {
+	sonarr, radarr := ans(200, v4, statusBody("Sonarr", v4)), ans(200, v4, statusBody("Radarr", v4))
+	pair := []string{"GET /api", "GET /api/v3/system/status"}
+	for _, tc := range []struct {
+		name       string
+		status     []step
+		movedAfter bool
+		requests   []string
+	}{
+		{"a success", []step{sonarr}, false, pair},
+		{"a failure its own mark moved the epoch past", []step{radarr, sonarr}, false, pair},
+		{"that failure with a later mark", []step{radarr, sonarr}, true, slices.Concat(pair, pair)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newFake()
+				serveSonarr4(f, v4)
+				f.on("GET /api/v3/system/status", tc.status...)
+				c := newClient(t, f, transport.Config{})
+				cache := newCache(c, arrapi.AppSonarr)
+				at, _ := c.MarkUnknown(series, c.State().Epoch)
+				stale := newFlight()
+				setFlight(cache, stale)
+				gate := make(chan struct{})
+				late := goRun(&gatedDone{Context: t.Context(), gate: gate}, cache)
+				peer := goRun(t.Context(), cache)
+				synctest.Wait()
+				staleSuccess(stale, at-1)
+				setFlight(cache, nil)
+				close(stale.done)
+				p := <-peer
+				if p.err != nil {
+					wantUnsupported(t, p.err, arrapi.ReasonWrongApp)
+					if e := c.State().Epoch; e != at+2 {
+						t.Errorf("epoch after the replacement failed = %d, want its own mark at %d", e, at+2)
+					}
+				}
+				if tc.movedAfter {
+					c.MarkUnknown(series, c.State().Epoch)
+				}
+				close(gate)
+				l := <-late
+				switch {
+				case tc.movedAfter:
+					if l.err != nil || l.d == nil {
+						t.Errorf("late waiter = (%p, %v), want a detection of its own run", l.d, l.err)
+					}
+				case l.d != p.d || l.err != p.err:
+					t.Errorf("late waiter = (%p, %v), want its peer's replacement (%p, %v)", l.d, l.err, p.d, p.err)
+				}
+				wantRequests(t, f, tc.requests...)
+			})
+		})
+	}
+}
+
+// lockProbe is an ended context whose Err records whether mu was free when it ran.
+type lockProbe struct {
+	context.Context
+	mu       *sync.Mutex
+	unlocked bool
+}
+
+func (p *lockProbe) Err() error {
+	if p.mu.TryLock() {
+		p.mu.Unlock()
+		p.unlocked = true
+	}
+	return context.Canceled
+}
+
+func TestCacheClaimRefusesAnEndedCaller(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		listed bool
+		lazy   bool
+	}{
+		{"an empty slot", false, false},
+		{"a listed run", true, false},
+		{"an installed detection", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFake()
+			serveSonarr4(f, v4)
+			c := newClient(t, f, transport.Config{})
+			cache := newCache(c, arrapi.AppSonarr)
+			if tc.lazy {
+				if _, err := cache.fresh(t.Context(), false); err != nil {
+					t.Fatalf("fresh: %v", err)
+				}
+			}
+			var listed *flight
+			if tc.listed {
+				listed = newFlight()
+				setFlight(cache, listed)
+			}
+			prev := newFlight()
+			ctx := &lockProbe{Context: t.Context(), mu: &cache.mu}
+			cl := cache.claim(ctx, tc.lazy, prev, true)
+			if !errors.Is(cl.err, context.Canceled) || cl.f != nil || cl.det != nil {
+				t.Errorf("claim = %+v, want only the context's error", cl)
+			}
+			if cache.flight != listed || prev.next != nil {
+				t.Errorf("listed %p, replacement %p; want %p and none", cache.flight, prev.next, listed)
+			}
+			if ctx.unlocked {
+				t.Error("claim read the context's error outside mu")
+			}
+		})
+	}
+}
+
+func TestCacheLazyReclaimTakesTheInstalledDetection(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFake()
+		serveSonarr4(f, v4)
+		c := newClient(t, f, transport.Config{})
+		cache := newCache(c, arrapi.AppSonarr)
+		at, _ := c.MarkUnknown(series, c.State().Epoch)
+		stale, listed := newFlight(), newFlight()
+		setFlight(cache, stale)
+		type got struct {
+			d   *transport.Detection
+			ran bool
+			err error
+		}
+		waiter := make(chan got, 1)
+		go func() { d, ran, err := cache.get(t.Context()); waiter <- got{d, ran, err} }()
+		synctest.Wait()
+		installed, err := cache.fresh(t.Context(), false)
+		if err != nil {
+			t.Fatalf("fresh: %v", err)
+		}
+		staleSuccess(stale, at-1)
+		setFlight(cache, listed)
+		close(stale.done)
+		synctest.Wait()
+		select {
+		case w := <-waiter:
+			if w.err != nil || w.ran || w.d != installed {
+				t.Errorf("get = (%p, ran %v, %v), want the installed %p with ran false", w.d, w.ran, w.err, installed)
+			}
+		default:
+			t.Error("the lazy waiter joined the listed run over the installed detection")
+			close(listed.done)
+			<-waiter
+		}
+	})
+}
+
+func TestCacheForcedReclaimLeadsPastAnInstalledDetection(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFake()
+		serveSonarr4(f, v4)
+		c := newClient(t, f, transport.Config{})
+		cache := newCache(c, arrapi.AppSonarr)
+		at, _ := c.MarkUnknown(series, c.State().Epoch)
+		stale := newFlight()
+		setFlight(cache, stale)
+		waiter := goRun(t.Context(), cache)
+		synctest.Wait()
+		installed, err := cache.fresh(t.Context(), false)
+		if err != nil {
+			t.Fatalf("fresh: %v", err)
+		}
+		staleSuccess(stale, at-1)
+		setFlight(cache, nil)
+		close(stale.done)
+		if w := <-waiter; w.err != nil || w.d == nil || w.d == installed {
+			t.Errorf("run = (%p, %v), want a detection of its own run, not the installed %p", w.d, w.err, installed)
+		}
+		wantRequests(t, f, "GET /api", "GET /api/v3/system/status", "GET /api", "GET /api/v3/system/status")
+	})
+}
+
+func TestCacheVoidRunsWaitersShareItsReplacement(t *testing.T) {
+	t.Run("a replacement in flight", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			f := newFake()
+			serveSonarr4(f, v4)
+			hold, release := releaser(t)
+			f.on("GET /api/v3/system/status", held(hold, ans(200, v4, statusBody("Sonarr", v4))))
+			c := newClient(t, f, transport.Config{})
+			cache := newCache(c, arrapi.AppSonarr)
+			at, _ := c.MarkUnknown(series, c.State().Epoch)
+			stale := newFlight()
+			setFlight(cache, stale)
+			one, two := goRun(t.Context(), cache), goRun(t.Context(), cache)
+			synctest.Wait()
+			staleSuccess(stale, at-1)
+			setFlight(cache, nil)
+			close(stale.done)
+			synctest.Wait()
+			release()
+			a, b := <-one, <-two
+			if a.err != nil || b.err != nil || a.d == nil || a.d != b.d {
+				t.Errorf("waiters = (%p, %v) and (%p, %v), want one shared detection", a.d, a.err, b.d, b.err)
+			}
+			wantRequests(t, f, "GET /api", "GET /api/v3/system/status")
+		})
+	})
+	errReplaced := errors.New("the replacement failed")
+	for _, tc := range []struct {
+		name       string
+		ownMark    bool
+		movedAfter bool
+	}{
+		{"a done replacement's failure", false, false},
+		{"a done replacement's failure, its own mark since", true, false},
+		{"a done replacement's failure, another answer since", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newFake()
+				serveSonarr4(f, v4)
+				c := newClient(t, f, transport.Config{})
+				cache := newCache(c, arrapi.AppSonarr)
+				at, _ := c.MarkUnknown(series, c.State().Epoch)
+				stale, replacement := newFlight(), newFlight()
+				setFlight(cache, stale)
+				late := goRun(t.Context(), cache)
+				synctest.Wait()
+				staleSuccess(stale, at-1)
+				setFlight(cache, replacement)
+				if cl := cache.claim(t.Context(), false, stale, true); cl.f != replacement || cl.lead || stale.next != replacement {
+					t.Fatalf("the first re-claim = %+v with replacement %p, want to join the listed %p", cl, stale.next, replacement)
+				}
+				setFlight(cache, nil)
+				replacement.err, replacement.through, replacement.returned = errReplaced, at, true
+				if tc.ownMark {
+					replacement.through, _ = c.MarkUnknown(series, at)
+				}
+				close(replacement.done)
+				if tc.movedAfter {
+					c.MarkUnknown(series, at)
+				}
+				close(stale.done)
+				l := <-late
+				if tc.movedAfter {
+					if l.err != nil || l.d == nil {
+						t.Errorf("late waiter = (%p, %v), want a detection of its own run", l.d, l.err)
+					}
+					wantRequests(t, f, "GET /api", "GET /api/v3/system/status")
+					return
+				}
+				if !errors.Is(l.err, errReplaced) {
+					t.Errorf("late waiter = (%p, %v), want the replacement's failure", l.d, l.err)
+				}
+				wantRequests(t, f)
+			})
+		})
 	}
 }
