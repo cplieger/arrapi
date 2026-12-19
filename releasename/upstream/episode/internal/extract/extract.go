@@ -3,9 +3,9 @@
 
 // Package extract reads the regular expressions and fixed arrays a Sonarr C#
 // donor file declares, and renders them as the Go rule table the episode
-// reader runs. It reads only members (cslex.Members) of the form
-// `static readonly <type> <Name> = <initializer>;` of type Regex,
-// RegexReplace, string[] or a dictionary, whose initializer is a
+// reader runs. It reads only static readonly members (cslex.Members, heads
+// as declaration reads them) of type Regex, RegexReplace, string[] or a
+// dictionary, whose initializer is a
 // `new Regex(...)`, `new RegexReplace(...)`, target-typed `new (...)`, an array
 // of those or of string literals, or a dictionary initializer (ordinal or
 // OrdinalIgnoreCase) whose keys are string literals; and a diacritic

@@ -69,6 +69,10 @@ func extractFixture(src []byte) ([]fixtureMethod, error) {
 	if err != nil {
 		return nil, err
 	}
+	// An interpolated string's holes are code that no check below sees.
+	if i := slices.IndexFunc(toks, func(t cslex.Token) bool { return t.Kind == cslex.Interp }); i >= 0 {
+		return nil, fail(toks[i], "a fixture file with an interpolated string")
+	}
 	members, err := cslex.Members(toks)
 	if err != nil {
 		return nil, err
@@ -120,18 +124,17 @@ type source struct {
 	method int
 }
 
-// attrs is what a member's attribute lists hold: its test case rows, the
-// test case sources it names, its setup attributes, the attributes a test
-// case method may not carry, and the names the reader does not model.
+// attrs is what a member's attribute lists hold. marks are its test case
+// and setup attributes, and other those a test case method may not carry.
 type attrs struct {
 	rows      []caseRow
 	sources   []cslex.Token
 	setups    []cslex.Token
+	marks     []cslex.Token
 	other     []cslex.Token
 	unmodeled []cslex.Token
 }
 
-// caseRow is a TestCase attribute's arguments, at its name.
 type caseRow struct {
 	args [][]cslex.Token
 	at   cslex.Token
@@ -155,9 +158,6 @@ var (
 	paramProducers  = []string{"Values", "Range", "Random", "ValueSource"}
 )
 
-// member reads one member: a type or a directive is noted for file, and a
-// member of the outermost type must be a void method or a static object[]
-// field (file refuses a nested type, so its members are not read).
 func (f *fixtureReader) member(m cslex.Member) error {
 	var a attrs
 	for f.pos = m.Attrs; f.pos < m.Head; {
@@ -171,42 +171,45 @@ func (f *fixtureReader) member(m cslex.Member) error {
 	f.unmodeled = append(f.unmodeled, a.unmodeled...)
 	head := f.toks[m.Head:m.End]
 	f.pos = m.End
+	if m.Types > 1 {
+		return nil // file refuses the nested type that holds m
+	}
+	name, field := arrayField(head)
+	field = field && f.peek().Is(cslex.Punct, "{")
+	if len(a.marks) > 0 && (m.Types == 0 || field || cslex.DeclaresType(head)) {
+		return fail(a.marks[0], "a test case or setup attribute on a member that is not a method")
+	}
 	switch {
 	case cslex.DeclaresType(head):
 		f.types = append(f.types, head)
-		return nil
 	case m.Types == 0:
-		return f.directive(head)
-	case m.Types > 1:
-		return nil
+		return f.directive(head, m.Owner)
+	case field:
+		f.fields = append(f.fields, sourceField{name: name, open: m.End})
+	default:
+		return f.classMethod(&a, m)
 	}
-	return f.classMember(&a, m)
+	return nil
 }
 
-// classMember reads a member of the class, at its head's end: a static
-// object[] field, or a void method whose rows, sources or setup attribute a
-// holds.
-func (f *fixtureReader) classMember(a *attrs, m cslex.Member) error {
+func (f *fixtureReader) classMethod(a *attrs, m cslex.Member) error {
 	head := f.toks[m.Head:m.End]
-	if name, ok := arrayField(head); ok && f.peek().Is(cslex.Punct, "{") {
-		f.fields = append(f.fields, sourceField{name: name, open: m.End})
-		return nil
-	}
 	name, ok := method(head)
 	switch {
 	case !ok || !f.peek().Is(cslex.Punct, "{"):
 		return fail(f.toks[m.Head], "a fixture member that is not a void method or a static object[] field")
 	case len(a.rows) > 0 || len(a.sources) > 0:
 		return f.testMethod(a, head, name)
-	case len(a.setups) > 0 && (!head[len(head)-2].Is(cslex.Punct, "(") || !f.toks[m.End+1].Is(cslex.Punct, "}")):
-		return fail(a.setups[0], "a setup method with parameters or a body is not read")
+	case len(a.setups) > 0 && (!head[0].Keyword("public") || !head[len(head)-2].Is(cslex.Punct, "(") || !f.toks[m.End+1].Is(cslex.Punct, "}")):
+		return fail(a.setups[0], "a setup method that is not public, parameterless and empty")
 	}
 	return nil
 }
 
-// directive notes, for file, a using directive outside every type; a using
-// alias is refused, since it renames what an attribute name binds to.
-func (f *fixtureReader) directive(head []cslex.Token) error {
+// directive notes, for file, a using directive outside every type. One
+// inside a namespace, or an alias, could make a bare attribute name bind to
+// another type.
+func (f *fixtureReader) directive(head []cslex.Token, owner string) error {
 	u := head
 	if len(u) > 0 && u[0].Keyword("global") {
 		u = u[1:]
@@ -214,6 +217,8 @@ func (f *fixtureReader) directive(head []cslex.Token) error {
 	switch {
 	case len(u) < 2 || !u[0].Keyword("using"):
 		return nil
+	case owner != "":
+		return fail(head[0], "a using directive inside a namespace is not read")
 	case u[1].Keyword("static"):
 		f.usingStatics = append(f.usingStatics, head[0])
 	case assignAt(head, head) < len(head):
@@ -296,9 +301,6 @@ func staticModifiers(mods []cslex.Token) bool {
 	return static
 }
 
-// file refuses a fixture file unless it holds one plain class named like no
-// attribute, imports NUnit.Framework, has no using static directive and
-// carries only modeled attributes; code then checks its tokens.
 func (f *fixtureReader) file() error {
 	switch {
 	case len(f.types) == 0:
@@ -309,28 +311,25 @@ func (f *fixtureReader) file() error {
 		return fail(f.usingStatics[0], "a fixture file with a using static directive")
 	case len(f.unmodeled) > 0:
 		return fail(f.unmodeled[0], "a fixture file with an attribute the reader does not model")
-	case !f.nunit:
+	case !f.nunit: // so a bare attribute name binds to NUnit's or fails to compile
 		return fail(f.types[0][0], "a fixture file with no using NUnit.Framework directive")
 	}
 	name, ok := plainClass(f.types[0])
 	switch {
 	case !ok:
-		return fail(f.types[0][0], "a fixture type that is not a plain class")
+		return fail(name, "a fixture type that is not a plain class")
 	case slices.Contains(modeled, name.Text) || strings.HasSuffix(name.Text, "Attribute"):
 		return fail(name, "a fixture class named like an attribute")
 	}
 	return f.code()
 }
 
-// code refuses, for file, an interpolated string (its holes are code no
-// check sees), a [ that opens neither a read attribute list nor [], and a
-// static object[] field no source names.
+// code refuses, for file, a [ that opens neither a read attribute list nor
+// [], since an attribute in a body can mark a local function NUnit finds, and
+// a static object[] field no source names.
 func (f *fixtureReader) code() error {
 	for i, t := range f.toks {
-		switch {
-		case t.Kind == cslex.Interp:
-			return fail(t, "a fixture file with an interpolated string")
-		case t.Is(cslex.Punct, "[") && !f.lists[i] && (i+1 == len(f.toks) || !f.toks[i+1].Is(cslex.Punct, "]")):
+		if t.Is(cslex.Punct, "[") && !f.lists[i] && (i+1 == len(f.toks) || !f.toks[i+1].Is(cslex.Punct, "]")) {
 			return fail(t, "a [ that opens neither an attribute list nor []")
 		}
 	}
@@ -342,25 +341,31 @@ func (f *fixtureReader) code() error {
 	return nil
 }
 
-// plainClass returns the name of the class head declares, and whether the
-// class is neither partial nor abstract and has no type or value parameters.
+// plainClass returns the name of the class head declares, or the token that
+// keeps it from a class with no partial, abstract, type or value parameters.
 func plainClass(head []cslex.Token) (cslex.Token, bool) {
 	i := 0
 	for ; cslex.Modifier(head[i]); i++ {
 		if head[i].Keyword("partial") || head[i].Keyword("abstract") {
-			return cslex.Token{}, false
+			return head[i], false
 		}
 	}
-	return head[i+1], head[i].Keyword("class") && (i+2 == len(head) || head[i+2].Is(cslex.Punct, ":"))
+	switch {
+	case !head[i].Keyword("class"):
+		return head[i], false
+	case i+2 < len(head) && !head[i+2].Is(cslex.Punct, ":"):
+		return head[i+2], false
+	}
+	return head[i+1], true
 }
 
 func (f *fixtureReader) resolve() error {
 	for i := range f.sources {
 		src := &f.sources[i]
-		var at []int
+		var at []sourceField
 		for _, fd := range f.fields {
 			if fd.name.Text == src.name.Text {
-				at = append(at, fd.open)
+				at = append(at, fd)
 			}
 		}
 		if len(at) != 1 {
@@ -375,19 +380,18 @@ func (f *fixtureReader) resolve() error {
 	return nil
 }
 
-// sourceRows reads the rows of the field src names, whose initializer opens
-// at open, one per element.
-func (f *fixtureReader) sourceRows(src *source, open int) ([][]json.RawMessage, error) {
-	if f.mentions(src.name.Text) != 1 {
-		return nil, fail(src.name, "a test case source named outside its declaration")
+// sourceRows reads the rows of fd, the field src names, one per element.
+func (f *fixtureReader) sourceRows(src *source, fd sourceField) ([][]json.RawMessage, error) {
+	if t, ok := f.otherMention(fd.name); ok {
+		return nil, fail(t, "a test case source named outside its declaration")
 	}
-	f.pos = open + 1
+	f.pos = fd.open + 1
 	body, err := f.until("}")
 	if err != nil {
 		return nil, err
 	}
 	if !f.peek().Is(cslex.Punct, ";") {
-		return nil, fail(src.name, "a test case source whose initializer is not one array")
+		return nil, fail(f.peek(), "a test case source whose initializer is not one array")
 	}
 	rows := [][]json.RawMessage{}
 	for _, e := range initializer(body) {
@@ -414,13 +418,19 @@ func (f *fixtureReader) sourceRow(src *source, e []cslex.Token) ([]json.RawMessa
 // row encodes one test case row at at, whose arguments must pair one to one
 // with params, so NUnit fills no default and packs no params array.
 func (f *fixtureReader) row(at cslex.Token, args [][]cslex.Token, params []cslex.Token, fits func([]cslex.Token, cslex.Token) bool) ([]json.RawMessage, error) {
+	const form = "a test case argument in a form its parameter's type does not admit"
+	for _, arg := range args {
+		if len(arg) > 1 && arg[0].Kind == cslex.Ident && cslex.Assignment(arg, 1) {
+			return nil, fail(arg[0], form) // a named property, not a positional argument
+		}
+	}
 	if len(args) != len(params) {
 		return nil, fail(at, "a test case row whose arguments do not match its method's parameters")
 	}
 	row := make([]json.RawMessage, len(args))
 	for i, arg := range args {
 		if !fits(arg, params[i]) {
-			return nil, fail(at, "a test case argument in a form its parameter's type does not admit")
+			return nil, fail(firstOr(arg, at), form)
 		}
 		var err error
 		if row[i], err = f.encode(arg); err != nil {
@@ -436,8 +446,7 @@ func (f *fixtureReader) row(at cslex.Token, args [][]cslex.Token, params []cslex
 var valueTypes = []string{"Quality", "QualitySource", "Resolution", "Modifier"}
 
 // pairs reports whether arg, a source row's argument, fits the parameter
-// type typ: one string literal for string, or typ.Member for a typ of
-// valueTypes.
+// type typ.
 func pairs(arg []cslex.Token, typ cslex.Token) bool {
 	if typ.Keyword("string") {
 		return len(arg) == 1 && arg[0].Kind == cslex.String
@@ -446,8 +455,7 @@ func pairs(arg []cslex.Token, typ cslex.Token) bool {
 }
 
 // literalPairs reports whether arg, a TestCase argument, fits the parameter
-// type typ in a form the donors' rows use: a string literal or null for
-// string, true or false for bool, a decimal literal for int.
+// type typ in a form the donors' rows use.
 func literalPairs(arg []cslex.Token, typ cslex.Token) bool {
 	if len(arg) != 1 {
 		return false
@@ -476,21 +484,20 @@ func (f *fixtureReader) encode(arg []cslex.Token) (json.RawMessage, error) {
 	return compactJSON(map[string]string{"code": string(f.src[arg[0].Start:arg[len(arg)-1].End])})
 }
 
-// mentions counts the file's mentions of name but the sources' own
-// TestCaseSource arguments: each identifier and string literal that equals
-// it.
-func (f *fixtureReader) mentions(name string) int {
-	own := map[int]bool{}
+// otherMention returns an identifier or string literal that names the field
+// whose declarator is decl, other than decl itself and the sources' own
+// TestCaseSource arguments.
+func (f *fixtureReader) otherMention(decl cslex.Token) (cslex.Token, bool) {
+	own := map[int]bool{decl.Start: true}
 	for _, src := range f.sources {
 		own[src.name.Start] = true
 	}
-	n := 0
 	for _, t := range f.toks {
-		if !own[t.Start] && (t.Kind == cslex.Ident || t.Kind == cslex.String) && t.Text == name {
-			n++
+		if !own[t.Start] && (t.Kind == cslex.Ident || t.Kind == cslex.String) && t.Text == decl.Text {
+			return t, true
 		}
 	}
-	return n
+	return cslex.Token{}, false
 }
 
 // initializer is a collection initializer's elements: an optional comma
@@ -539,6 +546,14 @@ func (f *fixtureReader) block() ([]string, error) {
 	}
 }
 
+// firstOr returns toks' first token, or or when toks is empty.
+func firstOr(toks []cslex.Token, or cslex.Token) cslex.Token {
+	if len(toks) > 0 {
+		return toks[0]
+	}
+	return or
+}
+
 func dottedName(parts []cslex.Token) string {
 	texts := make([]string, len(parts))
 	for i, p := range parts {
@@ -577,11 +592,8 @@ func (f *fixtureReader) colonAt(k int) bool {
 	return f.pos+k < len(f.toks) && f.toks[f.pos+k].Is(cslex.Punct, ":")
 }
 
-// attribute reads one attribute into a: a test case's arguments, a test
-// case source's name, a setup attribute, or one a test case method may not
-// carry. It refuses a producer of cases the reader cannot see, and arguments
-// on a modeled attribute but the two test case ones (TestFixture's would
-// run the fixture once per argument set).
+// attribute reads one attribute into a, refusing a producer of cases the
+// reader cannot see.
 func (f *fixtureReader) attribute(a *attrs, param bool) error {
 	t, last, nunit, err := f.attributeName()
 	if err != nil {
@@ -600,13 +612,15 @@ func (f *fixtureReader) attribute(a *attrs, param bool) error {
 	base := strings.TrimSuffix(last.Text, "Attribute")
 	switch {
 	case nunit == testCase || nunit == testCaseSource:
+		a.marks = append(a.marks, t)
 		return f.nunitAttribute(a, t, nunit, split(inner), param)
 	case !param && slices.Contains(methodProducers, base), param && slices.Contains(paramProducers, base):
 		return fail(t, "an attribute that makes test cases the reader cannot see")
-	case len(inner) > 0 && slices.Contains(modeled, nunit):
+	case len(inner) > 0 && slices.Contains(modeled, nunit): // TestFixture's run it once per argument set
 		return fail(t, "a fixture, test or setup attribute with arguments is not read")
 	case slices.Contains(setups, nunit):
 		a.setups = append(a.setups, t)
+		a.marks = append(a.marks, t)
 	}
 	if !param && nunit != test {
 		a.other = append(a.other, t)
@@ -636,8 +650,6 @@ func (f *fixtureReader) attributeName() (first, last cslex.Token, nunit string, 
 	return first, last, nunit, nil
 }
 
-// nunitAttribute adds a TestCase's arguments or a TestCaseSource's name to
-// a.
 func (f *fixtureReader) nunitAttribute(a *attrs, t cslex.Token, nunit string, args [][]cslex.Token, param bool) error {
 	switch {
 	case param:
@@ -718,9 +730,7 @@ func (f *fixtureReader) testMethod(a *attrs, head []cslex.Token, name string) er
 	return nil
 }
 
-// method reads head as the one method form a fixture class holds: public or
-// private, void, a name, then a parameter list that ends the head. It
-// returns the name.
+// method returns the name of the one method form a fixture class holds.
 func method(head []cslex.Token) (string, bool) {
 	i := 0
 	if len(head) > 0 && (head[0].Keyword("public") || head[0].Keyword("private")) {
@@ -734,9 +744,8 @@ func method(head []cslex.Token) (string, bool) {
 	return head[i+1].Text, err == nil && r.pos == len(head)
 }
 
-// plainParams returns the parameter types of a test case method, whose head
-// method read; each parameter must be its attribute lists, a type that is
-// one identifier, a name and an optional = default.
+// plainParams returns the parameter types of a test case method whose head
+// method read.
 func plainParams(head []cslex.Token) ([]cslex.Token, error) {
 	open := parameterList(head, head)
 	params := split(head[open+1 : len(head)-1])
@@ -751,7 +760,7 @@ func plainParams(head []cslex.Token) ([]cslex.Token, error) {
 		}
 		n := r.pos + 2
 		if n > len(p) || p[n-2].Kind != cslex.Ident || p[n-1].Kind != cslex.Ident || n < len(p) && (n+1 == len(p) || !cslex.Assignment(p, n)) {
-			return nil, fail(head[open], "a test case method parameter that is not read")
+			return nil, fail(firstOr(p, head[open]), "a test case method parameter that is not read")
 		}
 		types[i] = p[n-2]
 	}

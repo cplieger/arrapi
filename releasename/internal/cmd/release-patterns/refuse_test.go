@@ -563,7 +563,7 @@ func TestImportRefusesDrift(t *testing.T) {
 		{"options changed", func(f *fixture) { setSymbol(f, 0, "options", []string{"IgnoreCase"}) }, "options changed"},
 		{"fixture missing", func(f *fixture) { delete(f.files, fixtureRepo+"/"+fixtureTest) }, "quality/episode: fetch"},
 		{"fixture has no test case", func(f *fixture) {
-			f.files[fixtureRepo+"/"+fixtureTest] = strings.Replace(fixtureTests, `[TestCase("Name.One.STREAM-X", false)]`, "[Test]", 1)
+			f.files[fixtureRepo+"/"+fixtureTest] = strings.Replace(fixtureTests, "        [TestCase(\"Name.One.STREAM-X\", false)]\n", "", 1)
 		}, "no test case method: renamed or removed"},
 		{"enum members changed", func(f *fixture) {
 			f.files[fixtureRepo+"/"+enumPath] = strings.Replace(fixtureEnum, "Online\n", "Online,\n        Offline\n", 1)
