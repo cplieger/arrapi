@@ -13,6 +13,7 @@ type evidence struct {
 	current    string   // /api "current", or the answering status path's generation
 	deprecated []string // well-formed tokens only; nil when /api was hidden
 	announced  bool     // /api was readable
+	v5Missing  bool     // a Sonarr client's /api/v5 status probe ended on a 404
 }
 
 // selection is the engine a detection chose.
@@ -40,6 +41,13 @@ func (e evidence) lists(tok string) bool {
 	return e.current == tok || slices.Contains(e.deprecated, tok)
 }
 
+// v5Unreachable is ReasonV5Unreachable's rule on both paths: the v5 status probe ended
+// on a 404, and /api announced v5 as current or the /api/v3 status that followed is at
+// major 5 or later; major is 0 when no status answered.
+func (e evidence) v5Unreachable(major int) bool {
+	return e.v5Missing && (e.announced && e.current == "v5" || major >= 5)
+}
+
 // selectEngine applies the selection rule to a status answer from the application
 // want that passed the not-an-API and header checks. It returns the reason of the
 // refusal when no engine reads the server.
@@ -57,13 +65,11 @@ func selectEngine(want string, ev evidence, major int) (selection, arrapi.Unsupp
 	switch {
 	case ev.lists("v5") && major >= 5:
 		return selection{api: arrapi.APIv5, deprecated: ev.current != "v5"}, 0
-	case !ev.announced && ev.current == "v5":
-		return selection{}, arrapi.ReasonUnsupportedVersion
 	case ev.current == "v3" && major == 4:
 		return selection{api: arrapi.APIv3}, 0
-	case !ev.announced && ev.current == "v3" && major >= 5:
+	case ev.v5Unreachable(major):
 		return selection{}, arrapi.ReasonV5Unreachable
-	case ev.current == "v3":
+	case ev.lists("v5") || ev.current == "v3":
 		return selection{}, arrapi.ReasonUnsupportedVersion
 	}
 	return selection{}, arrapi.ReasonUnknownGeneration

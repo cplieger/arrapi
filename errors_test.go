@@ -181,12 +181,6 @@ func TestUnsupportedAPIErrorNamesTheFix(t *testing.T) {
 			[]string{"[redacted]", "/api/v3"},
 		},
 		{
-			"an announced generation arrapi does not declare, its status path 404",
-			&arrapi.UnsupportedAPIError{Reason: arrapi.ReasonV5Unreachable, Current: "v6", Version: "6.0.0.1", Want: "Sonarr", Path: "/api/{current}/system/status"},
-			[]string{"the server announces an API generation arrapi does not declare, and its status path answers 404"},
-			[]string{"v6", "6.0.0.1", "/api/v3", "/api/v5", "reverse proxy"},
-		},
-		{
 			"Sonarr v3 (unsupported)",
 			&arrapi.UnsupportedAPIError{Reason: arrapi.ReasonUnsupportedVersion, App: "Sonarr", Version: "3.0.10.1567", Want: "Sonarr", Path: "/api/v3/system/status"},
 			[]string{"this Sonarr version is not supported", "arrapi reads Sonarr 4 over /api/v3 and Sonarr 5 and later over /api/v5"},

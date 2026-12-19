@@ -40,8 +40,6 @@ func httpclientInTree(err error) string {
 	return httpclientInTree(errors.Unwrap(err))
 }
 
-// TestSelectedFailuresUseArrapiErrorTypes runs sonarr/errorsurface_test.go's checks
-// over radarr's own paths, its Check classification included.
 func TestSelectedFailuresUseArrapiErrorTypes(t *testing.T) {
 	for name, tc := range map[string]struct {
 		run  func(*testing.T) error

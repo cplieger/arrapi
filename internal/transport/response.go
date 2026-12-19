@@ -138,9 +138,9 @@ func rawMessage(raw string) string {
 	return ""
 }
 
-// readInto decodes the accepted answer resp into a.out. A failed read is returned as
-// readErr, the raw error, for the caller to judge as a transport outcome. cutJSON reads
-// the media type as sent, since the error's ContentType is redacted and cut.
+// readInto returns a failed read as readErr, the raw error, for the caller to judge as
+// a transport outcome. cutJSON reads the media type as sent, since the error's
+// ContentType is redacted and cut.
 func (c *Client) readInto(a *attempt, resp *http.Response) (cutJSON bool, readErr, err error) {
 	if a.media != "" {
 		readErr, err = c.readFile(a, resp)

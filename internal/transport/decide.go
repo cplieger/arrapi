@@ -73,8 +73,10 @@ const (
 type Result struct {
 	Err      error
 	Path     string // the attempt's path as its errors carry it
-	SelfMark uint64 // the epoch the attempt's own header-less answer stored at its admitted epoch; 0 otherwise
-	Status   int    // the status of the failure answer the attempt ended on, the one inside a version change included; 0 otherwise
+	SelfMark uint64 // the self mark the attempt holds at its end (heldSelfMark); 0 when none
+	// Status is the status of the failure answer the attempt ended on, the one inside a
+	// version change included; 0 otherwise.
+	Status int
 	// RetryAfter is the wait the attempt asked for, clamped to [0,
 	// httpclient.RetryAfterCap]: a failure answer's Retry-After, or the RetryAfterHint of
 	// a transport, body-read or redirect-refusal error reduced by httpclient.LogSafeError;
@@ -85,7 +87,7 @@ type Result struct {
 	// Cause is httpclient.CauseOf as fail, or endAttempt's redirect-refusal arm, reads
 	// the attempt's error; CauseUnknown otherwise.
 	Cause httpclient.Cause
-	Sent  bool // the call's retry budget charges this attempt; false when arrapi refused it before, or could not build its request
+	Sent  bool // the call's budget charges this attempt
 	// CutJSON is readInto's cutJSON verdict.
 	CutJSON bool
 }
