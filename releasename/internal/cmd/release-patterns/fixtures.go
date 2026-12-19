@@ -253,13 +253,13 @@ func (f *fixtureReader) sourceRows(src source) ([][]json.RawMessage, error) {
 	for _, e := range initializer(body) {
 		args := [][]cslex.Token{e}
 		inner, ok := objectArray(e)
-		switch bare := unwrap(e); {
+		switch {
 		case len(e) == 0:
 			return nil, fail(src.name, "an empty test case source element")
 		case ok:
 			args = initializer(inner)
-		case slices.ContainsFunc(bare, func(t cslex.Token) bool { return t.Keyword("new") }):
-			return nil, fail(bare[0], "a test case source element that is not read")
+		case slices.ContainsFunc(e, func(t cslex.Token) bool { return t.Keyword("new") }):
+			return nil, fail(e[0], "a test case source element that is not read")
 		}
 		row, err := f.row(src.name, args)
 		if err != nil {
@@ -268,18 +268,6 @@ func (f *fixtureReader) sourceRows(src source) ([][]json.RawMessage, error) {
 		rows = append(rows, row)
 	}
 	return rows, nil
-}
-
-// unwrap strips the parentheses that enclose all of e.
-func unwrap(e []cslex.Token) []cslex.Token {
-	for len(e) > 2 && e[0].Is(cslex.Punct, "(") {
-		r := &tokReader{toks: e, pos: 1}
-		if _, err := r.until(")"); err != nil || r.pos != len(e) {
-			break
-		}
-		e = e[1 : len(e)-1]
-	}
-	return e
 }
 
 // initializer is a collection initializer's elements: an optional comma
