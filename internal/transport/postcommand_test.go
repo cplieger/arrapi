@@ -29,6 +29,19 @@ func (r *records) Handle(_ context.Context, rec slog.Record) error {
 func (r *records) WithAttrs([]slog.Attr) slog.Handler { return r }
 func (r *records) WithGroup(string) slog.Handler      { return r }
 
+// atLeast returns the messages of the records at level or above.
+func (r *records) atLeast(level slog.Level) []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []string
+	for _, rec := range r.recs {
+		if rec.Level >= level {
+			out = append(out, rec.Message)
+		}
+	}
+	return out
+}
+
 // find returns the attrs of the records with message msg, rendered as text.
 func (r *records) find(msg string) []map[string]string {
 	r.mu.Lock()
@@ -150,7 +163,7 @@ func TestPostAcceptsAnInvalidAnswerWithoutWarning(t *testing.T) {
 	if res := c.Post(t.Context(), d, "/api/v3/command", map[string]any{}); res.Err != nil || res.Verdict != transport.VerdictAccept {
 		t.Errorf("Post = (err %v, verdict %v), want accepted", res.Err, res.Verdict)
 	}
-	if got := rec.find(unreadAnswer); len(got) != 0 {
-		t.Errorf("Post logged %v", got)
+	if got := rec.atLeast(slog.LevelWarn); len(got) != 0 {
+		t.Errorf("Post logged %q", got)
 	}
 }

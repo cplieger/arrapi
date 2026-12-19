@@ -723,3 +723,26 @@ func TestCloseReleasesTheCallerTransportsIdleConnections(t *testing.T) {
 		t.Errorf("CloseIdleConnections ran %d times, want 2", n)
 	}
 }
+
+func TestDetectJudgesTheStatusInOrder(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status step
+		want   arrapi.UnsupportedReason
+	}{
+		"another application naming no version": {ans(200, v4, `{"appName":"Radarr"}`), arrapi.ReasonNotAPI},
+		"another application with no header":    {ans(200, "", statusBody("Radarr", v4)), arrapi.ReasonWrongApp},
+		"Sonarr with no header":                 {ans(200, "", statusBody("Sonarr", v4)), arrapi.ReasonNoVersionHeader},
+	} {
+		for _, hidden := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, /api hidden %v", name, hidden), func(t *testing.T) {
+				f := newFake().sonarr4(v4)
+				if hidden {
+					f.on("GET /api", ans(404, v4, ""))
+				}
+				f.on("GET /api/v3/system/status", tc.status)
+				_, err := newClient(t, f).Info(t.Context())
+				wantUnsupported(t, err, tc.want)
+			})
+		}
+	}
+}

@@ -33,12 +33,12 @@ func init() {
 // send their exception-built errors without it (Sonarr#9161), so false means unknown,
 // never "a proxy".
 type StatusError struct {
-	Message    string // the server's one-line message, key redacted (error-model "message", else ProblemDetails "title"); "" when none
+	Message    string // the server's one-line message, key redacted, at most 512 bytes (error-model "message", else ProblemDetails "title"); "" when none or when Body was cut
 	Body       string // the capture: key redacted, sanitized keeping CR and LF (safe for a sink that escapes them), at most 64 KiB, ending in "..." when cut
 	Path       string // the request path without its query; a detection probe of an announced generation arrapi does not declare reads /api/{current}/system/status
 	Code       int
 	retryAfter time.Duration
-	Attributed bool // the answer carried the X-Application-Version of the detection the request was sent on; false for a detection probe's answer and for the Status inside a *ServerChangedError
+	Attributed bool // the answer carried the X-Application-Version of the detection the request was sent on, which a proxy can copy; false for a detection probe's answer and for the Status inside a *ServerChangedError
 }
 
 var (
@@ -173,7 +173,7 @@ func (e *RedirectRefusedError) Error() string {
 // invalid character or escape sequence, at most 12 bytes, escaped by Go's quoting. No
 // Offset reaches Err, since an answer's bytes or a field type can choose it.
 type DecodeError struct {
-	Err         error  // the decoder's error with server values removed, or nil (see Unwrap)
+	Err         error  // the decoder's error as Unwrap describes it, or nil
 	Method      string // the request method; "GET" on every DecodeError arrapi returns; a logged one from a command's answer says "POST"
 	Path        string // the request path relative to the base URL, without its query, as StatusError.Path carries it
 	ContentType string // the answer's Content-Type media type for display: parameters dropped, key redacted, single-line, at most 64 bytes; "" when absent; a status answer's kind is its UnsupportedReason, not this
@@ -203,18 +203,40 @@ func (e *DecodeError) Error() string {
 // answer or item, a refused file, and whenever its text would render the client's key.
 func (e *DecodeError) Unwrap() error { return e.Err }
 
-// UnsupportedReason says why a server cannot be read.
+// UnsupportedReason says why a server cannot be read. Detection judges a status path's
+// 200 answer in this order and stops at the first reason that holds: ReasonDamagedAnswer
+// or ReasonNotAPI, ReasonWrongApp, ReasonNoVersionHeader, then the version reasons, which
+// read the major of its X-Application-Version.
 type UnsupportedReason int
 
 // The reasons a server cannot be read.
 const (
-	ReasonV5Unreachable      UnsupportedReason = iota + 1 // /api/v5/system/status answers 404 while /api announces v5 or /api/v3 answers as Sonarr 5 or later, or an announced later generation's status path answers 404
-	ReasonUnsupportedVersion                              // a Sonarr below 4, one announcing or answering API v3 at a major other than 4, or one answering /api/v5 at a major below 5
-	ReasonUnknownGeneration                               // the server announces no API generation arrapi implements
-	ReasonWrongApp                                        // system/status names another application
-	ReasonNotAPI                                          // a status path answers 200 with no usable status that is not a ReasonDamagedAnswer: a web page (wrong base path), another API's JSON, JSON naming no application or version, a body over the cap
-	ReasonNoVersionHeader                                 // a status answer, or a successful data or command answer, carries no single well-formed X-Application-Version
-	ReasonDamagedAnswer                                   // a status path answers 200 with a JSON media type and a body, read whole within the cap, that does not parse: the server or a proxy in front of it cut or broke the answer
+	// ReasonV5Unreachable: a Sonarr client's status probe of an announced generation v5 or
+	// later answered 404; or, with /api hidden, /api/v5/system/status answered 404 and the
+	// /api/v3 status named Sonarr at a major of 5 or later.
+	ReasonV5Unreachable UnsupportedReason = iota + 1
+	// ReasonUnsupportedVersion: a Sonarr status at a major no API that answered serves:
+	// /api/v3 at a major below 4, or at 5 or later where /api announced current v3 and no
+	// v5; with /api hidden, /api/v5 at a major below 5.
+	ReasonUnsupportedVersion
+	// ReasonUnknownGeneration: /api announced no generation arrapi reads at the status's
+	// major: for Radarr no v3 among current and deprecated; for Sonarr a current other
+	// than v3 where v5 is not listed or the major is below 5.
+	ReasonUnknownGeneration
+	// ReasonWrongApp: the status names an application and a version, and the application
+	// is not the client's, ASCII case aside.
+	ReasonWrongApp
+	// ReasonNotAPI: the 200 body is no status: it does not decode and is no
+	// ReasonDamagedAnswer (a web page), it is over the cap, or it decodes with an empty
+	// appName or version (another API's JSON).
+	ReasonNotAPI
+	// ReasonNoVersionHeader: the client's application answered its status without a single
+	// well-formed X-Application-Version; also a successful data or command answer without
+	// one, which a command's error wraps in ErrCommandOutcomeUnknown.
+	ReasonNoVersionHeader
+	// ReasonDamagedAnswer: the 200 body has a JSON media type, was read whole within the
+	// cap, and has a JSON syntax error.
+	ReasonDamagedAnswer
 )
 
 // UnsupportedAPIError says the server answered but cannot be read; Error names the fix.
@@ -337,18 +359,34 @@ var ErrCommandOutcomeUnknown = errors.New("arrapi: the command's outcome is unkn
 // nothing either way; ErrCommandOutcomeUnknown is both of those cases.
 var ErrCommandNotSent = errors.New("arrapi: the command was not sent")
 
-// CheckReason says what a failed connection check found to fix.
+// CheckReason says what a failed connection check found to fix. A check takes the first
+// that holds, in this order: CheckKey for a key New refuses, the reason of an
+// *UnsupportedAPIError, a body read failure, a *ServerChangedError, the code of a
+// *StatusError, then CheckURL. Each is matched in the error's tree.
 type CheckReason int
 
 // The reasons a connection check fails.
 const (
-	CheckKey         CheckReason = iota + 1 // the key is refused: a 401 or 403, or a key New refuses
-	CheckBasePath                           // nothing answers at the URL's path: the last status path detection tries answered 404
-	CheckURL                                // the URL or the path to it: New refuses the URL; a *StatusError with code 400, which a TLS port can send to a plain http:// request; or any failure no other reason matches: a dial, DNS, TLS or redirect failure (a sign-in portal on another origin included), or the 5 s bound ending before the failing probe's answer arrived
-	CheckWrongApp                           // the URL answers as another application
-	CheckUnsupported                        // the application answers, but arrapi cannot read it: its version, its API generation, or a reverse proxy hiding /api/v5 or X-Application-Version
-	CheckNotArrAPI                          // a status path answers 200 with no usable status that is not a ReasonDamagedAnswer (ReasonNotAPI): a web page (fix the base path, or what answers at the URL), a sign-in portal on the same origin, another JSON API, a body over the cap; no *StatusError, so no status to show
-	CheckServer                             // the server or a proxy in front of it failed: a status other than 400, 401, 403 or 404 (its *StatusError), a ReasonDamagedAnswer (its *DecodeError), a probe answer whose body could not be read once its headers arrived (the 5 s bound ending mid-body included), or a server version change during the check, whatever its status
+	// CheckKey: New refuses the key, or a *StatusError has code 401 or 403.
+	CheckKey CheckReason = iota + 1
+	// CheckBasePath: a *StatusError has code 404.
+	CheckBasePath
+	// CheckURL: New refuses the URL, a *StatusError has code 400, which a TLS port can send
+	// to a plain http:// request, or no other reason holds: a dial, DNS, TLS or redirect
+	// failure, a sign-in portal on another origin, or the 5 s bound ending before the
+	// failing probe's answer arrived.
+	CheckURL
+	// CheckWrongApp: ReasonWrongApp.
+	CheckWrongApp
+	// CheckUnsupported: any other reason of an *UnsupportedAPIError: ReasonV5Unreachable,
+	// ReasonUnsupportedVersion, ReasonUnknownGeneration or ReasonNoVersionHeader.
+	CheckUnsupported
+	// CheckNotArrAPI: ReasonNotAPI, which a sign-in portal on the same origin also gives.
+	CheckNotArrAPI
+	// CheckServer: ReasonDamagedAnswer, a *ServerChangedError, a *StatusError with a code
+	// other than 400, 401, 403 and 404, or a probe answer whose body failed to read after
+	// its headers arrived, the 5 s bound ending mid-body included.
+	CheckServer
 )
 
 // CheckError is a failed connection check: Reason says what to fix, Err is the

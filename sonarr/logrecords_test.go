@@ -158,3 +158,30 @@ func TestDetectedRecordCarriesNoServerText(t *testing.T) {
 		})
 	}
 }
+
+func TestLoggedErrorTextIsAnErrorValue(t *testing.T) {
+	rec := &records{}
+	f := newFake().sonarr4(v4)
+	f.on(v4Series, ans(http.StatusServiceUnavailable, v4, ""))
+	c := newClient(t, f, WithMaxAttempts(2), WithLogger(slog.New(rec)), WithLoggedErrorText(true))
+	if _, err := c.Series(t.Context()); err == nil {
+		t.Fatal("Series succeeded on a 503")
+	}
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	n := 0
+	for _, r := range rec.recs {
+		r.Attrs(func(a slog.Attr) bool {
+			if a.Key == "error" {
+				n++
+				if _, ok := a.Value.Any().(error); !ok {
+					t.Errorf("%s: error attribute %v is a %v, want an error value", r.Message, a.Value, a.Value.Kind())
+				}
+			}
+			return true
+		})
+	}
+	if n == 0 {
+		t.Fatal("no record carries an error attribute")
+	}
+}

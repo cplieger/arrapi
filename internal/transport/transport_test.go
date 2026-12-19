@@ -251,11 +251,6 @@ func TestNullAnswerIsADecodeError(t *testing.T) {
 	}
 }
 
-// TestGetJSONDecodeErrorCarriesNoServerText pins, through GetJSON, that a decode error
-// renders none of the value the server sent and wraps at most the decoder's error with
-// its server values removed: a copy of the *json.SyntaxError with Offset 0, a rebuilt
-// *json.UnmarshalTypeError, or nothing. A key opening with four digits parses as a
-// year, after which time.ParseError quotes the rest of it.
 func TestGetJSONDecodeErrorCarriesNoServerText(t *testing.T) {
 	const path = "/api/v3/history/since"
 	type record struct {

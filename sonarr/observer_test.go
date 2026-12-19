@@ -334,15 +334,17 @@ func TestObserverSentOnceCallsReportOneAttempt(t *testing.T) {
 
 func TestObserverErrorsOmitFailedDialHostAndRedactEchoedKey(t *testing.T) {
 	tests := []struct {
-		name  string
-		step  step
-		carry string
+		name    string
+		step    step
+		carry   string
+		message string // the redacted message both records' *StatusError hold; "" for none
 	}{
 		{name: "a failed dial renders no URL", step: dialFails, carry: "sonarr.test"},
 		{
-			name:  "an echoed key is redacted",
-			step:  ans(400, v4, `{"message":"unknown api key `+testKeyText+`"}`),
-			carry: testKeyText,
+			name:    "an echoed key is redacted",
+			step:    ans(400, v4, `{"message":"unknown api key `+testKeyText+`"}`),
+			carry:   testKeyText,
+			message: "unknown api key [redacted]",
 		},
 	}
 	for _, tc := range tests {
@@ -372,8 +374,12 @@ func TestObserverErrorsOmitFailedDialHostAndRedactEchoedKey(t *testing.T) {
 				t.Fatalf("the read's last attempt and outcome carry %v and %v, want its failure", last.Err, o.Err)
 			}
 			for _, e := range []error{last.Err, o.Err} {
-				if se, ok := errors.AsType[*arrapi.StatusError](e); ok && (strings.Contains(se.Message, tc.carry) || strings.Contains(se.Body, tc.carry)) {
-					t.Errorf("a record's StatusError holds %q: Message %q, Body %q", tc.carry, se.Message, se.Body)
+				se, ok := errors.AsType[*arrapi.StatusError](e)
+				if ok != (tc.message != "") {
+					t.Fatalf("errors.As(%v, *StatusError) = %v, want %v", e, ok, tc.message != "")
+				}
+				if ok && (se.Message != tc.message || !strings.Contains(se.Body, tc.message) || strings.Contains(se.Message+se.Body, tc.carry)) {
+					t.Errorf("a record's StatusError: Message %q, Body %q; want %q in both and no %q", se.Message, se.Body, tc.message, tc.carry)
 				}
 			}
 		})
@@ -403,5 +409,20 @@ func TestObserverReadsTheCommandVerdict(t *testing.T) {
 	}
 	if o := w.lastOutcome(t); !errors.Is(o.Err, arrapi.ErrCommandNotSent) {
 		t.Errorf("Outcome.Err = %v, want ErrCommandNotSent", o.Err)
+	}
+}
+
+func TestObserverReportsTheBlockedV5Probe(t *testing.T) {
+	f := newFake().sonarr5(v5)
+	f.on("GET /api/v5/system/status", ans(404, v5, ""))
+	w := &watcher{}
+	_, err := newClient(t, f, WithObserver(w.observer())).Info(t.Context())
+	wantUnsupported(t, err, arrapi.ReasonV5Unreachable)
+	if ue, _ := errors.AsType[*arrapi.UnsupportedAPIError](err); ue.Err != nil {
+		t.Errorf("UnsupportedAPIError.Err = %v, want nil", ue.Err)
+	}
+	last := w.attempts[len(w.attempts)-1]
+	if se, ok := errors.AsType[*arrapi.StatusError](last.Err); !ok || se.Code != http.StatusNotFound || se.Path != "/api/v5/system/status" {
+		t.Errorf("the last attempt's Err = %v, want the v5 status probe's 404", last.Err)
 	}
 }

@@ -606,3 +606,23 @@ func TestCheckClosesItsOwnPool(t *testing.T) {
 		t.Errorf("connections left open after Check: %v of %d", left, opened)
 	}
 }
+
+func TestCheckBasePathFromAWrapped404(t *testing.T) {
+	var paths []string
+	rt := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		paths = append(paths, req.URL.Path)
+		return nil, fmt.Errorf("gateway: %w", &arrapi.StatusError{Code: http.StatusNotFound, Path: "/api"})
+	})
+	_, err := Check(t.Context(), fakeBase, testKey, WithLogger(slog.New(slog.DiscardHandler)), WithHTTPClient(&http.Client{Transport: rt}))
+	wantCheck(t, err, arrapi.CheckBasePath)
+	if se, ok := errors.AsType[*arrapi.StatusError](err); !ok || se.Code != http.StatusNotFound {
+		t.Errorf("errors.As(*StatusError) = %v, %v; want the 404", se, ok)
+	}
+	if len(paths) != 1 || paths[0] != "/api" {
+		t.Errorf("requests %q, want /api alone", paths)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

@@ -138,9 +138,9 @@ func rawMessage(raw string) string {
 	return ""
 }
 
-// readInto reads at most a.limit bytes of the accepted answer resp and decodes it into
-// a.out. An over-cap body is rejected, never decoded cut. A failed read is returned as
-// the raw error for the caller to judge as a transport outcome. cutJSON is the verdict
+// readInto decodes the accepted answer resp into a.out when its body fits a.limit; an
+// over-cap body is rejected, never decoded cut. A failed read is returned as readErr,
+// the raw error, for the caller to judge as a transport outcome. cutJSON is the verdict
 // on the answer as sent: read whole within its cap, with a JSON media type, it does
 // not parse (a *json.SyntaxError).
 func (c *Client) readInto(a *attempt, resp *http.Response) (cutJSON bool, readErr, err error) {
@@ -344,14 +344,14 @@ func ASCIIEqualFold(a, b string) bool {
 	return true
 }
 
-// newDecodeError names the decoder's err in arrapi's words and keeps of it only what
-// holds no server value: a decoder's error can quote any part of the value it rejected
-// (time.ParseError the unparsed suffix, UnmarshalTypeError a number literal or a map
-// key, an UnmarshalJSON method anything), and a server can echo the key there. A
-// *json.SyntaxError keeps its text, which quotes at most one escaped character or
-// escape sequence; an UnmarshalTypeError is rebuilt from the kind word, declared names
-// and answerType; any other cause is dropped. Both lose Offset: the
-// answer's bytes choose where decoding stops, and a field type can set any integer.
+// newDecodeError names the decoder's err in arrapi's words and keeps of it a
+// *json.SyntaxError, whose text quotes at most one escaped character or escape sequence,
+// or an UnmarshalTypeError rebuilt from the kind word, declared names and answerType.
+// Any other cause is dropped: a decoder's error can quote any part of the value it
+// rejected (time.ParseError the unparsed suffix, UnmarshalTypeError a number literal or
+// a map key, an UnmarshalJSON method anything), and a server can echo the key there.
+// Both kept causes lose Offset: the answer's bytes choose where decoding stops, and a
+// field type can set any integer.
 func newDecodeError(out reflect.Type, err error) decodeFault {
 	if se, ok := errors.AsType[*json.SyntaxError](err); ok {
 		safe := *se
