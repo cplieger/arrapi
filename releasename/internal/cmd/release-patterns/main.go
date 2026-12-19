@@ -183,10 +183,11 @@ type licenseDecl struct {
 	SHA256 string `json:"sha256"`
 }
 
-// symbolDecl is one imported C# symbol. Owner is the dotted namespace and
-// type path that declares it (global:: for the global namespace). Groups maps a source pattern's named groups to
-// Source names, Captures lists other groups the parser reads, and Members
-// maps an enum's members to the Sources they stand for.
+// symbolDecl is one imported C# symbol. Owner is the path of the namespace
+// and types that declare it, as cslex.Member spells it (global:: for the
+// global namespace). Groups maps a source pattern's named groups to Source
+// names, Captures lists other groups the parser reads, and Members maps an
+// enum's members to the Sources they stand for.
 type symbolDecl struct {
 	Groups   map[string]string   `json:"groups,omitempty"`
 	Members  map[string][]string `json:"members,omitempty"`
@@ -357,7 +358,7 @@ func (c *classDecl) validate() error {
 	return nil
 }
 
-// qualified is the symbol with its owner path, as C# writes it.
+// qualified is the symbol with its owner path, in the manifest's notation.
 func (s *symbolDecl) qualified() string {
 	if s.Owner == globalOwner {
 		return globalOwner + s.Symbol

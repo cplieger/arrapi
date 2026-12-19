@@ -225,17 +225,25 @@ func (l *lexer) token(rest string, r rune, w int) error {
 	return nil
 }
 
-// punct emits the punctuation rune r of width w at pos, refusing a Unicode
-// escape and a formatting character, which could hide an identifier.
 func (l *lexer) punct(rest string, r rune, w int) error {
-	switch {
-	case r == '\\' && len(rest) > 1 && (rest[1] == 'u' || rest[1] == 'U'):
-		return l.fail(l.pos, "a Unicode escape in an identifier is not read")
-	case unicode.Is(unicode.Cf, r):
-		return l.fail(l.pos, "a formatting character in code is not read")
+	if what := hidden(rest, r); what != "" {
+		return l.fail(l.pos, what)
 	}
 	l.emit(Punct, rest[:w], l.pos, l.pos+w, false)
 	return nil
+}
+
+// hidden is the refusal of r at the start of rest in code, a hole's code
+// included: a Unicode escape or a formatting character could hide an
+// identifier from a reader that matches names. It is "" for any other rune.
+func hidden(rest string, r rune) string {
+	switch {
+	case r == '\\' && len(rest) > 1 && (rest[1] == 'u' || rest[1] == 'U'):
+		return "a Unicode escape in an identifier is not read"
+	case unicode.Is(unicode.Cf, r):
+		return "a formatting character in code is not read"
+	}
+	return ""
 }
 
 // literal reads the string, character or interpolated string literal that
@@ -562,7 +570,8 @@ func (l *lexer) textUnit(s literalAt, i int, units []uint16) (out []uint16, n in
 var closers = map[byte]byte{'(': ')', '[': ']', '{': '}'}
 
 // hole reads the code of the interpolation hole that starts at i, in s, for
-// its boundary only; it returns the offset after the } that closes the hole.
+// its boundary, refusing what hidden refuses in code; it returns the offset
+// after the } that closes the hole.
 func (l *lexer) hole(s literalAt, i int) (int, error) {
 	var stack []byte
 	for i < len(l.src) {
@@ -588,7 +597,10 @@ func (l *lexer) hole(s literalAt, i int) (int, error) {
 		case rest[0] == ':' && len(stack) == 0:
 			return l.format(s, i+1)
 		default:
-			_, w := utf8.DecodeRuneInString(rest)
+			r, w := utf8.DecodeRuneInString(rest)
+			if what := hidden(rest, r); what != "" {
+				return 0, l.fail(i, what)
+			}
 			i += w
 		}
 	}

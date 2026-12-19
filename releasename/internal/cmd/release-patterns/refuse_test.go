@@ -533,7 +533,8 @@ func TestImportRefusesDrift(t *testing.T) {
 		{"symbol renamed", func(f *fixture) {
 			f.files[fixtureRepo+"/"+parserPath] = strings.Replace(fixtureParser, "SourceRegex", "SourceRegexV2", 1)
 		}, "Arr.QualityParser.SourceRegex: renamed or removed"},
-		{"an owner left out", func(f *fixture) { setSymbol(f, 2, "owner", "") }, "source-enum/episode: no owner"},
+		{"an owner left out", func(f *fixture) { delete(f.manifest["symbols"].([]any)[2].(map[string]any), "owner") }, "source-enum/episode: no owner"},
+		{"an empty owner", func(f *fixture) { setSymbol(f, 2, "owner", "") }, "source-enum/episode: no owner"},
 		{"the global namespace for an enum in a namespace", func(f *fixture) { setSymbol(f, 2, "owner", "global::") }, enumPath + " global::QualitySource: renamed or removed"},
 		{"source groups changed", func(f *fixture) {
 			f.files[fixtureRepo+"/"+parserPath] = strings.Replace(fixtureParser, `(?<stream>STREAM[-_. ]X|STREAMX)`, `(?<stream>STREAM[-_. ]X|STREAMX)|(?<tape>TAPE)`, 1)

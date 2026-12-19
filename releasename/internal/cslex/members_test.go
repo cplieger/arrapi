@@ -59,7 +59,7 @@ func TestMembers(t *testing.T) {
 			{"", "namespace A", 0}, {"A", "internal static class C", 0}, {"A.C", "static int F = 1", 1},
 		}},
 		{"a nested type and an enum at namespace scope", "namespace N { enum E { X, Y } class C { class D { int F = 1; } int G = 2; } }", []member{
-			{"", "namespace N", 0}, {"N", "enum E", 0}, {"N", "class C", 0}, {"N.C", "class D", 1}, {"N.C.D", "int F = 1", 2}, {"N.C", "int G = 2", 1},
+			{"", "namespace N", 0}, {"N", "enum E", 0}, {"N", "class C", 0}, {"N.C", "class D", 1}, {"N.C+D", "int F = 1", 2}, {"N.C", "int G = 2", 1},
 		}},
 		{"a type's parameter count is part of its name", "class Box<T, U> where T : class { int F = 1; }", []member{
 			{"", "class Box < T , U > where T : class", 0}, {"Box`2", "int F = 1", 1},
@@ -101,6 +101,12 @@ func TestMembers(t *testing.T) {
 		{"the semicolon after a type or enum body is part of it", "class C { };\nenum E { A };\nclass D { }\n", []member{
 			{"", "class C", 0}, {"", "enum E", 0}, {"", "class D", 0},
 		}},
+		{"a type nested in a type joins with + and a namespace with a dot", "namespace N { class Parser { static int R = 1; } }\nclass M { class Parser { static int R = 2; } }\n", []member{
+			{"", "namespace N", 0}, {"N", "class Parser", 0}, {"N.Parser", "static int R = 1", 1}, {"", "class M", 0}, {"M", "class Parser", 1}, {"M+Parser", "static int R = 2", 2},
+		}},
+		{"an object initializer before a later variable is part of the field", "class C { static object Other = new object() { }, L = new(); int F = 1; }", []member{
+			{"", "class C", 0}, {"C", "static object Other = new object ( )", 1}, {"C", "int F = 1", 1},
+		}},
 		{"a file-local type is its own owner", "namespace N;\nfile static class Parser { static int F = 1; }\n", []member{
 			{"", "namespace N", 0}, {"N", "file static class Parser", 0}, {"N.file:Parser", "static int F = 1", 1},
 		}},
@@ -121,7 +127,7 @@ func TestMembers(t *testing.T) {
 // file-scoped namespace included; any other member opens none.
 func TestMembersOpens(t *testing.T) {
 	for src, want := range map[string][]string{
-		"namespace A.B { class C<T> { class D { } int F; } }": {"A.B", "A.B.C`1", "A.B.C`1.D", ""},
+		"namespace A.B { class C<T> { class D { } int F; } }": {"A.B", "A.B.C`1", "A.B.C`1+D", ""},
 		"namespace N;\npartial class C { }\nenum E { X }":     {"N", "N.C", ""},
 	} {
 		t.Run(src, func(t *testing.T) {
@@ -147,6 +153,10 @@ func TestMembersRefuses(t *testing.T) {
 		{"a top-level statement", "System.Console.WriteLine(\"setup\");\nclass C { }", "line 1: a statement or member outside a type"},
 		{"a top-level local function with a test attribute", "[TestCase(\"a\")]\nvoid M(string s) { }\n", "line 2: a statement or member outside a type"},
 		{"a field outside every type", "namespace N { int F = 1; }", "line 1: a statement or member outside a type"},
+		{"a top-level local function that returns a function pointer", "static unsafe delegate*<void> GetPointer() { return null; }\nclass C { }", "line 1: a statement or member outside a type"},
+		{"a top-level function pointer variable", "delegate*<void> Pointer;\nclass C { }", "line 1: a statement or member outside a type"},
+		{"a delegate with a body outside every type", "delegate void D() { }\nclass C { }", "line 1: a statement or member outside a type"},
+		{"a top-level constant of a type named record", "const record value = null;\nclass @record { }", "line 1: a statement or member outside a type"},
 		{"a member with no terminator", "class C\n{\n    int F\n}", "line 3: a member with no end"},
 		{"attributes with no member after them", "class C\n{\n    [Test]\n}", "line 4: attributes with no member after them"},
 		{"a } that closes no block", "class C { }\n}", "line 2: a } that closes no block"},
@@ -166,6 +176,36 @@ func TestMembersRefuses(t *testing.T) {
 			_, err := Members(codeOf(t, c.src))
 			if err == nil || err.Error() != c.want {
 				t.Errorf("Members = %v, want %q", err, c.want)
+			}
+		})
+	}
+}
+
+// TestDeclaresType: a type head, bodied or not, is a type declaration after
+// any modifiers; a namespace, a member, a function pointer and a member-only
+// head are not.
+func TestDeclaresType(t *testing.T) {
+	for src, want := range map[string]bool{
+		"public class C":               true,
+		"static class C":               true,
+		"readonly struct S":            true,
+		"interface I":                  true,
+		"record R":                     true,
+		"public enum E":                true,
+		"delegate void D ( )":          true,
+		"public class C ( int x ) : B": true,
+		"namespace N":                  false,
+		"int F":                        false,
+		"delegate * < void > P":        false,
+		"static void M ( )":            false,
+		"class":                        false,
+		"record . Result M ( )":        false,
+		"const record value = null":    false,
+		"required record Value":        false,
+	} {
+		t.Run(src, func(t *testing.T) {
+			if got := DeclaresType(codeOf(t, src)); got != want {
+				t.Errorf("DeclaresType(%q) = %v, want %v", src, got, want)
 			}
 		})
 	}

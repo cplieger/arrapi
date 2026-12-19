@@ -9,10 +9,11 @@ import (
 // Member is one member of a C# file outside every method body. In the code
 // Members read, [Attrs:Head) are its attribute lists, [Head:End) its head,
 // and End the token that ends the head: a {, a ;, or the = of an =>. Owner
-// is the dotted path of the namespaces and types that hold it, "" for none:
-// a type with type parameters carries their count (Box`1), a file-local type
-// is file:Name. Opens is the path of the namespace or type the member opens,
-// "" for any other member. Types counts the types in Owner.
+// is the path of the namespaces and types that hold it, "" for none, joined
+// as the runtime names types (N.Outer+Inner): a type with type parameters
+// carries their count (Box`1), a file-local type is file:Name. Opens is the
+// path of the namespace or type the member opens, "" for any other member.
+// Types counts the types in Owner.
 type Member struct {
 	Owner, Opens            string
 	Attrs, Head, End, Types int
@@ -21,6 +22,8 @@ type Member struct {
 var (
 	scopeKeywords = []string{"namespace", "class", "struct", "interface", "record"}
 	modifiers     = []string{"public", "private", "internal", "protected", "static", "readonly", "new", "const", "volatile", "unsafe", "async", "virtual", "override", "sealed", "abstract", "extern", "partial", "file", "ref", "required"}
+	// memberModifiers are the modifiers no namespace or type declaration takes.
+	memberModifiers = []string{"const", "volatile", "async", "virtual", "override", "extern", "required"}
 )
 
 // Modifier reports whether t is a modifier a member's or a type's head can
@@ -132,7 +135,7 @@ func (w *walk) check(m Member) error {
 		return errorAt(head[0], "a member with no end")
 	}
 	switch {
-	case m.Types > 0 || scopeKeyword(head) >= 0 || leading(head, "enum") || leading(head, "delegate"):
+	case m.Types > 0 || scopeKeyword(head) >= 0 || leading(head, "enum") || delegateDecl(head, w.code[m.End]):
 		return nil
 	case w.code[m.End].Is(Punct, ";") && directive(head):
 		return nil
@@ -211,6 +214,33 @@ func leading(head []Token, word string) bool {
 	return i < len(head) && head[i].Keyword(word)
 }
 
+// DeclaresType reports whether head declares a type, with a body or none: a
+// class, struct, interface, record or enum before a name, or a delegate type,
+// after modifiers a type takes.
+func DeclaresType(head []Token) bool {
+	i := 0
+	for ; i < len(head) && Modifier(head[i]); i++ {
+		if slices.ContainsFunc(memberModifiers, head[i].Keyword) {
+			return false
+		}
+	}
+	if i+1 >= len(head) {
+		return false
+	}
+	if head[i].Keyword("delegate") {
+		return !head[i+1].Is(Punct, "*")
+	}
+	return (slices.ContainsFunc(scopeKeywords, head[i].Keyword) && !head[i].Keyword("namespace") || head[i].Keyword("enum")) && head[i+1].Kind == Ident
+}
+
+func delegateDecl(head []Token, end Token) bool {
+	i := 0
+	for i < len(head) && Modifier(head[i]) {
+		i++
+	}
+	return i+1 < len(head) && head[i].Keyword("delegate") && !head[i+1].Is(Punct, "*") && end.Is(Punct, ";")
+}
+
 // after moves past what follows m's head, or into the body it opens.
 func (w *walk) after(m *Member) error {
 	head := w.code[m.Head:m.End]
@@ -225,7 +255,7 @@ func (w *walk) after(m *Member) error {
 		w.pos = m.End + 1
 	case scope >= 0 && end.Is(Punct, "{"):
 		w.pos = m.End + 1
-		inner := Member{Owner: qualify(m.Owner, scopeName(head, scope)), Types: m.Types}
+		inner := Member{Owner: qualify(m, scopeName(head, scope)), Types: m.Types}
 		if !head[scope].Keyword("namespace") {
 			inner.Types++
 		}
@@ -239,11 +269,16 @@ func (w *walk) after(m *Member) error {
 	return nil
 }
 
-func qualify(owner, name string) string {
-	if owner == "" {
+// qualify is the path of name inside m's owner: a type nested in a type
+// joins with +, anything else with a dot.
+func qualify(m *Member, name string) string {
+	switch {
+	case m.Owner == "":
 		return name
+	case m.Types > 0:
+		return m.Owner + "+" + name
 	}
-	return owner + "." + name
+	return m.Owner + "." + name
 }
 
 // rest moves past what follows m's head: its ;, its block (an initializer's
@@ -320,11 +355,13 @@ func assigns(head, code []Token) bool {
 
 // scopeKeyword is the index of the keyword after head's modifiers that opens
 // a namespace or a type, or -1. It opens one only before a name (record also
-// before class or struct).
+// before class or struct), and never after a modifier only members take.
 func scopeKeyword(head []Token) int {
 	i := 0
-	for i < len(head) && Modifier(head[i]) {
-		i++
+	for ; i < len(head) && Modifier(head[i]); i++ {
+		if slices.ContainsFunc(memberModifiers, head[i].Keyword) {
+			return -1
+		}
 	}
 	if i+1 < len(head) && slices.ContainsFunc(scopeKeywords, head[i].Keyword) && head[i+1].Kind == Ident {
 		return i

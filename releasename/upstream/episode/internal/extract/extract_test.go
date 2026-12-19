@@ -12,12 +12,12 @@ import (
 
 // donor holds each shape a Sonarr donor file uses, with values as the C#
 // specification defines them, beside text Parse must skip.
-const donor = "using System;\n" + // line 1
+const donor = "using System; using System.Collections.Generic; using System.Text.RegularExpressions; using NzbDrone.Core.Parser;\n" + // line 1
 	"// static readonly Regex InLineComment = new Regex(@\"no\");\n" +
 	"/* static readonly Regex InBlock = new Regex(@\"no\"); */\n" +
-	"public static class Parser\n" +
+	"public class Parser\n" +
 	"{\n" + // line 5
-	"    void M() { var s = $\"a {F(\"}\")} \\\"b\\\"\"; var v = $@\"c \"\"{x}\"\"\"; }\n" +
+	"    void M(Func<string, string> F, string x) { var s = $\"a {F(\"}\")} \\\"b\\\"\"; var v = $@\"c \"\"{x}\"\"\"; } const int Two = 2;\n" +
 	"    private static readonly Regex Verbatim = new Regex(@\"a\"\"b\\d+\", RegexOptions.IgnoreCase | RegexOptions.Compiled);\n" +
 	"    private static readonly Regex Regular = new Regex(\"t\\t\\\"q\\\"\\u00e0\\\\d\");\n" +
 	"    private static readonly RegexReplace Replace = new RegexReplace(@\"x(?<n>\\d)\", \"${n}-$1$$\", RegexOptions.None);\n" +
@@ -337,6 +337,7 @@ func TestParseKeysByOwner(t *testing.T) {
 		"    private static class Helper\n" +
 		"    {\n" +
 		"        private static readonly Regex R = new Regex(@\"helper\");\n" +
+		"        private static readonly Regex HelperOnly = new Regex(@\"helper only\");\n" +
 		"    }\n" +
 		"}\n" +
 		"public class Other\n" +
@@ -352,7 +353,7 @@ func TestParseKeysByOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{"N.Parser.R": "primary", "N.Parser.Helper.R": "helper", "N.Other.Moved": "other", "N.file:Parser2.R": "file-local"}
+	want := map[string]string{"N.Parser.R": "primary", "N.Parser+Helper.R": "helper", "N.Parser+Helper.HelperOnly": "helper only", "N.Other.Moved": "other", "N.file:Parser2.R": "file-local"}
 	for key, pattern := range want {
 		if r := got[key].Regexes; len(r) != 1 || r[0].Pattern != pattern {
 			t.Errorf("%s: %+v, want %q", key, got[key], pattern)
@@ -362,12 +363,43 @@ func TestParseKeysByOwner(t *testing.T) {
 		t.Errorf("keys %v, want %v and N.Other.Provide", slices.Sorted(maps.Keys(got)), slices.Sorted(maps.Keys(want)))
 	}
 	for name, f := range map[string]Field{
-		"the helper's name in its own owner": {Go: "f", File: "P.cs", Owner: "N.Parser", Decl: "Moved", Shape: One},
-		"a field moved to another type":      {Go: "f", File: "P.cs", Owner: "N.Parser.Helper", Decl: "Moved", Shape: One},
+		"a nested helper's field under the outer type": {Go: "f", File: "P.cs", Owner: "N.Parser", Decl: "HelperOnly", Shape: One},
+		"a field moved to another type":                {Go: "f", File: "P.cs", Owner: "N.Parser+Helper", Decl: "Moved", Shape: One},
 	} {
-		if _, err := Render(&Table{Decls: map[string]map[string]Decl{"P.cs": got}, Var: "tbl", Set: "SetX", Commit: "c0", Fields: []Field{f}}); err == nil || !strings.Contains(err.Error(), "declares no Moved in "+f.Owner) {
+		if _, err := Render(&Table{Decls: map[string]map[string]Decl{"P.cs": got}, Var: "tbl", Set: "SetX", Commit: "c0", Fields: []Field{f}}); err == nil || !strings.Contains(err.Error(), "declares no "+f.Decl+" in "+f.Owner) {
 			t.Errorf("%s: Render = %v", name, err)
 		}
+	}
+}
+
+func TestParseKeepsTheTypeBoundary(t *testing.T) {
+	src := "using System.Text.RegularExpressions;\nclass N\n{\n    public class Parser\n    {\n        private static readonly Regex R = new Regex(@\"nested\");\n    }\n}\n"
+	got, err := Parse([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := got["N+Parser.R"].Regexes; len(r) != 1 || r[0].Pattern != "nested" || len(got) != 1 {
+		t.Errorf("keys %v, want N+Parser.R only", slices.Sorted(maps.Keys(got)))
+	}
+	f := Field{Go: "f", File: "Parser.cs", Owner: "N.Parser", Decl: "R", Shape: One}
+	if _, err := Render(&Table{Decls: map[string]map[string]Decl{"Parser.cs": got}, Var: "tbl", Set: "SetX", Commit: "c0", Fields: []Field{f}}); err == nil || !strings.Contains(err.Error(), "declares no R in N.Parser") {
+		t.Errorf("Render = %v, want no R in N.Parser", err)
+	}
+}
+
+func TestParseReadsModifiersInAnyOrder(t *testing.T) {
+	src := "using System.Text.RegularExpressions;\nnamespace N;\npublic class Parser\n{\n" +
+		"    private readonly static Regex A = new Regex(@\"a\");\n" +
+		"    readonly private static Regex B = new Regex(@\"b\");\n" +
+		"    private static Regex C = new Regex(@\"c\");\n" +
+		"    private readonly Regex D = new Regex(@\"d\");\n" +
+		"}\n"
+	got, err := Parse([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if keys := slices.Sorted(maps.Keys(got)); !slices.Equal(keys, []string{"N.Parser.A", "N.Parser.B"}) {
+		t.Errorf("keys %v, want N.Parser.A and N.Parser.B", keys)
 	}
 }
 

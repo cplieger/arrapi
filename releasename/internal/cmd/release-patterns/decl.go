@@ -101,10 +101,10 @@ type decl struct {
 // would give the name another meaning.
 var aliased = []string{"Regex", "RegexReplace", "RegexOptions", "HashSet", "Dictionary", "StringComparer"}
 
-// findDecl finds s's one declaration among its candidates. None is "renamed
-// or removed", so a same-named member anywhere else is never read in its
-// place. The one must have a type of s.Kind right after its modifiers and a
-// form the readers read: a field initializer's = (an enum: its body).
+// findDecl finds s's one declaration among the candidates whose owner path
+// matches s.Owner; none is "renamed or removed". The one must have a type of
+// s.Kind right after its modifiers and a form the readers read: a field
+// initializer's = (an enum: its body).
 func findDecl(toks []cslex.Token, s *symbolDecl) (decl, error) {
 	found, err := candidates(toks, s)
 	switch {
