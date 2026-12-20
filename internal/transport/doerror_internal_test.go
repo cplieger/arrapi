@@ -168,7 +168,7 @@ func TestRedactionKeepsCauses(t *testing.T) {
 		cause error
 	}{
 		{"lookup", &net.DNSError{Err: "no such host", Name: "sonarr.invalid", IsNotFound: true}},
-		{"connect", fmt.Errorf("dial: %w", os.NewSyscallError("connect", syscall.ECONNREFUSED))},
+		{"sendmsg", fmt.Errorf("write: %w", os.NewSyscallError("sendmsg", syscall.ECONNRESET))},
 	} {
 		t.Run("a key that is a word of a copy errors.As reaches: "+tc.key, func(t *testing.T) {
 			c := internalClient(t, tc.key)
