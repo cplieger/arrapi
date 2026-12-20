@@ -128,6 +128,7 @@ func TestRedactionKeepsCauses(t *testing.T) {
 		{"unexpected", fmt.Errorf("read body: %w", io.ErrUnexpectedEOF), io.ErrUnexpectedEOF, true},
 		{"deadline", fmt.Errorf("dial: %w", context.DeadlineExceeded), context.DeadlineExceeded, false},
 		{"transport", &url.Error{Op: "Get", URL: "http://x", Err: foreign{inner: context.DeadlineExceeded}}, context.DeadlineExceeded, false},
+		{"tcp4", &net.OpError{Op: "proxyconnect", Net: "tcp", Err: &net.OpError{Op: "dial", Net: "tcp4", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}}, syscall.ECONNREFUSED, true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.key, func(t *testing.T) {
@@ -142,8 +143,15 @@ func TestRedactionKeepsCauses(t *testing.T) {
 			if got := httpclient.IsTransient(err); got != tc.transient {
 				t.Errorf("IsTransient = %v, want %v", got, tc.transient)
 			}
-			if op, ok := errors.AsType[*net.OpError](err); ok && strings.Contains(op.Error(), tc.key) {
-				t.Errorf("errors.As reached %q, which renders the key", op.Error())
+			for e := error(err); e != nil; {
+				op, ok := errors.AsType[*net.OpError](e)
+				if !ok {
+					break
+				}
+				if strings.Contains(op.Error(), tc.key) {
+					t.Errorf("errors.As reached %q, which renders the key", op.Error())
+				}
+				e = op.Err
 			}
 		})
 	}

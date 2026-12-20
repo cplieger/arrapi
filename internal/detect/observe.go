@@ -59,8 +59,8 @@ func (o *observation) settle(wait time.Duration) {
 	}
 }
 
-// finish reports the call's outcome with err and returns err unchanged, so the loop can end with return o.finish(err). Attempts is the last
-// attempt's number: every attempt begun counts, reported to an Attempt func or not.
+// finish reports the call's outcome with err, which it returns. Attempts counts every
+// attempt begun, reported to an Attempt func or not.
 func (o *observation) finish(err error) error {
 	if o.on && o.obs.Outcome != nil {
 		o.obs.Outcome(httpclient.Outcome{

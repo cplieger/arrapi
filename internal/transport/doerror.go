@@ -165,10 +165,10 @@ func (c *Client) treeRendersKey(err error) bool {
 // copyRendersKey reports whether a copy httpclient's reduction leaves behind err for
 // errors.As, which no Unwrap reaches, renders the key: the *net.OpError a dial-side
 // *httpclient.ProxyConnectError holds, and the *net.OpError, *net.DNSError and
-// *os.SyscallError a reduced cause stands for, whose Op, Net, flags and Syscall words
-// stay in their text.
+// *os.SyscallError a reduced cause stands for, whose Op, Net, lookup and Syscall words
+// stay in their text. A *net.OpError's cause can stand for another copy.
 func (c *Client) copyRendersKey(err error) bool {
-	if op, ok := errors.AsType[*net.OpError](err); ok && c.containsKey(op.Error()) {
+	if op, ok := errors.AsType[*net.OpError](err); ok && (c.containsKey(op.Error()) || c.treeRendersKey(op.Err)) {
 		return true
 	}
 	if dns, ok := errors.AsType[*net.DNSError](err); ok && c.containsKey(dns.Error()) {
