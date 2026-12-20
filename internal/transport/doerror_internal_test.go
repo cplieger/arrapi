@@ -143,7 +143,7 @@ func TestRedactionKeepsCauses(t *testing.T) {
 			if got := httpclient.IsTransient(err); got != tc.transient {
 				t.Errorf("IsTransient = %v, want %v", got, tc.transient)
 			}
-			for e := error(err); e != nil; {
+			for e := err; e != nil; {
 				op, ok := errors.AsType[*net.OpError](e)
 				if !ok {
 					break
