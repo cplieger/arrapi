@@ -3,10 +3,13 @@ package sonarr
 import (
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -158,6 +161,42 @@ func TestObserverReportsRetryHintForKeyBearingTransportError(t *testing.T) {
 	}
 	if a.Err == nil || strings.Contains(a.Err.Error(), testKeyText) {
 		t.Errorf("the read's first attempt Err = %v, want the redacted failure", a.Err)
+	}
+}
+
+// TestObserverRecordsCarryNoRequestURL pins that a transport failure reaches the
+// observer as the error the read returns: a *url.Error your transport returns, whose
+// URL holds a password and the key, prints in neither record, while its refusal stays
+// reachable for errors.Is and httpclient.CauseOf names it.
+func TestObserverRecordsCarryNoRequestURL(t *testing.T) {
+	const raw = "http://user:pass@arr.test/api/v3/series?apikey=" + testKeyText
+	refused := &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
+	f := newFake().sonarr4(v4)
+	f.on(v4Series, func(http.ResponseWriter, *http.Request) error { return &url.Error{Op: "Get", URL: raw, Err: refused} })
+	w := &watcher{}
+	c := newClient(t, f, WithObserver(w.observer()), WithMaxAttempts(1))
+	if _, err := c.Series(t.Context()); err == nil {
+		t.Fatal("Series succeeded, want the refusal")
+	}
+	if len(w.attempts) == 0 || len(w.outcomes) == 0 {
+		t.Fatalf("%d attempts and %d outcomes reported, want the read's", len(w.attempts), len(w.outcomes))
+	}
+	records := map[string]error{"attempt": w.attempts[len(w.attempts)-1].Err, "outcome": w.outcomes[len(w.outcomes)-1].Err}
+	for name, got := range records {
+		if got == nil {
+			t.Fatalf("%s error is nil, want the transport failure", name)
+		}
+		for _, needle := range []string{"arr.test", "pass", testKeyText} {
+			if strings.Contains(got.Error(), needle) {
+				t.Errorf("%s error = %q, holds %q", name, got, needle)
+			}
+		}
+		if !errors.Is(got, syscall.ECONNREFUSED) {
+			t.Errorf("%s error = %q, want the refusal reachable in its chain", name, got)
+		}
+		if cause := httpclient.CauseOf(got); cause != httpclient.CauseRefused {
+			t.Errorf("%s cause = %v, want %v", name, cause, httpclient.CauseRefused)
+		}
 	}
 }
 

@@ -2,6 +2,15 @@
 
 This page lists, newest first, what each major version and each dev release asks of a caller. It is not a history of the lane: a dev release that asks nothing of a caller has no section here. Pin one exact dev tag of `github.com/cplieger/arrapi/v4`, and read every section above your current pin before you move it.
 
+## Upgrading from v4.0.0-dev.60
+
+### A transport failure names its class, not its cause's words
+
+arrapi requires `github.com/cplieger/go/httpclient/v2` v2.0.0-dev.20, which builds a reduced transport cause's text from types alone. The text of a failed request, a failed body read or a request arrapi could not build names the class the cause's type gives, such as `connection refused`, `unexpected EOF` or `transport failure`, and no longer the words of an error your transport or net/http returned. `errors.Is` still reaches those errors.
+
+- Code that matched the text of a transport error matches `httpclient.CauseOf(err)` or `errors.Is` instead.
+- `errors.As` to a `*net.OpError`, a `*net.DNSError` or an `*os.SyscallError` reaches httpclient's copy: a `*net.OpError` keeps `Op` and `Net` and has no addresses, and a `*net.DNSError` has no `Name`. Code that read the host from one reads it from the base URL.
+
 ## Upgrading from v4.0.0-dev.33
 
 ### A cut JSON status answer has its own reason

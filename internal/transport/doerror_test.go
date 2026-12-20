@@ -64,14 +64,14 @@ func TestCallerTransportErrorTreeCarriesNoKey(t *testing.T) {
 }
 
 // TestTransportErrorRendersOneLine: an error that leaves transport is one line
-// (docs/request-behavior.md "Errors"), whatever text its cause quotes, each unsafe rune
-// a space (textsafe.SanitizeSingleLine's documented policy), and its cause stays
-// reachable for errors.Is. A round trip's own error renders as its transport class, so
-// absent names text of the cause that must reach no rendering.
+// (docs/request-behavior.md "Errors"), whatever its path holds, each unsafe rune a space
+// (textsafe.SanitizeSingleLine's documented policy), capped at 512 bytes, and its cause
+// stays reachable for errors.Is. A round trip's or a body read's own error renders as
+// its transport class, so absent names text of the cause that must reach no rendering.
 func TestTransportErrorRendersOneLine(t *testing.T) {
 	forged := errors.New("lookup evil\r\nlevel=INFO msg=forged\x1b[2J")
-	const shown = "lookup evil  level=INFO msg=forged [2J"
 	long := errors.New(strings.Repeat("x", 1<<20))
+	longPath := "/api/v3/" + strings.Repeat("y", 1024)
 	f := newFake(t, nil)
 	tr := &http.Transport{}
 	t.Cleanup(tr.CloseIdleConnections)
@@ -105,7 +105,7 @@ func TestTransportErrorRendersOneLine(t *testing.T) {
 				h := http.Header{"X-Application-Version": {v4}}
 				return &http.Response{StatusCode: http.StatusOK, Header: h, Body: io.NopCloser(iotest.ErrReader(forged)), Request: r}, nil
 			},
-			want: "arrapi: request /api/v3/series: " + shown, cause: forged,
+			want: "arrapi: request /api/v3/series: transport failure", cause: forged, absent: "evil",
 		},
 		{
 			name: "long body read error",
@@ -117,7 +117,18 @@ func TestTransportErrorRendersOneLine(t *testing.T) {
 				h := http.Header{"X-Application-Version": {v4}}
 				return &http.Response{StatusCode: http.StatusOK, Header: h, Body: io.NopCloser(iotest.ErrReader(long)), Request: r}, nil
 			},
-			want: "arrapi: request /api/v3/series: xxx", cause: long, maxLen: 512,
+			want: "arrapi: request /api/v3/series: transport failure", cause: long, absent: "xxx",
+		},
+		{
+			name: "long request path",
+			path: longPath,
+			trip: func(r *http.Request) (*http.Response, error) {
+				if r.URL.Path != longPath {
+					return tr.RoundTrip(r)
+				}
+				return nil, forged
+			},
+			want: "arrapi: request /api/v3/yyy", cause: forged, maxLen: 512,
 		},
 		{
 			name: "unbuildable request",

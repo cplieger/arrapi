@@ -103,6 +103,7 @@ func TestFailureFactsSurviveKeyRedaction(t *testing.T) {
 			&factsOver{keyedTransient{keyedErr{key: testKeyText, hint: 4 * time.Second}}, innerDoError(t, &keyedErr{key: testKeyText, hint: 9 * time.Second})},
 			transport.NextRetry, 4 * time.Second, httpclient.CauseUnknown,
 		},
+		"a second client's hang-up": {innerDoError(t, io.EOF), transport.NextRetry, 0, httpclient.CauseReset},
 		"a timeout deep under a second client's error": {
 			fmt.Errorf("proxy hop: %w", innerDoError(t, fmt.Errorf("dial: %w", &keyedErr{key: testKeyText, timeout: true}))),
 			transport.NextRetry, 0, httpclient.CauseTimeout,
