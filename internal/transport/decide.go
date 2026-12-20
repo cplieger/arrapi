@@ -78,9 +78,8 @@ type Result struct {
 	// version change included; 0 otherwise.
 	Status int
 	// RetryAfter is the wait the attempt asked for, clamped to [0,
-	// httpclient.RetryAfterCap]: a failure answer's Retry-After, or the RetryAfterHint of
-	// a transport, body-read or redirect-refusal error reduced by httpclient.LogSafeError;
-	// 0 when none.
+	// httpclient.RetryAfterCap]: a failure answer's Retry-After, or the RetryAfterHint a
+	// transport, body-read or redirect-refusal error carries; 0 when none.
 	RetryAfter time.Duration
 	Verdict    Verdict
 	Next       Next

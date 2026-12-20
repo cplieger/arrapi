@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -32,6 +33,31 @@ func (e *keyedErr) RetryAfterHint() time.Duration { return e.hint }
 type keyedTransient struct{ keyedErr }
 
 func (*keyedTransient) IsTransient() bool { return true }
+
+// factsOver is a transport's error that carries its own facts above the *url.Error of
+// a second client's Do, as a transport that sends through another client returns.
+type factsOver struct {
+	keyedTransient
+	inner error
+}
+
+func (e *factsOver) Unwrap() error { return e.inner }
+
+// innerDoError is the error a second http.Client's Do returns when its transport
+// fails with cause: a *url.Error holding cause.
+func innerDoError(t *testing.T, cause error) error {
+	t.Helper()
+	inner := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, cause })}
+	resp, err := inner.Get("http://inner.invalid/")
+	if err == nil {
+		resp.Body.Close()
+		t.Fatal("the inner client answered")
+	}
+	if _, ok := errors.AsType[*url.Error](err); !ok {
+		t.Fatalf("inner Do error %T, want a *url.Error", err)
+	}
+	return err
+}
 
 // failingBody is an accepted answer's body whose read fails with err.
 type failingBody struct{ err error }
@@ -73,6 +99,14 @@ func TestFailureFactsSurviveKeyRedaction(t *testing.T) {
 		retryAfter time.Duration
 		cause      httpclient.Cause
 	}{
+		"facts above a second client's error": {
+			&factsOver{keyedTransient{keyedErr{key: testKeyText, timeout: true, hint: 5 * time.Second}}, innerDoError(t, errors.New("inner refused"))},
+			transport.NextRetry, 5 * time.Second, httpclient.CauseTimeout,
+		},
+		"a timeout under a second client's error": {
+			fmt.Errorf("proxy hop: %w", innerDoError(t, &keyedErr{key: testKeyText, timeout: true})),
+			transport.NextRetry, 0, httpclient.CauseTimeout,
+		},
 		"a transient error":     {&keyedTransient{keyedErr{key: testKeyText}}, transport.NextRetry, 0, httpclient.CauseUnknown},
 		"a terminal error":      {&keyedErr{key: testKeyText}, transport.NextDone, 0, httpclient.CauseUnknown},
 		"a hint":                {&keyedTransient{keyedErr{key: testKeyText, hint: 5 * time.Second}}, transport.NextRetry, 5 * time.Second, httpclient.CauseUnknown},
@@ -166,6 +200,20 @@ func TestRedirectRefusalKeepsItsFacts(t *testing.T) {
 		r := c.GetJSON(t.Context(), d, "/api/v3/series", transport.MaxListBytes, &out)
 		if r.Verdict != transport.VerdictTransport || r.Next != transport.NextDone || r.RetryAfter != 3*time.Second {
 			t.Errorf("verdict %v next %v RetryAfter %v, want a terminal refusal asking 3s", r.Verdict, r.Next, r.RetryAfter)
+		}
+	})
+	t.Run("a refusal above a second client's error", func(t *testing.T) {
+		f := newFake(t, nil)
+		hc := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
+			return &factsOver{keyedTransient{keyedErr{key: testKeyText, timeout: true, hint: 3 * time.Second}}, innerDoError(t, errors.New("inner refused"))}
+		}}
+		c := newClient(t, f.srv.URL, transport.Config{HTTPClient: hc})
+		d := detect(t, c, f, v4)
+		f.set(routes(map[string]http.HandlerFunc{"/api/v3/series": redirectTo(http.StatusFound, "/hop", v4)}))
+		var out any
+		r := c.GetJSON(t.Context(), d, "/api/v3/series", transport.MaxListBytes, &out)
+		if r.Verdict != transport.VerdictTransport || r.Next != transport.NextDone || r.RetryAfter != 3*time.Second || r.Cause != httpclient.CauseTimeout {
+			t.Errorf("verdict %v next %v RetryAfter %v Cause %v, want a terminal refusal asking 3s, read as a timeout", r.Verdict, r.Next, r.RetryAfter, r.Cause)
 		}
 	})
 	t.Run("a malformed Location", func(t *testing.T) {
