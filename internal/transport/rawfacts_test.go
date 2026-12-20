@@ -34,8 +34,6 @@ type keyedTransient struct{ keyedErr }
 
 func (*keyedTransient) IsTransient() bool { return true }
 
-// factsOver is a transport's error that carries its own facts above the *url.Error of
-// a second client's Do, as a transport that sends through another client returns.
 type factsOver struct {
 	keyedTransient
 	inner error
@@ -43,8 +41,6 @@ type factsOver struct {
 
 func (e *factsOver) Unwrap() error { return e.inner }
 
-// innerDoError is the error a second http.Client's Do returns when its transport
-// fails with cause: a *url.Error holding cause.
 func innerDoError(t *testing.T, cause error) error {
 	t.Helper()
 	inner := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, cause })}
@@ -103,8 +99,12 @@ func TestFailureFactsSurviveKeyRedaction(t *testing.T) {
 			&factsOver{keyedTransient{keyedErr{key: testKeyText, timeout: true, hint: 5 * time.Second}}, innerDoError(t, errors.New("inner refused"))},
 			transport.NextRetry, 5 * time.Second, httpclient.CauseTimeout,
 		},
-		"a timeout under a second client's error": {
-			fmt.Errorf("proxy hop: %w", innerDoError(t, &keyedErr{key: testKeyText, timeout: true})),
+		"a verdict and a wait above a second client's error": {
+			&factsOver{keyedTransient{keyedErr{key: testKeyText, hint: 4 * time.Second}}, innerDoError(t, &keyedErr{key: testKeyText, hint: 9 * time.Second})},
+			transport.NextRetry, 4 * time.Second, httpclient.CauseUnknown,
+		},
+		"a timeout deep under a second client's error": {
+			fmt.Errorf("proxy hop: %w", innerDoError(t, fmt.Errorf("dial: %w", &keyedErr{key: testKeyText, timeout: true}))),
 			transport.NextRetry, 0, httpclient.CauseTimeout,
 		},
 		"a transient error":     {&keyedTransient{keyedErr{key: testKeyText}}, transport.NextRetry, 0, httpclient.CauseUnknown},
@@ -154,6 +154,17 @@ func TestAttemptTimeoutMarksBothChains(t *testing.T) {
 	r = c.GetJSON(ctx, &transport.Detection{}, "/api/v3/series", transport.MaxListBytes, &out)
 	if r.Next != transport.NextDone || httpclient.IsAttemptTimeout(r.Err) || !errors.Is(r.Err, context.DeadlineExceeded) {
 		t.Errorf("expired caller: next %v marked %v err %v, want NextDone, unmarked and the deadline", r.Next, httpclient.IsAttemptTimeout(r.Err), r.Err)
+	}
+	transientAfter := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		<-req.Context().Done()
+		return nil, &keyedTransient{keyedErr{key: testKeyText}}
+	})
+	ctx, cancel = context.WithTimeout(t.Context(), 5*time.Millisecond)
+	defer cancel()
+	c = newClient(t, "http://sonarr:8989", transport.Config{HTTPClient: &http.Client{Transport: transientAfter}, Timeout: time.Minute})
+	r = c.GetJSON(ctx, &transport.Detection{}, "/api/v3/series", transport.MaxListBytes, &out)
+	if r.Next != transport.NextDone || httpclient.IsAttemptTimeout(r.Err) {
+		t.Errorf("expired caller, transient error: next %v marked %v, want NextDone and unmarked", r.Next, httpclient.IsAttemptTimeout(r.Err))
 	}
 }
 
@@ -265,8 +276,8 @@ func TestAttemptTimeoutMarksAnAcceptedBodyRead(t *testing.T) {
 		c.Install(d)
 		var out any
 		got := c.GetJSON(t.Context(), d, "/api/v3/series", transport.MaxListBytes, &out)
-		if got.Next != transport.NextRetry {
-			t.Errorf("next %v, want NextRetry", got.Next)
+		if got.Next != transport.NextRetry || got.Cause != httpclient.CauseTimeout {
+			t.Errorf("next %v cause %v, want NextRetry and timeout", got.Next, got.Cause)
 		}
 		inner := errors.Unwrap(got.Err)
 		if !httpclient.IsAttemptTimeout(got.Err) || httpclient.IsAttemptTimeout(inner) || !transport.IsBodyRead(inner) {

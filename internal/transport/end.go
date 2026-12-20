@@ -387,10 +387,10 @@ type failure struct {
 }
 
 // fail reads the facts of raw, a Do error or, with body set, an accepted answer's
-// body-read error that IsBodyRead then reports, then makes raw safe. Only fail holds
-// both contexts, so it alone tells the attempt's timeout from the caller's: when only
-// the attempt's has ended, the classified and the returned error both get the
-// per-attempt timeout mark; once the caller's has ended no error is transient.
+// body-read error that IsBodyRead then reports, then makes raw safe. httpclient reads
+// a bare deadline as the caller's, so an attempt bound that ended under a live caller
+// marks both the classified and the returned error; once the caller's context has
+// ended no error is transient.
 func (c *Client) fail(ctx, actx context.Context, path string, raw error, body bool) failure {
 	mark := func(err error) error { return err }
 	if actx.Err() != nil && ctx.Err() == nil {

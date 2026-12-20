@@ -47,7 +47,7 @@ func proxiedClient(t *testing.T, key string, proxy *url.URL) *transport.Client {
 }
 
 // TestRefusedTunnelIsTyped: a proxy's refusal of the tunnel to an https base URL is
-// httpclient's *ProxyConnectError, retried only for a 5xx, and its text names neither
+// httpclient's *ProxyConnectError, retried only for a 5xx a retry can change, and its text names neither
 // the proxy, its login nor its answer. The key "proxy" is a word of that error's fixed
 // text, which keeps neither the type nor the verdict from the caller.
 func TestRefusedTunnelIsTyped(t *testing.T) {
@@ -59,6 +59,7 @@ func TestRefusedTunnelIsTyped(t *testing.T) {
 		{httpclient.ProxyAuthRequired, http.StatusProxyAuthRequired, transport.NextDone},
 		{httpclient.ProxyRefused, http.StatusForbidden, transport.NextDone},
 		{httpclient.ProxyUnavailable, http.StatusServiceUnavailable, transport.NextRetry},
+		{httpclient.ProxyRefused, http.StatusNotImplemented, transport.NextDone},
 	}
 	for _, key := range []string{testKeyText, "proxy"} {
 		for _, tc := range tests {
