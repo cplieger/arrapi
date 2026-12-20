@@ -137,9 +137,9 @@ func TestObserverNeverRendersTheKey(t *testing.T) {
 }
 
 // TestObserverReadsTheCommandVerdict pins that a command's verdict reaches an
-// observer's records: httpclient.LogSafeError keeps every branch of the join, so the
-// last Attempt.Err and the Outcome.Err both answer errors.Is, while Attempt.Cause
-// still names the refused connection. No record field carries it.
+// observer's records: the last Attempt.Err and the Outcome.Err are the errors the call
+// returns, so both answer errors.Is, while Attempt.Cause still names the refused
+// connection. No record field carries it.
 func TestObserverReadsTheCommandVerdict(t *testing.T) {
 	f := newFake().radarr(vRadarr)
 	w := &watcher{}

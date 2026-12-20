@@ -217,7 +217,7 @@ var errNoCommandID = errors.New("arrapi: the command answer holds no id of 1 or 
 // discards it otherwise. The server already took the command, and a caller that sees
 // an error may send it again, so no failure here reaches the Result: it zeroes the id
 // and is logged once: its class, or with Config.LogErrText its text, which renders no
-// byte of the body but can quote other server bytes (an HTTP/2 GOAWAY's debug data).
+// byte the server sent.
 func (c *Client) acceptCommand(a *attempt, resp *http.Response, sent Identity, path string) {
 	answer, ok := a.out.(*CommandAnswer)
 	if !ok {

@@ -343,8 +343,8 @@ func TestCheckBodyReadFailure(t *testing.T) {
 			retryAfter  time.Duration
 		}{
 			{io.ErrUnexpectedEOF, "unexpected EOF reading the body", "unexpected EOF", 0},
-			{hintedKeyErr{wait}, "a read error that renders the key and asks for a wait", "upstream refused key [redacted]", wait},
-			{fmt.Errorf("proxy: %w", &arrapi.StatusError{Code: http.StatusBadRequest}), "a read error holding a 400 status", "proxy: arrapi", 0},
+			{hintedKeyErr{wait}, "a read error that renders the key and asks for a wait", "transport failure", wait},
+			{fmt.Errorf("proxy: %w", &arrapi.StatusError{Code: http.StatusBadRequest}), "a read error holding a 400 status", "transport failure", 0},
 		} {
 			t.Run(probe.name+" "+tc.name, func(t *testing.T) {
 				f := newFake().sonarr4(v4)

@@ -4,7 +4,6 @@ import (
 	"errors"
 
 	"github.com/cplieger/arrapi/v4"
-	"github.com/cplieger/go/httpclient/v2"
 )
 
 // The error classes a record's error attribute carries by default: arrapi's own words,
@@ -45,11 +44,11 @@ func is[T error](err error) bool {
 }
 
 // LogError is the value of a record's error attribute for err: its class, or with text
-// set the error httpclient.LogSafeError(err) returns, whose text can quote bytes the
-// server sent through a transport cause.
+// set err itself, which leaves transport with its key redacted and its transport cause
+// reduced.
 func LogError(err error, text bool) any {
 	if text {
-		return httpclient.LogSafeError(err)
+		return err
 	}
 	return ErrorClass(err)
 }

@@ -4,14 +4,11 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/url"
 	"reflect"
 	"slices"
-	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -215,9 +212,10 @@ func TestObserverReportsARefusedSend(t *testing.T) {
 	}
 }
 
-// TestObserverOutcomeErr pins that the outcome carries the error the call returned,
-// and nil when it succeeded.
-func TestObserverOutcomeErr(t *testing.T) {
+// TestObserverRecordErrs pins that the last attempt carries the error its transport
+// result held and the outcome the error the call returned, as they are, and that the
+// outcome's is nil when the call succeeded.
+func TestObserverRecordErrs(t *testing.T) {
 	own, _, fromRun := loopDetections()
 	failed := rHeadered(503, transport.NextRetry)
 	t.Run("a success", func(t *testing.T) {
@@ -237,6 +235,9 @@ func TestObserverOutcomeErr(t *testing.T) {
 			w, err := watched(t.Context(), watchBudget(2), own, false, s, m.mover())
 			if err == nil || w.outcomes[0].Err != err {
 				t.Errorf("Outcome.Err = %v, want the call's error %v", w.outcomes[0].Err, err)
+			}
+			if last := w.attempts[len(w.attempts)-1]; last.Err != failed.Err {
+				t.Errorf("the last Attempt.Err = %v, want the result's error %v", last.Err, failed.Err)
 			}
 		})
 	})
@@ -463,40 +464,6 @@ func unfilled[T any](records []T) []string {
 		}
 	}
 	return out
-}
-
-// TestObserverRedactsTheRequestURL pins that an attempt's and an outcome's error have
-// passed through httpclient.LogSafeError, so a *url.Error's raw request URL, which a
-// transport failure carries, never reaches the observer, while the failure stays
-// reportable: its cause is reachable for errors.Is and httpclient.CauseOf names it.
-func TestObserverRedactsTheRequestURL(t *testing.T) {
-	own, _, fromRun := loopDetections()
-	const raw = "http://user:pass@arr.test/api/v3/series?apikey=" + testKeyText
-	refused := &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
-	failed := transport.Result{
-		Err:     &url.Error{Op: "Get", URL: raw, Err: refused},
-		Verdict: transport.VerdictTransport, Next: transport.NextDone, Sent: true,
-	}
-	s := &script{results: []transport.Result{failed}, start: time.Now()}
-	m := &scriptedMover{fromRun: fromRun, start: s.start}
-	w, err := watched(t.Context(), watchBudget(1), own, true, s, m.mover())
-	if err == nil {
-		t.Fatal("the call succeeded, want the attempt's error")
-	}
-	for name, got := range map[string]error{"attempt": w.attempts[0].Err, "outcome": w.outcomes[0].Err} {
-		if got == nil {
-			t.Fatalf("%s error is nil, want the transport failure", name)
-		}
-		if strings.Contains(got.Error(), "arr.test") || strings.Contains(got.Error(), testKeyText) {
-			t.Errorf("%s error = %q, want no URL and no key", name, got)
-		}
-		if !errors.Is(got, syscall.ECONNREFUSED) {
-			t.Errorf("%s error = %q, want the refusal reachable in its chain", name, got)
-		}
-		if c := httpclient.CauseOf(got); c != httpclient.CauseRefused {
-			t.Errorf("%s cause = %v, want %v", name, c, httpclient.CauseRefused)
-		}
-	}
 }
 
 // TestObserverNilFuncIsSkipped pins that an Observer with one func set reports

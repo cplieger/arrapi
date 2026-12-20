@@ -66,9 +66,9 @@ func WithLogger(l *slog.Logger) Option {
 	}
 }
 
-// WithLoggedErrorText sets whether a record's error attribute is the error value
-// httpclient.LogSafeError returns, whose text can quote bytes the server sent through a
-// transport cause, instead of its class; the default is false.
+// WithLoggedErrorText sets whether a record's error attribute is the error itself
+// instead of its class; its text can hold a value the server sent, such as a version
+// or a redirect target's origin, with the key redacted. The default is false.
 func WithLoggedErrorText(on bool) Option { return func(o *options) { o.cfg.LogErrText = on } }
 
 // WithObserver reports each arrapi call to o as httpclient.Do reports its own: one

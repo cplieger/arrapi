@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"reflect"
 	"slices"
 
@@ -134,9 +135,9 @@ func (e *keyedLeafError) As(target any) bool {
 }
 
 // oneLineError renders its error's text with every rune unsafe in a single-line sink
-// a space, capped at maxMessageBytes as the key-bearing branch of leaving is: a cause
-// httpclient leaves unclassified, a failure reading a response body for instance, can
-// quote bytes the server sent. errors.Is and errors.As reach the error.
+// a space, capped at maxMessageBytes as the key-bearing branch of leaving is: a request
+// path a caller's argument shaped can hold such runes. errors.Is and errors.As reach
+// the error.
 type oneLineError struct{ err error }
 
 func (e *oneLineError) Error() string {
@@ -146,22 +147,35 @@ func (e *oneLineError) Error() string {
 func (e *oneLineError) Unwrap() error { return e.err }
 
 // treeRendersKey checks Error and %+v of err and of every error below it, through both
-// Unwrap forms as errors.Is walks them and into a proxy error's dial cause, which only
-// As reaches, so a key below a parent that renders none is still found.
+// Unwrap forms as errors.Is walks them, and of the copies errors.As reaches from each,
+// so a key below a parent that renders none is still found.
 func (c *Client) treeRendersKey(err error) bool {
 	if err == nil {
 		return false
 	}
-	if c.containsKey(err.Error()) || c.containsKey(fmt.Sprintf("%+v", err)) {
+	if c.containsKey(err.Error()) || c.containsKey(fmt.Sprintf("%+v", err)) || c.copyRendersKey(err) {
 		return true
 	}
 	if multi, ok := err.(interface{ Unwrap() []error }); ok {
 		return slices.ContainsFunc(multi.Unwrap(), c.treeRendersKey)
 	}
-	if pce, ok := err.(*httpclient.ProxyConnectError); ok {
-		return c.treeRendersKey(proxyDialCause(pce))
-	}
 	return c.treeRendersKey(errors.Unwrap(err))
+}
+
+// copyRendersKey reports whether a copy httpclient's reduction leaves behind err for
+// errors.As, which no Unwrap reaches, renders the key: the *net.OpError a dial-side
+// *httpclient.ProxyConnectError holds, and the *net.OpError, *net.DNSError and
+// *os.SyscallError a reduced cause stands for, whose Op, Net, lookup and Syscall words
+// stay in their text. A *net.OpError's cause can stand for another copy.
+func (c *Client) copyRendersKey(err error) bool {
+	if op, ok := errors.AsType[*net.OpError](err); ok && (c.containsKey(op.Error()) || c.treeRendersKey(op.Err)) {
+		return true
+	}
+	if dns, ok := errors.AsType[*net.DNSError](err); ok && c.containsKey(dns.Error()) {
+		return true
+	}
+	sys, ok := errors.AsType[*os.SyscallError](err)
+	return ok && c.containsKey(sys.Error())
 }
 
 // proxyDialCause is the *net.OpError behind a dial-side or SOCKS5

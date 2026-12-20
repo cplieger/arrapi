@@ -44,8 +44,8 @@ func TestSafeDoError(t *testing.T) {
 		if e := treeNodeRendering(err, key); e != nil {
 			t.Errorf("tree error %T renders the key", e)
 		}
-		if errors.Unwrap(err) != nil {
-			t.Errorf("the returned error wraps %v, want the chain that held the key cut", errors.Unwrap(err))
+		if want := "arrapi: request /api/v3/series: transport failure"; err.Error() != want {
+			t.Errorf("Error() = %q, want %q", err.Error(), want)
 		}
 	})
 	t.Run("a key in one branch below a *url.Error renders nowhere", func(t *testing.T) {
@@ -128,6 +128,7 @@ func TestRedactionKeepsCauses(t *testing.T) {
 		{"unexpected", fmt.Errorf("read body: %w", io.ErrUnexpectedEOF), io.ErrUnexpectedEOF, true},
 		{"deadline", fmt.Errorf("dial: %w", context.DeadlineExceeded), context.DeadlineExceeded, false},
 		{"transport", &url.Error{Op: "Get", URL: "http://x", Err: foreign{inner: context.DeadlineExceeded}}, context.DeadlineExceeded, false},
+		{"tcp4", &net.OpError{Op: "proxyconnect", Net: "tcp", Err: &net.OpError{Op: "dial", Net: "tcp4", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}}, syscall.ECONNREFUSED, true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.key, func(t *testing.T) {
@@ -142,18 +143,47 @@ func TestRedactionKeepsCauses(t *testing.T) {
 			if got := httpclient.IsTransient(err); got != tc.transient {
 				t.Errorf("IsTransient = %v, want %v", got, tc.transient)
 			}
-			if op, ok := errors.AsType[*net.OpError](err); ok && strings.Contains(op.Error(), tc.key) {
-				t.Errorf("errors.As reached %q, which renders the key", op.Error())
+			for e := err; e != nil; {
+				op, ok := errors.AsType[*net.OpError](e)
+				if !ok {
+					break
+				}
+				if strings.Contains(op.Error(), tc.key) {
+					t.Errorf("errors.As reached %q, which renders the key", op.Error())
+				}
+				e = op.Err
 			}
 		})
 	}
-	t.Run("a cause rendering no key stays reachable", func(t *testing.T) {
+	t.Run("a cause rendering no key stays reachable as httpclient's copy", func(t *testing.T) {
 		c := internalClient(t, "body")
 		err := c.safeDoError("/api/v3/series", fmt.Errorf("read body: %w", refused))
-		if op, ok := errors.AsType[*net.OpError](err); !ok || op != refused {
-			t.Errorf("errors.As(*net.OpError) = %v, %v, want the dial error", op, ok)
+		op, ok := errors.AsType[*net.OpError](err)
+		if !ok || op.Op != "dial" || op.Net != "tcp" || !errors.Is(op, syscall.ECONNREFUSED) {
+			t.Errorf("errors.As(*net.OpError) = %v, %v, want a copy of the dial error with its Op, Net and errno", op, ok)
 		}
 	})
+	for _, tc := range []struct {
+		key   string
+		cause error
+	}{
+		{"lookup", &net.DNSError{Err: "no such host", Name: "sonarr.invalid", IsNotFound: true}},
+		{"sendmsg", fmt.Errorf("write: %w", os.NewSyscallError("sendmsg", syscall.ECONNRESET))},
+	} {
+		t.Run("a key that is a word of a copy errors.As reaches: "+tc.key, func(t *testing.T) {
+			c := internalClient(t, tc.key)
+			err := c.safeDoError("/api/v3/series", tc.cause)
+			if e := treeNodeRendering(err, tc.key); e != nil {
+				t.Errorf("tree error %T renders the key", e)
+			}
+			if dns, ok := errors.AsType[*net.DNSError](err); ok && strings.Contains(dns.Error(), tc.key) {
+				t.Errorf("errors.As reached %q, which renders the key", dns.Error())
+			}
+			if sys, ok := errors.AsType[*os.SyscallError](err); ok && strings.Contains(sys.Error(), tc.key) {
+				t.Errorf("errors.As reached %q, which renders the key", sys.Error())
+			}
+		})
+	}
 }
 
 // quiet renders a fixed text over an inner error that holds more.

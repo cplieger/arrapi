@@ -115,11 +115,11 @@ func (b failingBody) RoundTrip(req *http.Request) (*http.Response, error) {
 	return resp, err
 }
 
-// TestCommandRecordIncludesUnclassifiedBodyReadTextOnlyInTextMode: an accepted command
-// whose answer's read fails with an error httpclient leaves unclassified, quoting
-// server bytes, writes one record naming the app and the path; the server's bytes
-// reach it only when the client logs error text.
-func TestCommandRecordIncludesUnclassifiedBodyReadTextOnlyInTextMode(t *testing.T) {
+// TestCommandRecordOfAnUnreadAnswerCarriesNoServerText: an accepted command whose
+// answer's read fails with an error quoting server bytes writes one record naming the
+// app and the path; the error's text renders that failure as its transport class, so
+// the server's bytes reach the record in neither mode.
+func TestCommandRecordOfAnUnreadAnswerCarriesNoServerText(t *testing.T) {
 	quoted := errors.New(`stream closed by the server: debug="` + serverMarker + `"`)
 	for mode, logged := range loggedErrorText {
 		t.Run(mode, func(t *testing.T) {
@@ -135,9 +135,9 @@ func TestCommandRecordIncludesUnclassifiedBodyReadTextOnlyInTextMode(t *testing.
 			if rec["app"] != "Sonarr" || rec["path"] != "/api/v3/command" {
 				t.Errorf("app, path = %v, %v; want Sonarr, /api/v3/command", rec["app"], rec["path"])
 			}
-			wantErrorAttr(t, rec, "transport", serverMarker, logged)
-			if got := strings.Contains(out.String(), serverMarker); got != logged {
-				t.Errorf("the log holds the server's text: %v, want %v:\n%s", got, logged, out)
+			wantErrorAttr(t, rec, "transport", "arrapi: request /api/v3/command: transport failure", logged)
+			if strings.Contains(out.String(), serverMarker) {
+				t.Errorf("the log holds the server's text:\n%s", out)
 			}
 		})
 	}

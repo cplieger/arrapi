@@ -11,7 +11,7 @@ require (
 
 require (
 	github.com/cplieger/go/httpcache v1.2.0-dev.18 // indirect
-	github.com/cplieger/go/httpclient/v2 v2.0.0-dev.19 // indirect
+	github.com/cplieger/go/httpclient/v2 v2.0.0-dev.20 // indirect
 	github.com/cplieger/go/jsonx v1.2.0-dev.10 // indirect
 	github.com/cplieger/go/masked v1.1.0-dev.3 // indirect
 	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.15 // indirect
