@@ -337,9 +337,8 @@ func (c *Client) endAttempt(ctx, actx context.Context, t *tag, resp *http.Respon
 		// net/http returns the closed 3xx with the policy's refusal, which is never
 		// worth sending again.
 		c.markRecorded(t)
-		reduced := httpclient.LogSafeError(err)
 		return End{Kind: EndTransport, Unsent: t.unsent()}, nil, failure{
-			cause: httpclient.CauseOf(reduced), retryAfter: retryAfterOf(reduced), err: c.safeDoError(t.path, err),
+			cause: httpclient.CauseOf(err), retryAfter: retryAfterOf(err), err: c.safeDoError(t.path, err),
 		}
 	case t.rec != nil && !t.rec.forwarded:
 		// net/http could not parse Location and discarded the redirect before the
@@ -388,23 +387,20 @@ type failure struct {
 }
 
 // fail reads the facts of raw, a Do error or, with body set, an accepted answer's
-// body-read error that IsBodyRead then reports, from httpclient.LogSafeError(raw), then
-// makes raw safe. (*url.Error).Timeout reads only its direct cause, so it misses a
-// timeout under a wrapper (https://pkg.go.dev/net/url#Error.Timeout); the reduction
-// replaces the *url.Error and can drop the wrappers above it, with any fact only they
-// carry. When only the attempt's context has ended, the classified and the returned
-// error both get the per-attempt timeout mark; once the caller's context has ended no
-// error is transient.
+// body-read error that IsBodyRead then reports, then makes raw safe. httpclient reads
+// a bare deadline as the caller's, so an attempt bound that ended under a live caller
+// marks both the classified and the returned error; once the caller's context has
+// ended no error is transient.
 func (c *Client) fail(ctx, actx context.Context, path string, raw error, body bool) failure {
 	mark := func(err error) error { return err }
 	if actx.Err() != nil && ctx.Err() == nil {
 		mark = httpclient.AttemptTimeout
 	}
-	reduced := mark(httpclient.LogSafeError(raw))
+	marked := mark(raw)
 	f := failure{
-		cause:      httpclient.CauseOf(reduced),
-		retryAfter: retryAfterOf(reduced),
-		transient:  ctx.Err() == nil && httpclient.IsTransient(reduced),
+		cause:      httpclient.CauseOf(marked),
+		retryAfter: retryAfterOf(marked),
+		transient:  ctx.Err() == nil && httpclient.IsTransient(marked),
 	}
 	safe := c.safeDoError(path, raw)
 	if body {
