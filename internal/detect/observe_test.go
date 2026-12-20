@@ -212,9 +212,10 @@ func TestObserverReportsARefusedSend(t *testing.T) {
 	}
 }
 
-// TestObserverOutcomeErr pins that the outcome carries the error the call returned,
-// and nil when it succeeded.
-func TestObserverOutcomeErr(t *testing.T) {
+// TestObserverRecordErrs pins that the last attempt carries the error its transport
+// result held and the outcome the error the call returned, as they are, and that the
+// outcome's is nil when the call succeeded.
+func TestObserverRecordErrs(t *testing.T) {
 	own, _, fromRun := loopDetections()
 	failed := rHeadered(503, transport.NextRetry)
 	t.Run("a success", func(t *testing.T) {
@@ -234,6 +235,9 @@ func TestObserverOutcomeErr(t *testing.T) {
 			w, err := watched(t.Context(), watchBudget(2), own, false, s, m.mover())
 			if err == nil || w.outcomes[0].Err != err {
 				t.Errorf("Outcome.Err = %v, want the call's error %v", w.outcomes[0].Err, err)
+			}
+			if last := w.attempts[len(w.attempts)-1]; last.Err != failed.Err {
+				t.Errorf("the last Attempt.Err = %v, want the result's error %v", last.Err, failed.Err)
 			}
 		})
 	})
