@@ -2,6 +2,15 @@
 
 This page lists, newest first, what each major version and each dev release asks of a caller. It is not a history of the lane: a dev release that asks nothing of a caller has no section here. Pin one exact dev tag of `github.com/cplieger/arrapi/v4`, and read every section above your current pin before you move it.
 
+## Upgrading from v4.0.0-dev.62
+
+### arrapi requires httpclient v2.0.0-dev.24
+
+- arrapi now requires at least `github.com/cplieger/go/httpclient/v2` v2.0.0-dev.24, so your module builds with it too. Code that only calls arrapi and matches its errors with `errors.Is` and `errors.As` changes nothing.
+- An error that a transport you pass with `WithHTTPClient` or a `WithProxy` function returns is read by httpclient's new rules. A join whose other branch is not transient is no longer retried beside an attempt timeout or a proxy failing on its side, and an error too large to read whole is never retried.
+- `httpclient.ProxyConnectErrorOf` and `errors.As` on an arrapi error can return a fresh copy on each call. Compare its `ProxyConnectReason()` and its fields, never its pointer.
+- For code that calls httpclient itself, follow the section "Each failed attempt is read once, and every answer comes from that read" of httpclient's [migrating notes](https://github.com/cplieger/go/blob/dev/httpclient/docs/migrating.md#each-failed-attempt-is-read-once-and-every-answer-comes-from-that-read). It asks for `errors.As` in place of a type assertion on a `LogSafeError` result or a `GetBytes` status error, and for `errors.Is` in place of `==` on a reduced error. Under `WithAttemptTimeout`, return the deadline itself.
+
 ## Upgrading from v4.0.0-dev.60
 
 ### A transport failure names its class, not its cause's words
