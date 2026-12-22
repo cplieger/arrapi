@@ -44,13 +44,11 @@ func fakeGitHub(t *testing.T, commits map[string][]fakeCommit) *githubtest.Fake 
 	return gh
 }
 
-// gitHubOn is the tool's own opener, reaching gh.
 func gitHubOn(gh *githubtest.Fake) openForge {
 	_, reach := gh.Connection()
 	return gitHub(reach...)
 }
 
-// clientOn opens the tool's client on gh with token, closed at t's end.
 func clientOn(t *testing.T, gh *githubtest.Fake, token string) *forgeapi.Client {
 	t.Helper()
 	c, err := gitHubOn(gh)(t.Context(), token)
@@ -93,16 +91,23 @@ func TestEntriesListsEveryRegularFileOnce(t *testing.T) {
 	}
 }
 
-// TestHeadIsGoneOnlyWhenTheRefIs: a branch whose ref resolves but whose
-// commit the forge then cannot find is a failed read, never a gone branch.
+// TestHeadIsGoneOnlyWhenTheRefIs: only a ref the repository does not hold
+// reads as a gone branch; a ref whose commit the forge then cannot find and a
+// name the forge refuses as a ref are failed reads.
 func TestHeadIsGoneOnlyWhenTheRefIs(t *testing.T) {
 	gh := fakeGitHub(t, map[string][]fakeCommit{sonarrRp: {{sha: commitH, branches: []string{"develop"}}}})
 	gh.Answer("GET /repos/"+sonarrRp+"/git/commits/"+commitH, 404, nil, `{"message":"Not Found","status":"404"}`)
 	up := newUpstream("http://raw.invalid", clientOn(t, gh, ""))
-	if head, err := up.head(t.Context(), sonarrRp, "develop"); err == nil || errors.Is(err, errNotFound) {
-		t.Errorf("got %s, %v; want a failed read that is not not found", head, err)
-	}
-	if head, err := up.head(t.Context(), sonarrRp, "main"); !errors.Is(err, errNotFound) {
-		t.Errorf("a branch the repository lacks: got %s, %v; want not found", head, err)
+	for _, tc := range []struct {
+		name, branch string
+		gone         bool
+	}{
+		{"the commit read answers 404", "develop", false},
+		{"the repository lacks the branch", "main", true},
+		{"refused as a ref before any request", "bad name", false},
+	} {
+		if head, err := up.head(t.Context(), sonarrRp, tc.branch); err == nil || errors.Is(err, errNotFound) != tc.gone {
+			t.Errorf("%s: got %s, %v; want an error, errNotFound %t", tc.name, head, err, tc.gone)
+		}
 	}
 }

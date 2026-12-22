@@ -298,6 +298,26 @@ func TestNoticeCandidateChange(t *testing.T) {
 	})
 }
 
+func TestNoticeRootLevelFormat(t *testing.T) {
+	m := watchManifest()
+	amzn := m["custom_formats"].([]any)[0].(map[string]any)["files"].(map[string]any)
+	amzn["radarr"] = map[string]any{"path": "amzn.json", "trash_id": "amzn-id", "specs": []string{"Name"}}
+	u := newWatchUpstream()
+	for _, ref := range []string{recordedP, commitH} {
+		u.put(trashRepo, ref, "amzn.json", cfJSON("amzn-id", `\bamzn\b`, 1))
+		u.put(trashRepo, ref, "hfr.json", cfJSON("hfr-id", `\bHFR\b`, 1))
+	}
+	u.atHead(trashRepo, "hfr.json", cfJSON("hfr-id", `\b(HFR|HighFrameRate)\b`, 1))
+	got, err := tryNotices(t, u, m)
+	if err != nil || !slices.Equal(ids(got), []string{"trash-guides-cf-hfr"}) {
+		t.Fatalf("got %v, %v; want trash-guides-cf-hfr", ids(got), err)
+	}
+	want := "**Radarr**, `hfr.json`:\n\n- `Name` (`ReleaseTitleSpecification`, required): value changed from `\\bHFR\\b` to `\\b(HFR|HighFrameRate)\\b`."
+	if !strings.Contains(got[0].Body, want) {
+		t.Errorf("body:\n%s", got[0].Body)
+	}
+}
+
 func TestNoticeQuotesASpecNameWhole(t *testing.T) {
 	u := newWatchUpstream()
 	cf := strings.Replace(cfJSON("hfr-id", `\bHFR\b`, 1), `"name":"Name"`, `"name":"Name\u0000[x](https://example.com) @someone"`, 1)

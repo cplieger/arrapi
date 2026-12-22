@@ -256,7 +256,7 @@ func (w *watcher) changedLines(ctx context.Context, p, from, to string) ([]strin
 	return specLines(prev, cur), nil
 }
 
-func (w *watcher) cfPath(arr, stem string) string { return w.dirs[arr] + "/" + stem + ".json" }
+func (w *watcher) cfPath(arr, stem string) string { return path.Join(w.dirs[arr], stem+".json") }
 
 // moves pairs the files removed and added in arr's directory between from
 // and to by trash_id, so a rename reads as one move.

@@ -25,7 +25,6 @@ var errNotFound = errors.New("not found")
 // one.
 type openForge func(ctx context.Context, token string) (*forgeapi.Client, error)
 
-// gitHub opens clients on github.com under opts.
 func gitHub(opts ...forgeapi.Option) openForge {
 	return func(ctx context.Context, token string) (*forgeapi.Client, error) {
 		conn := forgeapi.Connection{WebBaseURL: "https://github.com", Family: forgeapi.FamilyGitHub}
@@ -146,7 +145,7 @@ func (u *upstream) head(ctx context.Context, repo, branch string) (string, error
 	}
 	c, err := u.forge.ResolveRef(ctx, r, "heads/"+branch)
 	if fe, ok := errors.AsType[*forgeapi.Error](err); ok && fe.Code == forgeapi.CodeRefInvalid && fe.Kind == forgeapi.KindNotFound {
-		err = fmt.Errorf("%w: %w", errNotFound, err) // GitHub names no commit for the ref: the branch is gone
+		err = fmt.Errorf("%w: %w", errNotFound, err) // ResolveRef's answer for a ref the repository does not hold
 	}
 	if err != nil {
 		return "", fmt.Errorf("%s %s head: %w", repo, branch, err)
@@ -158,7 +157,6 @@ func (u *upstream) head(ctx context.Context, repo, branch string) (string, error
 	return c.SHA, nil
 }
 
-// get reads link, the -raw base joined with a repository path and a commit.
 func (u *upstream) get(ctx context.Context, link string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, link, http.NoBody)
 	if err != nil {
