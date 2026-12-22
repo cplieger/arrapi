@@ -21,8 +21,7 @@ const (
 
 var errNotFound = errors.New("not found")
 
-// openForge opens a run's GitHub client; an empty token opens an anonymous
-// one.
+// openForge treats an empty token as an anonymous client.
 type openForge func(ctx context.Context, token string) (*forgeapi.Client, error)
 
 func gitHub(opts ...forgeapi.Option) openForge {
@@ -145,7 +144,7 @@ func (u *upstream) head(ctx context.Context, repo, branch string) (string, error
 	}
 	c, err := u.forge.ResolveRef(ctx, r, "heads/"+branch)
 	if fe, ok := errors.AsType[*forgeapi.Error](err); ok && fe.Code == forgeapi.CodeRefInvalid && fe.Kind == forgeapi.KindNotFound {
-		err = fmt.Errorf("%w: %w", errNotFound, err) // ResolveRef's answer for a ref the repository does not hold
+		err = fmt.Errorf("%w: %w", errNotFound, err) // ResolveRef's godoc owns what this pair means
 	}
 	if err != nil {
 		return "", fmt.Errorf("%s %s head: %w", repo, branch, err)

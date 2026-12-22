@@ -91,9 +91,6 @@ func TestEntriesListsEveryRegularFileOnce(t *testing.T) {
 	}
 }
 
-// TestHeadIsGoneOnlyWhenTheRefIs: only a ref the repository does not hold
-// reads as a gone branch; a ref whose commit the forge then cannot find and a
-// name the forge refuses as a ref are failed reads.
 func TestHeadIsGoneOnlyWhenTheRefIs(t *testing.T) {
 	gh := fakeGitHub(t, map[string][]fakeCommit{sonarrRp: {{sha: commitH, branches: []string{"develop"}}}})
 	gh.Answer("GET /repos/"+sonarrRp+"/git/commits/"+commitH, 404, nil, `{"message":"Not Found","status":"404"}`)
@@ -106,8 +103,10 @@ func TestHeadIsGoneOnlyWhenTheRefIs(t *testing.T) {
 		{"the repository lacks the branch", "main", true},
 		{"refused as a ref before any request", "bad name", false},
 	} {
-		if head, err := up.head(t.Context(), sonarrRp, tc.branch); err == nil || errors.Is(err, errNotFound) != tc.gone {
-			t.Errorf("%s: got %s, %v; want an error, errNotFound %t", tc.name, head, err, tc.gone)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			if head, err := up.head(t.Context(), sonarrRp, tc.branch); err == nil || errors.Is(err, errNotFound) != tc.gone {
+				t.Errorf("got %s, %v; want an error, errNotFound %t", head, err, tc.gone)
+			}
+		})
 	}
 }
