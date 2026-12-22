@@ -19,13 +19,12 @@ import (
 	"time"
 )
 
-func runRefresh(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+func runRefresh(ctx context.Context, args []string, open openForge, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("refresh", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	out := flags.String("out", "", "write the proposal to this directory, which must not exist")
 	root := flags.String("root", "", "the arrapi checkout's root")
 	raw := flags.String("raw", defaultRawBase, "base URL of raw upstream files")
-	api := flags.String("api", defaultAPIBase, "base URL of the GitHub REST API")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
@@ -33,8 +32,13 @@ func runRefresh(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		fmt.Fprintln(stderr, usage)
 		return 2
 	}
-	r := refreshRun{root: *root, out: *out, up: newUpstream(*raw, *api, os.Getenv("GITHUB_TOKEN")), golden: recordLabels, today: utcDate}
-	if err := r.run(ctx, stdout); err != nil {
+	forge, err := open(ctx, os.Getenv("GITHUB_TOKEN"))
+	if err == nil {
+		defer forge.Close()
+		r := refreshRun{root: *root, out: *out, up: newUpstream(*raw, forge), golden: recordLabels, today: utcDate}
+		err = r.run(ctx, stdout)
+	}
+	if err != nil {
 		fmt.Fprintln(stderr, "release-patterns refresh:", err)
 		return 1
 	}

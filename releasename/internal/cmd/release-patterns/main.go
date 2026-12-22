@@ -51,31 +51,30 @@ const (
 func rootPath(root, name string) string { return filepath.Join(root, filepath.FromSlash(name)) }
 
 func main() {
-	os.Exit(run(context.Background(), os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(run(context.Background(), os.Args[1:], gitHub(), os.Stdout, os.Stderr))
 }
 
 const usage = `usage: release-patterns generate -root dir
        release-patterns refresh -root dir -out dir`
 
-func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+func run(ctx context.Context, args []string, open openForge, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
 		switch args[0] {
 		case "generate":
-			return runGenerate(ctx, args[1:], stdout, stderr)
+			return runGenerate(ctx, args[1:], open, stdout, stderr)
 		case "refresh":
-			return runRefresh(ctx, args[1:], stdout, stderr)
+			return runRefresh(ctx, args[1:], open, stdout, stderr)
 		}
 	}
 	fmt.Fprintln(stderr, usage)
 	return 2
 }
 
-func runGenerate(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+func runGenerate(ctx context.Context, args []string, open openForge, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("generate", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	root := flags.String("root", "", "the arrapi checkout's root")
 	raw := flags.String("raw", defaultRawBase, "base URL of raw upstream files")
-	api := flags.String("api", defaultAPIBase, "base URL of the GitHub REST API")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
@@ -83,7 +82,12 @@ func runGenerate(ctx context.Context, args []string, stdout, stderr io.Writer) i
 		fmt.Fprintln(stderr, usage)
 		return 2
 	}
-	if err := generate(ctx, *root, newUpstream(*raw, *api, ""), stdout); err != nil {
+	forge, err := open(ctx, "")
+	if err == nil {
+		defer forge.Close()
+		err = generate(ctx, *root, newUpstream(*raw, forge), stdout)
+	}
+	if err != nil {
 		fmt.Fprintln(stderr, "release-patterns:", err)
 		return 1
 	}

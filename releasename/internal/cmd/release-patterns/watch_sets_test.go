@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/cplieger/forgeapi/v3/github/githubtest"
 )
 
 const (
@@ -251,7 +253,7 @@ func TestRefreshRefusesASet(t *testing.T) {
 		m := newRefreshModule(t)
 		withSet(t, m, setDir, setManifest("main"))
 		m.f.branches[fixtureRepo+"@main"] = "<html>"
-		checkRefused(t, m, "episode set "+setDir+": "+fixtureRepo+" main: head")
+		checkRefused(t, m, "episode set "+setDir+": "+fixtureRepo+" main head: ResolveRef: answer_mismatch")
 	})
 	t.Run("a donor read that fails", func(t *testing.T) {
 		m := newRefreshModule(t)
@@ -356,21 +358,33 @@ func TestProposeCountsOnlyTheNoticesAMergeRetires(t *testing.T) {
 }
 
 func TestHeadResolvesOncePerRun(t *testing.T) {
-	u := newWatchUpstream()
-	srv := u.serve(t)
-	up := newUpstream(srv.URL+"/raw", srv.URL+"/api", "")
+	gh := fakeGitHub(t, map[string][]fakeCommit{sonarrRp: {
+		{sha: commitH, branches: []string{"develop"}},
+		{sha: recordedP, branches: []string{"main"}},
+	}})
+	up := newUpstream("http://raw.invalid", clientOn(t, gh, ""))
 	first, err := up.head(t.Context(), sonarrRp, "develop")
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || first != commitH {
+		t.Fatalf("first read %s, %v; want %s", first, err, commitH)
 	}
-	u.mu.Lock()
-	u.heads[sonarrRp] = recordedP
-	u.mu.Unlock()
+	gh.Commits.Add(sonarrRp, &githubtest.Commit{SHA: setCommit, Branches: []string{"develop"}})
+	sent := len(gh.Requests())
 	again, err := up.head(t.Context(), sonarrRp, "develop")
-	if err != nil || again != first {
-		t.Errorf("second read %s, %v; want %s", again, err, first)
+	if err != nil || again != first || len(gh.Requests()) != sent {
+		t.Errorf("second read after a push %s, %v, %d requests; want %s and none", again, err, len(gh.Requests())-sent, first)
 	}
 	if other, err := up.head(t.Context(), sonarrRp, "main"); err != nil || other != recordedP {
 		t.Errorf("another branch %s, %v; want %s", other, err, recordedP)
+	}
+}
+
+// TestHeadReadsOnlyABranch: a tag spelled like the branch is no head, so a
+// line whose branch is gone reads as gone.
+func TestHeadReadsOnlyABranch(t *testing.T) {
+	gh := fakeGitHub(t, map[string][]fakeCommit{sonarrRp: {{sha: recordedP, branches: []string{"main"}}}})
+	gh.Releases.AddTag(sonarrRp, githubtest.Tag{Name: "develop", Commit: recordedP})
+	up := newUpstream("http://raw.invalid", clientOn(t, gh, ""))
+	if head, err := up.head(t.Context(), sonarrRp, "develop"); !errors.Is(err, errNotFound) {
+		t.Errorf("got %s, %v; want not found", head, err)
 	}
 }
