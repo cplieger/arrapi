@@ -1,14 +1,12 @@
 package main
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -16,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/cplieger/forgeapi/v3/github/githubtest"
 )
 
 const (
@@ -106,11 +106,9 @@ func cfJSON(id, value string, score int) string {
 
 // watchUpstream is a fake GitHub over commits P and H.
 type watchUpstream struct {
-	mu      sync.Mutex
-	heads   map[string]string // repo -> head
-	files   map[string]string // repo@ref/path -> body
-	apiAuth []string
-	rawAuth []string
+	mu    sync.Mutex
+	heads map[string]string // repo -> head
+	files map[string]string // repo@ref/path -> body
 }
 
 func newWatchUpstream() *watchUpstream {
@@ -145,17 +143,12 @@ func (u *watchUpstream) atHead(repo, p, body string) {
 	u.put(repo, commitH, p, body)
 }
 
+// serve is the raw host, answering /raw/<owner>/<name>/<ref>/<path>.
 func (u *watchUpstream) serve(t *testing.T) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		u.mu.Lock()
 		defer u.mu.Unlock()
-		if rest, ok := strings.CutPrefix(r.URL.Path, "/api/repos/"); ok {
-			u.apiAuth = append(u.apiAuth, r.Header.Get("Authorization"))
-			u.api(w, r, rest)
-			return
-		}
-		u.rawAuth = append(u.rawAuth, r.Header.Get("Authorization"))
 		parts := strings.SplitN(strings.TrimPrefix(r.URL.Path, "/raw/"), "/", 4)
 		if len(parts) < 4 {
 			http.NotFound(w, r)
@@ -172,23 +165,30 @@ func (u *watchUpstream) serve(t *testing.T) *httptest.Server {
 	return srv
 }
 
-func (u *watchUpstream) api(w http.ResponseWriter, r *http.Request, rest string) {
-	if repo, branch, ok := strings.Cut(rest, "/git/ref/heads/"); ok {
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ref": "refs/heads/" + branch, "object": map[string]string{"sha": u.heads[repo], "type": "commit"},
-		})
-		return
-	}
-	repo, dir, _ := strings.Cut(rest, "/contents/")
-	prefix := repo + "@" + r.URL.Query().Get("ref") + "/"
-	entries := []dirEntry{}
-	for key, body := range u.files {
-		if p, ok := strings.CutPrefix(key, prefix); ok && path.Dir(p) == dir {
-			sum := sha256.Sum256([]byte(body))
-			entries = append(entries, dirEntry{Path: p, Type: "file", SHA: hex.EncodeToString(sum[:20])})
+// github is a fake GitHub holding u's commits P and H and each repository's
+// head, every one of fakeBranches at the head; a head of "" has no branch.
+func (u *watchUpstream) github(t *testing.T) *githubtest.Fake {
+	t.Helper()
+	commits := map[string][]fakeCommit{}
+	for repo, head := range u.heads {
+		shas := map[string]bool{recordedP: true, commitH: true}
+		if head != "" {
+			shas[head] = true
+		}
+		for _, sha := range slices.Sorted(maps.Keys(shas)) {
+			c := fakeCommit{sha: sha, files: map[string]string{}}
+			if sha == head {
+				c.branches = fakeBranches
+			}
+			for key, body := range u.files {
+				if p, ok := strings.CutPrefix(key, repo+"@"+sha+"/"); ok {
+					c.files[p] = body
+				}
+			}
+			commits[repo] = append(commits[repo], c)
 		}
 	}
-	_ = json.NewEncoder(w).Encode(entries)
+	return fakeGitHub(t, commits)
 }
 
 // runNotices returns the notices from P, recorded for every upstream, to
@@ -227,7 +227,7 @@ func noticesAfter(t *testing.T, u *watchUpstream, manifest map[string]any, sets 
 		return nil, err
 	}
 	srv := u.serve(t)
-	up := newUpstream(srv.URL+"/raw", srv.URL+"/api", "")
+	up := newUpstream(srv.URL+"/raw", u.github(t).Client(t, ""))
 	from := map[string]string{}
 	for name := range m.Upstreams {
 		from[name] = recordedP
@@ -559,10 +559,10 @@ func TestNoticesCapAtCIsLimit(t *testing.T) {
 }
 
 func TestNoticesRefuse(t *testing.T) {
-	t.Run("a head that is not a commit", func(t *testing.T) {
+	t.Run("a branch the upstream lacks", func(t *testing.T) {
 		u := newWatchUpstream()
-		u.heads[sonarrRp] = "<html>"
-		if _, err := tryNotices(t, u, watchManifest()); err == nil || !strings.Contains(err.Error(), "is not a 40-hex commit") {
+		u.heads[sonarrRp] = ""
+		if _, err := tryNotices(t, u, watchManifest()); err == nil || !strings.Contains(err.Error(), sonarrRp+" develop head: not found") {
 			t.Errorf("got %v", err)
 		}
 	})

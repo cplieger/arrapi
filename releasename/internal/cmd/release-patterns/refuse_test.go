@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/cplieger/arrapi/v4/releasename/internal/netregex"
 	"github.com/cplieger/forgeapi/v3"
+	"github.com/cplieger/forgeapi/v3/github/githubtest"
 )
 
 // repoRoot is the arrapi checkout's root, from this package's directory.
@@ -188,8 +188,8 @@ type fixture struct {
 	manifest map[string]any
 	recorded map[string]string // repo -> the commit patterns_gen.go records
 	extra    string            // an override no entry names
+	forge    *githubtest.Fake  // the fake GitHub of the last run
 	mu       sync.Mutex
-	apiAuth  []string
 	rawAuth  []string
 }
 
@@ -226,16 +226,12 @@ func (f *fixture) body(repo, ref, p string) (string, bool) {
 	return body, ok
 }
 
+// serve is the raw host, answering /raw/<owner>/<name>/<ref>/<path>.
 func (f *fixture) serve(t *testing.T) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		if rest, ok := strings.CutPrefix(r.URL.Path, "/api/repos/"); ok {
-			f.apiAuth = append(f.apiAuth, r.Header.Get("Authorization"))
-			f.api(w, r, rest)
-			return
-		}
 		f.rawAuth = append(f.rawAuth, r.Header.Get("Authorization"))
 		parts := strings.SplitN(strings.TrimPrefix(r.URL.Path, "/raw/"), "/", 4)
 		if len(parts) < 4 {
@@ -258,39 +254,45 @@ func (f *fixture) serve(t *testing.T) *httptest.Server {
 	return srv
 }
 
-// api answers git/ref/heads/<branch> with the branch's head in branches, else
-// the repository's head, and the contents API for one directory.
-func (f *fixture) api(w http.ResponseWriter, r *http.Request, rest string) {
-	if repo, branch, ok := strings.Cut(rest, "/git/ref/heads/"); ok {
-		head, named := f.branches[repo+"@"+branch]
-		switch {
-		case !named:
-			head = f.heads[repo]
-		case head == "":
-			http.NotFound(w, r)
-			return
+// github is a fake GitHub holding f's repositories: the recorded commit with
+// the base files, the head with the files at the head, and each of
+// fakeBranches at the commit branches names, else at the repository's head.
+// A branch named "" in branches, or every branch of a head of "", is absent.
+func (f *fixture) github(t *testing.T) *githubtest.Fake {
+	t.Helper()
+	commits := map[string][]fakeCommit{}
+	for repo, head := range f.heads {
+		at := map[string][]string{f.recorded[repo]: nil, fixtureHead: nil}
+		for _, b := range fakeBranches {
+			sha, named := f.branches[repo+"@"+b]
+			if !named {
+				sha = head
+			}
+			if sha != "" {
+				at[sha] = append(at[sha], b)
+			}
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ref": "refs/heads/" + branch, "object": map[string]string{"sha": head, "type": "commit"},
-		})
-		return
-	}
-	repo, dir, _ := strings.Cut(rest, "/contents/")
-	ref := r.URL.Query().Get("ref")
-	entries := []dirEntry{}
-	for key := range f.files {
-		p, ok := strings.CutPrefix(key, repo+"/")
-		if body, live := f.body(repo, ref, p); ok && live && path.Dir(p) == dir {
-			entries = append(entries, dirEntry{Path: p, Type: "file", SHA: patternSHA256(body)[:40]})
+		for _, sha := range slices.Sorted(maps.Keys(at)) {
+			commits[repo] = append(commits[repo], fakeCommit{sha: sha, branches: at[sha], files: f.tree(repo, sha)})
 		}
 	}
-	for key, body := range f.atHead {
-		p, ok := strings.CutPrefix(key, repo+"/")
-		if _, base := f.files[key]; ok && !base && body != "" && ref == fixtureHead && path.Dir(p) == dir {
-			entries = append(entries, dirEntry{Path: p, Type: "file", SHA: patternSHA256(body)[:40]})
+	f.forge = fakeGitHub(t, commits)
+	return f.forge
+}
+
+// tree is repo's files at ref, as the raw server answers them.
+func (f *fixture) tree(repo, ref string) map[string]string {
+	files := map[string]string{}
+	for _, keys := range []map[string]string{f.files, f.atHead} {
+		for key := range keys {
+			if p, ok := strings.CutPrefix(key, repo+"/"); ok {
+				if body, live := f.body(repo, ref, p); live {
+					files[p] = body
+				}
+			}
 		}
 	}
-	_ = json.NewEncoder(w).Encode(entries)
+	return files
 }
 
 // recordedHeader is the header patterns_gen.go records an import in.
@@ -336,7 +338,7 @@ func (f *fixture) generate(t *testing.T) (code int, stderr string) {
 	t.Helper()
 	srv := f.serve(t)
 	var out, errOut bytes.Buffer
-	code = run(t.Context(), []string{"generate", "-root", f.root, "-raw", srv.URL + "/raw", "-api", srv.URL + "/api"}, &out, &errOut)
+	code = run(t.Context(), []string{"generate", "-root", f.root, "-raw", srv.URL + "/raw"}, openFake(t, f.github(t)), &out, &errOut)
 	return code, errOut.String()
 }
 

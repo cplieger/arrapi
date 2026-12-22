@@ -17,6 +17,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/cplieger/forgeapi/v3"
 )
 
 // refreshModule is f's checkout root, generated at the recorded commits,
@@ -93,7 +95,7 @@ func (m *refreshModule) refreshInto(t *testing.T, out, token string) error {
 	t.Helper()
 	srv := m.f.serve(t)
 	r := refreshRun{
-		root: m.root, out: out, up: newUpstream(srv.URL+"/raw", srv.URL+"/api", token),
+		root: m.root, out: out, up: newUpstream(srv.URL+"/raw", m.f.github(t).Client(t, token)),
 		golden: func(ctx context.Context, module string) error {
 			m.modules = append(m.modules, module)
 			switch {
@@ -426,7 +428,7 @@ func TestRefreshRefuses(t *testing.T) {
 		{"a licence changed at the head", func(m *refreshModule) {
 			m.f.atHead[trashRepo+"/"+licensePath] = otherLicense
 		}, "license/trash-guides: LICENSE at " + fixtureHead + " has sha256 " + otherSHA256 + ", not the manifest's " + licenseSHA256},
-		{"a head that is not a commit", func(m *refreshModule) { m.f.heads[trashRepo] = "" }, "is not a 40-hex commit"},
+		{"a branch the upstream lacks", func(m *refreshModule) { m.f.heads[trashRepo] = "" }, trashRepo + " master head: not found"},
 		{"labels that cannot be recorded", func(m *refreshModule) { m.goldenErr = errors.New("exit status 1") }, "re-record " + labelsFile + ": exit status 1"},
 		{"a golden run that records no labels", func(m *refreshModule) { m.noGolden = true }, "re-record " + labelsFile + ": the golden run wrote none"},
 	} {
@@ -449,13 +451,14 @@ func TestRefreshRefuses(t *testing.T) {
 
 func TestRefreshTokenReachesTheAPIOnly(t *testing.T) {
 	m := newRefreshModule(t)
-	m.f.apiAuth, m.f.rawAuth = nil, nil
+	m.f.rawAuth = nil
 	if _, err := m.refresh(t, "s3cret"); err != nil {
 		t.Fatal(err)
 	}
-	for _, h := range m.f.apiAuth {
-		if h != "Bearer s3cret" {
-			t.Errorf("API request with Authorization %q", h)
+	sent := m.f.forge.Requests()
+	for _, r := range sent {
+		if !r.Authorized {
+			t.Errorf("API request %s without Authorization", r.Route)
 		}
 	}
 	for _, h := range m.f.rawAuth {
@@ -463,8 +466,37 @@ func TestRefreshTokenReachesTheAPIOnly(t *testing.T) {
 			t.Errorf("raw request with Authorization %q", h)
 		}
 	}
-	if len(m.f.apiAuth) == 0 || len(m.f.rawAuth) == 0 {
-		t.Errorf("api %d, raw %d requests", len(m.f.apiAuth), len(m.f.rawAuth))
+	if len(sent) == 0 || len(m.f.rawAuth) == 0 {
+		t.Errorf("api %d, raw %d requests", len(sent), len(m.f.rawAuth))
+	}
+}
+
+// TestRunOpensTheForgeWithTheRunsToken: refresh opens its client with
+// GITHUB_TOKEN, and generate an anonymous one whatever the environment holds.
+func TestRunOpensTheForgeWithTheRunsToken(t *testing.T) {
+	t.Setenv("GITHUB_TOKEN", "s3cret")
+	dir := t.TempDir()
+	for _, c := range []struct {
+		token string
+		args  []string
+	}{
+		{"", []string{"generate", "-root", dir}},
+		{"s3cret", []string{"refresh", "-root", dir, "-out", filepath.Join(dir, "out")}},
+	} {
+		t.Run(c.args[0], func(t *testing.T) {
+			var got []string
+			open := func(_ context.Context, token string) (*forgeapi.Client, error) {
+				got = append(got, token)
+				return nil, errors.New("no forge")
+			}
+			var stderr bytes.Buffer
+			if code := run(t.Context(), c.args, open, &bytes.Buffer{}, &stderr); code != 1 || !strings.Contains(stderr.String(), ": no forge") {
+				t.Errorf("exit %d, stderr %q", code, stderr.String())
+			}
+			if !slices.Equal(got, []string{c.token}) {
+				t.Errorf("opened with %q, want %q", got, c.token)
+			}
+		})
 	}
 }
 
@@ -654,7 +686,11 @@ func TestRunUsage(t *testing.T) {
 	} {
 		t.Run(strings.ReplaceAll(strings.Join(args, " "), dir, "dir"), func(t *testing.T) {
 			var stderr bytes.Buffer
-			if code := run(t.Context(), args, &bytes.Buffer{}, &stderr); code != 2 || !strings.Contains(stderr.String(), "usage:") {
+			open := func(context.Context, string) (*forgeapi.Client, error) {
+				t.Error("a usage error opened a forge client")
+				return nil, errors.New("opened")
+			}
+			if code := run(t.Context(), args, open, &bytes.Buffer{}, &stderr); code != 2 || !strings.Contains(stderr.String(), "usage:") {
 				t.Errorf("exit %d, stderr %q", code, stderr.String())
 			}
 		})
