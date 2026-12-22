@@ -227,7 +227,7 @@ func noticesAfter(t *testing.T, u *watchUpstream, manifest map[string]any, sets 
 		return nil, err
 	}
 	srv := u.serve(t)
-	up := newUpstream(srv.URL+"/raw", u.github(t).Client(t, ""))
+	up := newUpstream(srv.URL+"/raw", clientOn(t, u.github(t), ""))
 	from := map[string]string{}
 	for name := range m.Upstreams {
 		from[name] = recordedP
@@ -559,6 +559,13 @@ func TestNoticesCapAtCIsLimit(t *testing.T) {
 }
 
 func TestNoticesRefuse(t *testing.T) {
+	t.Run("a head that is not a 40-hex commit", func(t *testing.T) {
+		u := newWatchUpstream()
+		u.heads[sonarrRp] = strings.Repeat("4", 64)
+		if _, err := tryNotices(t, u, watchManifest()); err == nil || !strings.Contains(err.Error(), "is not a 40-hex commit") {
+			t.Errorf("got %v", err)
+		}
+	})
 	t.Run("a branch the upstream lacks", func(t *testing.T) {
 		u := newWatchUpstream()
 		u.heads[sonarrRp] = ""

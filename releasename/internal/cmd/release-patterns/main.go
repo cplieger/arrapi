@@ -51,7 +51,7 @@ const (
 func rootPath(root, name string) string { return filepath.Join(root, filepath.FromSlash(name)) }
 
 func main() {
-	os.Exit(run(context.Background(), os.Args[1:], openGitHub, os.Stdout, os.Stderr))
+	os.Exit(run(context.Background(), os.Args[1:], gitHub(), os.Stdout, os.Stderr))
 }
 
 const usage = `usage: release-patterns generate -root dir

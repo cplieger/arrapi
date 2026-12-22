@@ -95,7 +95,7 @@ func (m *refreshModule) refreshInto(t *testing.T, out, token string) error {
 	t.Helper()
 	srv := m.f.serve(t)
 	r := refreshRun{
-		root: m.root, out: out, up: newUpstream(srv.URL+"/raw", m.f.github(t).Client(t, token)),
+		root: m.root, out: out, up: newUpstream(srv.URL+"/raw", clientOn(t, m.f.github(t), token)),
 		golden: func(ctx context.Context, module string) error {
 			m.modules = append(m.modules, module)
 			switch {
@@ -428,6 +428,7 @@ func TestRefreshRefuses(t *testing.T) {
 		{"a licence changed at the head", func(m *refreshModule) {
 			m.f.atHead[trashRepo+"/"+licensePath] = otherLicense
 		}, "license/trash-guides: LICENSE at " + fixtureHead + " has sha256 " + otherSHA256 + ", not the manifest's " + licenseSHA256},
+		{"a head that is not a 40-hex commit", func(m *refreshModule) { m.f.heads[trashRepo] = strings.Repeat("4", 64) }, "is not a 40-hex commit"},
 		{"a branch the upstream lacks", func(m *refreshModule) { m.f.heads[trashRepo] = "" }, trashRepo + " master head: not found"},
 		{"labels that cannot be recorded", func(m *refreshModule) { m.goldenErr = errors.New("exit status 1") }, "re-record " + labelsFile + ": exit status 1"},
 		{"a golden run that records no labels", func(m *refreshModule) { m.noGolden = true }, "re-record " + labelsFile + ": the golden run wrote none"},
@@ -451,7 +452,9 @@ func TestRefreshRefuses(t *testing.T) {
 
 func TestRefreshTokenReachesTheAPIOnly(t *testing.T) {
 	m := newRefreshModule(t)
+	m.f.mu.Lock()
 	m.f.rawAuth = nil
+	m.f.mu.Unlock()
 	if _, err := m.refresh(t, "s3cret"); err != nil {
 		t.Fatal(err)
 	}
@@ -461,13 +464,16 @@ func TestRefreshTokenReachesTheAPIOnly(t *testing.T) {
 			t.Errorf("API request %s without Authorization", r.Route)
 		}
 	}
-	for _, h := range m.f.rawAuth {
+	m.f.mu.Lock()
+	raw := slices.Clone(m.f.rawAuth)
+	m.f.mu.Unlock()
+	for _, h := range raw {
 		if h != "" {
 			t.Errorf("raw request with Authorization %q", h)
 		}
 	}
-	if len(sent) == 0 || len(m.f.rawAuth) == 0 {
-		t.Errorf("api %d, raw %d requests", len(sent), len(m.f.rawAuth))
+	if len(sent) == 0 || len(raw) == 0 {
+		t.Errorf("api %d, raw %d requests", len(sent), len(raw))
 	}
 }
 

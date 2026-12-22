@@ -21,30 +21,31 @@ const (
 
 var errNotFound = errors.New("not found")
 
-// openForge opens the GitHub client a run reads branch heads and directory
-// listings through; an empty token opens an anonymous one.
+// openForge opens a run's GitHub client; an empty token opens an anonymous
+// one.
 type openForge func(ctx context.Context, token string) (*forgeapi.Client, error)
 
-// openGitHub opens a client on github.com. GitHub serves both reads
-// anonymously, so generate needs no token.
-func openGitHub(ctx context.Context, token string) (*forgeapi.Client, error) {
-	conn := forgeapi.Connection{WebBaseURL: "https://github.com", Family: forgeapi.FamilyGitHub}
-	if token == "" {
-		conn.Anonymous = true
-		return forgeapi.Open(ctx, conn)
+// gitHub opens clients on github.com under opts.
+func gitHub(opts ...forgeapi.Option) openForge {
+	return func(ctx context.Context, token string) (*forgeapi.Client, error) {
+		conn := forgeapi.Connection{WebBaseURL: "https://github.com", Family: forgeapi.FamilyGitHub}
+		if token == "" {
+			conn.Anonymous = true
+			return forgeapi.Open(ctx, conn, opts...)
+		}
+		src, err := forgeapi.NewStaticSource(conn, masked.NewSecret(token), opts...)
+		if err != nil {
+			return nil, err
+		}
+		conn.Credential = src
+		return forgeapi.Open(ctx, conn, opts...)
 	}
-	src, err := forgeapi.NewStaticSource(conn, masked.NewSecret(token))
-	if err != nil {
-		return nil, err
-	}
-	conn.Credential = src
-	return forgeapi.Open(ctx, conn)
 }
 
-// upstream reads each branch head, directory listing and file at most once
-// per run: heads and listings through the forge client, file bytes at a
-// resolved commit from the raw host, which bills no API quota and never
-// sees the token.
+// upstream keeps each branch head, directory listing and file it read for
+// the run, so every reader sees one state. Heads and listings come through
+// the forge client; file bytes come from the raw host at a resolved commit,
+// which bills no API quota and never sees the token.
 type upstream struct {
 	forge   *forgeapi.Client
 	raw     *http.Client
@@ -54,7 +55,6 @@ type upstream struct {
 	rawBase string
 }
 
-// newUpstream reads raw files from rawBase and the rest through forge.
 func newUpstream(rawBase string, forge *forgeapi.Client) *upstream {
 	return &upstream{
 		forge:   forge,
@@ -91,6 +91,9 @@ func escapePath(p string) string {
 // entries lists the regular files directly under dir at ref, the whole
 // directory or an error: ListAll refuses a listing the forge cut short.
 func (u *upstream) entries(ctx context.Context, repo, ref, dir string) ([]forgeapi.DirEntry, error) {
+	if dir == "." {
+		dir = "" // ListDir names the root "", path.Dir "."
+	}
 	key := repo + "@" + ref + ":" + dir
 	if files, ok := u.lists[key]; ok {
 		return files, nil
@@ -104,7 +107,7 @@ func (u *upstream) entries(ctx context.Context, repo, ref, dir string) ([]forgea
 		return u.forge.ListDir(ctx, r, at, opts...)
 	}, func(e forgeapi.DirEntry) string { return e.Path })
 	if err != nil {
-		return nil, fmt.Errorf("list %s: %w", dir, notFound(err))
+		return nil, fmt.Errorf("list %s: %w", dir, err)
 	}
 	files := []forgeapi.DirEntry{}
 	for _, e := range all {
@@ -142,24 +145,20 @@ func (u *upstream) head(ctx context.Context, repo, branch string) (string, error
 		return "", err
 	}
 	c, err := u.forge.ResolveRef(ctx, r, "heads/"+branch)
+	if fe, ok := errors.AsType[*forgeapi.Error](err); ok && fe.Code == forgeapi.CodeRefInvalid && fe.Kind == forgeapi.KindNotFound {
+		err = fmt.Errorf("%w: %w", errNotFound, err) // GitHub names no commit for the ref: the branch is gone
+	}
 	if err != nil {
-		return "", fmt.Errorf("%s %s head: %w", repo, branch, notFound(err))
+		return "", fmt.Errorf("%s %s head: %w", repo, branch, err)
+	}
+	if !commitHex.MatchString(c.SHA) {
+		return "", fmt.Errorf("%s %s: head %s is not a 40-hex commit", repo, branch, c.SHA)
 	}
 	u.heads[key] = c.SHA
 	return c.SHA, nil
 }
 
-// notFound adds errNotFound to a forge refusal of a ref or path the
-// repository lacks, so callers test one not-found for both hosts.
-func notFound(err error) error {
-	if fe, ok := errors.AsType[*forgeapi.Error](err); ok && fe.Kind == forgeapi.KindNotFound {
-		return fmt.Errorf("%w: %w", errNotFound, err)
-	}
-	return err
-}
-
-// get reads link, which is always the -raw base joined with a manifest path
-// and a commit; the operator picks the base.
+// get reads link, the -raw base joined with a repository path and a commit.
 func (u *upstream) get(ctx context.Context, link string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, link, http.NoBody)
 	if err != nil {

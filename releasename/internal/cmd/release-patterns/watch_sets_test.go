@@ -362,15 +362,16 @@ func TestHeadResolvesOncePerRun(t *testing.T) {
 		{sha: commitH, branches: []string{"develop"}},
 		{sha: recordedP, branches: []string{"main"}},
 	}})
-	up := newUpstream("http://raw.invalid", gh.Client(t, ""))
+	up := newUpstream("http://raw.invalid", clientOn(t, gh, ""))
 	first, err := up.head(t.Context(), sonarrRp, "develop")
 	if err != nil || first != commitH {
 		t.Fatalf("first read %s, %v; want %s", first, err, commitH)
 	}
 	gh.Commits.Add(sonarrRp, &githubtest.Commit{SHA: setCommit, Branches: []string{"develop"}})
+	sent := len(gh.Requests())
 	again, err := up.head(t.Context(), sonarrRp, "develop")
-	if err != nil || again != first {
-		t.Errorf("second read after a push %s, %v; want %s", again, err, first)
+	if err != nil || again != first || len(gh.Requests()) != sent {
+		t.Errorf("second read after a push %s, %v, %d requests; want %s and none", again, err, len(gh.Requests())-sent, first)
 	}
 	if other, err := up.head(t.Context(), sonarrRp, "main"); err != nil || other != recordedP {
 		t.Errorf("another branch %s, %v; want %s", other, err, recordedP)
@@ -382,7 +383,7 @@ func TestHeadResolvesOncePerRun(t *testing.T) {
 func TestHeadReadsOnlyABranch(t *testing.T) {
 	gh := fakeGitHub(t, map[string][]fakeCommit{sonarrRp: {{sha: recordedP, branches: []string{"main"}}}})
 	gh.Releases.AddTag(sonarrRp, githubtest.Tag{Name: "develop", Commit: recordedP})
-	up := newUpstream("http://raw.invalid", gh.Client(t, ""))
+	up := newUpstream("http://raw.invalid", clientOn(t, gh, ""))
 	if head, err := up.head(t.Context(), sonarrRp, "develop"); !errors.Is(err, errNotFound) {
 		t.Errorf("got %s, %v; want not found", head, err)
 	}

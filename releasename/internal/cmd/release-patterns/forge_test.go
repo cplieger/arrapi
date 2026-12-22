@@ -1,7 +1,7 @@
 package main
 
 import (
-	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -44,20 +44,32 @@ func fakeGitHub(t *testing.T, commits map[string][]fakeCommit) *githubtest.Fake 
 	return gh
 }
 
-// openFake opens each run's client on gh, with the token the run passes.
-func openFake(t *testing.T, gh *githubtest.Fake) openForge {
-	return func(_ context.Context, token string) (*forgeapi.Client, error) {
-		return gh.Client(t, token), nil
+// gitHubOn is the tool's own opener, reaching gh.
+func gitHubOn(gh *githubtest.Fake) openForge {
+	_, reach := gh.Connection()
+	return gitHub(reach...)
+}
+
+// clientOn opens the tool's client on gh with token, closed at t's end.
+func clientOn(t *testing.T, gh *githubtest.Fake, token string) *forgeapi.Client {
+	t.Helper()
+	c, err := gitHubOn(gh)(t.Context(), token)
+	if err != nil {
+		t.Fatal(err)
 	}
+	t.Cleanup(c.Close)
+	return c
 }
 
 // TestEntriesListsEveryRegularFileOnce: a listing reads every page of the
-// directory, keeps its regular files alone and is read once per run.
+// directory, keeps its regular files alone and is read once per run; the
+// root lists as path.Dir names it.
 func TestEntriesListsEveryRegularFileOnce(t *testing.T) {
 	gh := fakeGitHub(t, map[string][]fakeCommit{trashRepo: nil})
 	files := map[string]githubtest.File{
 		"cf/nested.json/a.json": {Content: []byte("{}")},
 		"cf/link.json":          {Mode: "120000", Content: []byte("000.json")},
+		"top.json":              {Content: []byte("{}")},
 	}
 	var want []string
 	for i := range forgeapi.DefaultPageBound + 1 {
@@ -66,13 +78,31 @@ func TestEntriesListsEveryRegularFileOnce(t *testing.T) {
 		want = append(want, p)
 	}
 	gh.Commits.Add(trashRepo, &githubtest.Commit{SHA: commitH, Files: files})
-	up := newUpstream("http://raw.invalid", gh.Client(t, ""))
+	up := newUpstream("http://raw.invalid", clientOn(t, gh, ""))
 	got, err := up.dir(t.Context(), trashRepo, commitH, "cf")
 	if slices.Sort(got); err != nil || !slices.Equal(got, want) {
 		t.Fatalf("got %d files %v, %v; want the %d regular files", len(got), got, err, len(want))
 	}
 	sent := len(gh.Requests())
-	if again, err := up.dir(t.Context(), trashRepo, commitH, "cf"); err != nil || len(again) != len(want) || len(gh.Requests()) != sent {
+	again, err := up.dir(t.Context(), trashRepo, commitH, "cf")
+	if slices.Sort(again); err != nil || !slices.Equal(again, want) || len(gh.Requests()) != sent {
 		t.Errorf("second listing: %d files, %v, %d more requests; want the same files and no request", len(again), err, len(gh.Requests())-sent)
+	}
+	if root, err := up.dir(t.Context(), trashRepo, commitH, "."); err != nil || !slices.Equal(root, []string{"top.json"}) {
+		t.Errorf("root listing %v, %v; want top.json", root, err)
+	}
+}
+
+// TestHeadIsGoneOnlyWhenTheRefIs: a branch whose ref resolves but whose
+// commit the forge then cannot find is a failed read, never a gone branch.
+func TestHeadIsGoneOnlyWhenTheRefIs(t *testing.T) {
+	gh := fakeGitHub(t, map[string][]fakeCommit{sonarrRp: {{sha: commitH, branches: []string{"develop"}}}})
+	gh.Answer("GET /repos/"+sonarrRp+"/git/commits/"+commitH, 404, nil, `{"message":"Not Found","status":"404"}`)
+	up := newUpstream("http://raw.invalid", clientOn(t, gh, ""))
+	if head, err := up.head(t.Context(), sonarrRp, "develop"); err == nil || errors.Is(err, errNotFound) {
+		t.Errorf("got %s, %v; want a failed read that is not not found", head, err)
+	}
+	if head, err := up.head(t.Context(), sonarrRp, "main"); !errors.Is(err, errNotFound) {
+		t.Errorf("a branch the repository lacks: got %s, %v; want not found", head, err)
 	}
 }

@@ -338,7 +338,7 @@ func (f *fixture) generate(t *testing.T) (code int, stderr string) {
 	t.Helper()
 	srv := f.serve(t)
 	var out, errOut bytes.Buffer
-	code = run(t.Context(), []string{"generate", "-root", f.root, "-raw", srv.URL + "/raw"}, openFake(t, f.github(t)), &out, &errOut)
+	code = run(t.Context(), []string{"generate", "-root", f.root, "-raw", srv.URL + "/raw"}, gitHubOn(f.github(t)), &out, &errOut)
 	return code, errOut.String()
 }
 
