@@ -317,7 +317,7 @@ func TestNoticesPutTheSetsFirst(t *testing.T) {
 	}
 	set := notice{ID: setID, Title: "set", Body: "b", Labels: []string{labelCandidate}}
 	v5 := notice{ID: "set-sonarr-v5", Title: "set", Body: "b", Labels: []string{labelCandidate}}
-	got, err := noticesAfter(t, u, watchManifest(), []notice{set, v5})
+	got, err := noticesAfter(t, u, watchManifest(radarrCF), []notice{set, v5})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -329,7 +329,7 @@ func TestNoticesPutTheSetsFirst(t *testing.T) {
 	}
 	t.Run("a set notice keeps its id from every other notice", func(t *testing.T) {
 		set.ID = "trash-guides-cf-new-00"
-		if _, err := noticesAfter(t, u, watchManifest(), []notice{set}); err == nil || !strings.Contains(err.Error(), "share the id trash-guides-cf-new-00") {
+		if _, err := noticesAfter(t, u, watchManifest(radarrCF), []notice{set}); err == nil || !strings.Contains(err.Error(), "share the id trash-guides-cf-new-00") {
 			t.Errorf("got %v", err)
 		}
 	})

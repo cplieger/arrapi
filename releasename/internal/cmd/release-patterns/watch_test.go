@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -54,7 +55,7 @@ const watchEnum = `namespace Arr
 }
 `
 
-func watchManifest() map[string]any {
+func watchManifest(radarrDir string) map[string]any {
 	enum := func(upstream, kind string) map[string]any {
 		return map[string]any{
 			"id": "source-enum/" + kind, "upstream": upstream, "path": enumPath, "owner": "Arr", "symbol": "QualitySource",
@@ -62,7 +63,7 @@ func watchManifest() map[string]any {
 		}
 	}
 	cf := func(dir, stem string) map[string]any {
-		return map[string]any{"path": dir + "/" + stem + ".json", "trash_id": stem + "-id", "specs": []string{"Name"}}
+		return map[string]any{"path": path.Join(dir, stem+".json"), "trash_id": stem + "-id", "specs": []string{"Name"}}
 	}
 	return map[string]any{
 		"version": 1,
@@ -80,7 +81,7 @@ func watchManifest() map[string]any {
 		},
 		"custom_formats": []any{
 			map[string]any{"id": "streaming/amzn", "label": "AMZN", "files": map[string]any{
-				"sonarr": cf(sonarrCF, "amzn"), "radarr": cf(radarrCF, "amzn"),
+				"sonarr": cf(sonarrCF, "amzn"), "radarr": cf(radarrDir, "amzn"),
 			}},
 			map[string]any{"id": "streaming/funi", "label": "FUNI", "files": map[string]any{
 				"sonarr": cf(sonarrCF, "funi"),
@@ -195,7 +196,7 @@ func (u *watchUpstream) github(t *testing.T) *githubtest.Fake {
 // the heads u names.
 func runNotices(t *testing.T, u *watchUpstream) []notice {
 	t.Helper()
-	got, err := tryNotices(t, u, watchManifest())
+	got, err := tryNotices(t, u, watchManifest(radarrCF))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,6 +297,23 @@ func TestNoticeCandidateChange(t *testing.T) {
 			t.Errorf("body:\n%s", n.Body)
 		}
 	})
+}
+
+func TestNoticeRootLevelFormat(t *testing.T) {
+	u := newWatchUpstream()
+	for _, ref := range []string{recordedP, commitH} {
+		u.put(trashRepo, ref, "amzn.json", cfJSON("amzn-id", `\bamzn\b`, 1))
+		u.put(trashRepo, ref, "hfr.json", cfJSON("hfr-id", `\bHFR\b`, 1))
+	}
+	u.atHead(trashRepo, "hfr.json", cfJSON("hfr-id", `\b(HFR|HighFrameRate)\b`, 1))
+	got, err := tryNotices(t, u, watchManifest("."))
+	if err != nil || !slices.Equal(ids(got), []string{"trash-guides-cf-hfr"}) {
+		t.Fatalf("got %v, %v; want trash-guides-cf-hfr", ids(got), err)
+	}
+	want := "**Radarr**, `hfr.json`:\n\n- `Name` (`ReleaseTitleSpecification`, required): value changed from `\\bHFR\\b` to `\\b(HFR|HighFrameRate)\\b`."
+	if !strings.Contains(got[0].Body, want) {
+		t.Errorf("body:\n%s", got[0].Body)
+	}
 }
 
 func TestNoticeQuotesASpecNameWhole(t *testing.T) {
@@ -562,26 +580,26 @@ func TestNoticesRefuse(t *testing.T) {
 	t.Run("a head that is not a 40-hex commit", func(t *testing.T) {
 		u := newWatchUpstream()
 		u.heads[sonarrRp] = strings.Repeat("4", 64)
-		if _, err := tryNotices(t, u, watchManifest()); err == nil || !strings.Contains(err.Error(), "is not a 40-hex commit") {
+		if _, err := tryNotices(t, u, watchManifest(radarrCF)); err == nil || !strings.Contains(err.Error(), "is not a 40-hex commit") {
 			t.Errorf("got %v", err)
 		}
 	})
 	t.Run("a branch the upstream lacks", func(t *testing.T) {
 		u := newWatchUpstream()
 		u.heads[sonarrRp] = ""
-		if _, err := tryNotices(t, u, watchManifest()); err == nil || !strings.Contains(err.Error(), sonarrRp+" develop head: not found") {
+		if _, err := tryNotices(t, u, watchManifest(radarrCF)); err == nil || !strings.Contains(err.Error(), sonarrRp+" develop head: not found") {
 			t.Errorf("got %v", err)
 		}
 	})
 	t.Run("a stem outside the watched form", func(t *testing.T) {
 		u := newWatchUpstream()
 		u.atHead(trashRepo, sonarrCF+"/Bad Name.json", cfJSON("b", "x", 1))
-		if _, err := tryNotices(t, u, watchManifest()); err == nil || !strings.Contains(err.Error(), "outside the watched stem form") {
+		if _, err := tryNotices(t, u, watchManifest(radarrCF)); err == nil || !strings.Contains(err.Error(), "outside the watched stem form") {
 			t.Errorf("got %v", err)
 		}
 	})
 	t.Run("a class with a bad pattern", func(t *testing.T) {
-		m := watchManifest()
+		m := watchManifest(radarrCF)
 		m["watch"] = map[string]any{"classes": []any{map[string]any{"key": "a", "title": "a", "reason": "r", "stems": []string{"["}}}}
 		if _, err := tryNotices(t, newWatchUpstream(), m); err == nil || !strings.Contains(err.Error(), "syntax error in pattern") {
 			t.Errorf("got %v", err)
