@@ -760,7 +760,7 @@ func TestCutSkipsOnlyTheGroup(t *testing.T) {
 		{"[Final] Show - 03 [Final.Cut] [1080p]", "Final", releasename.CutFinal, releasename.Episode},
 		{"[Extended]Uncut Show - 03 [1080p]", "Extended", releasename.CutUncut, releasename.Episode},
 		{"Show.S02E03.1080p.BluRay.x264.Extended.Cut-UNCUT", "UNCUT", releasename.CutExtended, releasename.Episode},
-		{"[myuncut.example] [Uncut] Show - 03 [1080p]", "Uncut", 0, releasename.Episode},
+		{"[myUncut.example] [Uncut] Show - 03 [1080p]", "Uncut", 0, releasename.Episode},
 		{"[Uncut_Team] Show - 03 [Extended.Cut] [1080p]", "Uncut_Team", releasename.CutExtended, releasename.Episode},
 		{"Movie.2020.1080p.BluRay.[Tigole].Extended.Cut", "Tigole", releasename.CutExtended, releasename.Movie},
 	}

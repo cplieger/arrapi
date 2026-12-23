@@ -59,11 +59,9 @@ func Parse(name string, k releasename.Kind) releasename.Parsed {
 // byteRange is the bytes [lo, hi) of a string.
 type byteRange struct{ lo, hi int }
 
-// groupSpan is the bytes the release group takes in s, so that an edition
-// word in it (x264-UNCUT, [Uncut]) sets no cut: the anime subgroup's first
-// bracketed spelling, which the website prefix the reader strips cannot hold,
-// else the group's last spelling. It is empty at len(s) when s holds no
-// group.
+// groupSpan is where the release group sits in s: the anime subgroup's first
+// bracketed spelling, else the group's last spelling, or an empty range at
+// len(s) when s does not hold it.
 func groupSpan(s, group string, leading bool) byteRange {
 	g := strings.ReplaceAll(group, "_", " ")
 	i := strings.LastIndex(s, g)
