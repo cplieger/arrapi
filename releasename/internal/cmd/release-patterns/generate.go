@@ -36,21 +36,19 @@ type generator struct {
 // original is one upstream pattern as the arr compiles it, which
 // releasename/upstream's oracle test runs under regexp2.
 type original struct {
-	Pattern     string   `json:"pattern"`
-	Replacement string   `json:"replacement,omitempty"`
-	Spec        string   `json:"spec,omitempty"`
-	Options     []string `json:"options"`
+	Pattern string   `json:"pattern"`
+	Spec    string   `json:"spec,omitempty"`
+	Options []string `json:"options"`
 }
 
 type genSymbol struct {
-	decl        *symbolDecl
-	rule        string
-	pattern     string
-	ported      string // the hand port's upstream sha256
-	replacement string
-	values      []string
-	members     []string
-	options     netregex.Options
+	decl    *symbolDecl
+	rule    string
+	pattern string
+	ported  string // the hand port's upstream sha256
+	values  []string
+	members []string
+	options netregex.Options
 }
 
 type genFormat struct {
@@ -234,8 +232,8 @@ func (g *generator) regex(s *symbolDecl, cs *csSymbol, gs *genSymbol) bool {
 		g.refuse(&refusal{id: s.ID, reason: fmt.Sprintf("replacement %q is not empty: Parse runs each cleanup only as a removal", cs.replacement)})
 		return false
 	}
-	gs.options, gs.replacement = opts, cs.replacement
-	g.originals[s.ID] = original{Pattern: cs.pattern, Options: slices.Sorted(slices.Values(s.Options)), Replacement: cs.replacement}
+	gs.options = opts
+	g.originals[s.ID] = original{Pattern: cs.pattern, Options: slices.Sorted(slices.Values(s.Options))}
 	if s.Override != "" {
 		g.used[s.Override] = true
 		if g.refuse(checkOverride(s.ID, s.Override, cs.pattern, g.overrides)) {

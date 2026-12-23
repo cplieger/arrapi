@@ -29,9 +29,8 @@ import (
 // upstreamPattern is one row of testdata/upstream.json, which the generator
 // writes.
 type upstreamPattern struct {
-	Pattern     string   `json:"pattern"`
-	Options     []string `json:"options"`
-	Replacement string   `json:"replacement"`
+	Pattern string   `json:"pattern"`
+	Options []string `json:"options"`
 }
 
 func readJSON(t testing.TB, name string, v any) {
@@ -56,7 +55,6 @@ type oracleCase struct {
 	port *groupPort
 	orig *regexp2.Regexp
 	id   string
-	repl string
 }
 
 var oracleCases = sync.OnceValues(func() ([]oracleCase, error) {
@@ -78,7 +76,7 @@ var oracleCases = sync.OnceValues(func() ([]oracleCase, error) {
 		if err != nil {
 			return err
 		}
-		c.orig, c.repl = re, o.Replacement
+		c.orig = re
 		cases = append(cases, c)
 		return nil
 	}
@@ -132,8 +130,8 @@ func dotnetOptions(names []string) regexp2.RegexOptions {
 }
 
 // compare reports how the executor's answers for s differ from the
-// original's (every match with its groups, IsMatch and Replace), or ""
-// when they agree.
+// original's (every match with its groups, IsMatch, and Replace as the group
+// reader's removal), or "" when they agree.
 func (c oracleCase) compare(t testing.TB, s string) string {
 	var diffs []string
 	if got, want := c.matches(s), c.dotnetMatches(t, s); got != want {
@@ -149,12 +147,14 @@ func (c oracleCase) compare(t testing.TB, s string) string {
 	if c.re.MatchString(s) != ok {
 		diffs = append(diffs, "IsMatch "+boolText(!ok))
 	}
-	want, err := c.orig.Replace(s, c.repl, -1, -1)
+	want, err := c.orig.Replace(s, "", -1, -1)
 	if err != nil {
 		t.Fatalf("%s: regexp2: %v", c.id, err)
 	}
-	if got := c.re.Replace(s, c.repl); got != want {
-		diffs = append(diffs, "Replace "+strconv.Quote(got)+", want "+strconv.Quote(want))
+	if got := newWorking(s).drop(c.re); got.s != want {
+		diffs = append(diffs, "Replace "+strconv.Quote(got.s)+", want "+strconv.Quote(want))
+	} else if !slices.Equal(got.from, c.dotnetKeptOffsets(t, s)) || got.end != len(s) {
+		diffs = append(diffs, "Replace gives wrong byte origins")
 	}
 	return strings.Join(diffs, "; ")
 }
@@ -168,7 +168,7 @@ func (c oracleCase) matches(s string) string {
 	}
 	parts := make([]string, 0, len(all))
 	for _, m := range all {
-		parts = append(parts, c.describe(s, m))
+		parts = append(parts, c.describe(m))
 	}
 	return strings.Join(parts, " ")
 }
@@ -193,21 +193,16 @@ func boolText(b bool) string {
 	return "no match"
 }
 
-// describe spells a match as its span and every named group both sides
-// have, so the two engines' answers compare as text.
-func (c oracleCase) describe(s string, m []int) string {
+func (c oracleCase) describe(m []int) string {
 	var b strings.Builder
 	b.WriteString(span(m[0], m[1]))
 	for _, name := range c.groupNames() {
-		var v string
-		var ok bool
-		if c.port != nil {
-			v, ok = portGroup(s, m, name)
-		} else {
-			v, ok = table.Group(c.re, s, m, name)
+		i := slices.Index(groupNames, name)
+		if c.re != nil {
+			i = c.re.SubexpIndex(name)
 		}
-		if ok {
-			b.WriteString(" " + name + "=" + v)
+		if m[2*i] >= 0 {
+			b.WriteString(" " + name + "=" + span(m[2*i], m[2*i+1]))
 		}
 	}
 	return b.String()
@@ -219,7 +214,8 @@ func (c oracleCase) describeDotnet(m *regexp2.Match) string {
 	b.WriteString(span(i, i+n))
 	for _, name := range c.groupNames() {
 		if g := m.GroupByName(name); g != nil && len(g.Captures) > 0 {
-			b.WriteString(" " + name + "=" + g.String())
+			i, n := g.ByteRange()
+			b.WriteString(" " + name + "=" + span(i, i+n))
 		}
 	}
 	return b.String()
@@ -240,6 +236,26 @@ func (c oracleCase) groupNames() []string {
 }
 
 func span(i, j int) string { return "[" + strconv.Itoa(i) + "," + strconv.Itoa(j) + ")" }
+
+func (c oracleCase) dotnetKeptOffsets(t testing.TB, s string) []int {
+	var kept []int
+	at := 0
+	m, err := c.orig.FindStringMatch(s)
+	for ; m != nil && err == nil; m, err = c.orig.FindNextMatch(m) {
+		i, n := m.ByteRange()
+		for ; at < i; at++ {
+			kept = append(kept, at)
+		}
+		at = i + n
+	}
+	if err != nil {
+		t.Fatalf("%s: regexp2: %v", c.id, err)
+	}
+	for ; at < len(s); at++ {
+		kept = append(kept, at)
+	}
+	return kept
+}
 
 // oracleNames are names aimed at each pattern's edges: where a lookaround,
 // a backtracking branch, a Unicode class or .NET's $ decides.
@@ -272,6 +288,7 @@ var oracleNames = []string{
 	"éAMZNé.1080p.WEB-DL", "Show.AMZNé.WEB-DL", "Show.\u0301AMZN.WEB-DL", "Show.AMZN\u0301.WEB-DL", "Show.\u200dAMZN.WEB-DL", "Show.ǅAMZN.WEB-DL",
 	"Movie.2020.١٠٨٠p.BluRay", "Movie.2020.x264-١٢", "Show.S١E١.HDTV", "Movie\u00a0BluRay\u00a0x264-GRP", "Movie\u2003WEB\u2003DL", "Movie.HD\u3000TV",
 	"Show.S01E01.ＡＭＺＮ.WEB-DL", "Movie.Ünrated.Cut", "Movie.Ultimate\u00a0Cut", "[ＳｕｂＧｒｏｕｐ] Show", "[\u00a0Sub] Show", " Show.AMZN.WEB-DL \n",
+	"Show.S01E01.720p.HDTV-GRP-RP[rarbg]\n.mkv", "Show.S01E01.720p.HDTV-GRP-RP[rarbg]\n", "Show.S01E01.720p.HDTV-GRP-RP\n",
 }
 
 func goldenNames(t testing.TB) []string {

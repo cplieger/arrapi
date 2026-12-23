@@ -746,8 +746,98 @@ func TestCutTokensEqual(t *testing.T) {
 	}
 }
 
+func TestCutSkipsOnlyTheGroup(t *testing.T) {
+	cases := []struct {
+		name, group string
+		want        releasename.Cut
+		kind        releasename.Kind
+	}{
+		{"[Group] Show.S02E03.Extended.Cut.1080p.BluRay", "Group", releasename.CutExtended, releasename.Episode},
+		{"[Group] Show - 03 [Uncut] [1080p]", "Group", releasename.CutUncut, releasename.Episode},
+		{"Show.S02E03.Extended.Cut.1080p.BluRay.x264-UNCUT", "UNCUT", releasename.CutExtended, releasename.Episode},
+		{"Show.S02E03.1080p.BluRay.x264-UNCUT", "UNCUT", 0, releasename.Episode},
+		{"[Uncut] Show - 03 [1080p]", "Uncut", 0, releasename.Episode},
+		{"[Final] Show - 03 [Final.Cut] [1080p]", "Final", releasename.CutFinal, releasename.Episode},
+		{"[Extended]Uncut Show - 03 [1080p]", "Extended", releasename.CutUncut, releasename.Episode},
+		{"Show.S02E03.1080p.BluRay.x264.Extended.Cut-UNCUT", "UNCUT", releasename.CutExtended, releasename.Episode},
+		{"[myUncut.example] [Uncut] Show - 03 [1080p]", "Uncut", 0, releasename.Episode},
+		{"[Uncut_Team] Show - 03 [Extended.Cut] [1080p]", "Uncut_Team", releasename.CutExtended, releasename.Episode},
+		{"Movie.2020.1080p.BluRay.[Tigole].Extended.Cut", "Tigole", releasename.CutExtended, releasename.Movie},
+		{"Movie.2020.1080p.BluRay.x264-Cut.Final.Cut", "Cut", releasename.CutFinal, releasename.Movie},
+		{"Movie.2020.1080p.BluRay.x264-GRP.ExtendedGRP", "GRP", 0, releasename.Movie},
+		{"Show.S02E03.1080p.BluRay.x264-Final.Cut.Final", "Final", 0, releasename.Episode},
+		{"      [Uncut] Show - 03 [1080p]", "Uncut", 0, releasename.Episode},
+		{"Show.S01E01.1080p.BluRay.x264-ExtendedQxR.mkv", "QxR", 0, releasename.Episode},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			p := Parse(c.name, c.kind)
+			if p.Group != c.group {
+				t.Errorf("group %q, want %q", p.Group, c.group)
+			}
+			if p.Cut != c.want {
+				t.Errorf("cut %q, want %q", cutLabel(p.Cut), cutLabel(c.want))
+			}
+		})
+	}
+}
+
+func TestGroupIsWhereTheReaderFoundIt(t *testing.T) {
+	cases := []struct {
+		name   string
+		kind   releasename.Kind
+		lo, hi int
+	}{
+		{"[Uncut.example] [Uncut.example] Show - 03 [1080p]", releasename.Episode, 17, 30},
+		{"Movie.2020.1080p.BluRay.x264-Cut.Final.Cut", releasename.Movie, 29, 32},
+		{"GRP.S01E01.720p.HDTV-GRP [rarbg]", releasename.Episode, 21, 24},
+		{"Show.S01E01.720p.HDTV-GRP-RP", releasename.Episode, 22, 25},
+		{"Show.S01E01.720p.HDTV-GRP-RP[rarbg]\n.mkv", releasename.Episode, 22, 25},
+		{"Name.QxR.[Joy]", releasename.Episode, 10, 13},
+		{"Name.QxR.[Joy]", releasename.Movie, 5, 8},
+		{"Show.S01E01.720p.HDTV-123", releasename.Episode, 25, 25},
+		{"Show.S01E01.720p.HDTV-deadbeef", releasename.Episode, 30, 30},
+		{"  [Joy] Show.S01E01.1080p.mkv", releasename.Episode, 3, 6},
+		{"Movie.2020.1080p.BluRay", releasename.Movie, 23, 23},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if _, at := kindTablesOf(c.kind).group(c.name); at != (byteRange{c.lo, c.hi}) {
+				t.Errorf("group at %v, want [%d,%d)", at, c.lo, c.hi)
+			}
+		})
+	}
+	for _, name := range goldenNames(t) {
+		for _, k := range []releasename.Kind{releasename.Episode, releasename.Movie} {
+			g, at := kindTablesOf(k).group(name)
+			if g == "" && at != (byteRange{len(name), len(name)}) || g != "" && name[at.lo:at.hi] != g {
+				t.Errorf("%q kind %d: group %q at %v", name, k, g, at)
+			}
+		}
+	}
+}
+
+func TestCaptureOfNoGroup(t *testing.T) {
+	w := newWorking("abc")
+	for _, c := range []struct {
+		m []int
+		i int
+	}{{[]int{0, 3}, -1}, {[]int{0, 3, -1, -1}, 1}, {[]int{0, 3, 1, 1}, 1}} {
+		if g, at := w.capture(c.m, c.i); g != "" || at != (byteRange{3, 3}) {
+			t.Errorf("capture(%v, %d) = %q at %v, want none", c.m, c.i, g, at)
+		}
+	}
+}
+
+func kindTablesOf(k releasename.Kind) *kindTables {
+	if k == releasename.Movie {
+		return &tables().movie
+	}
+	return &tables().episode
+}
+
 func firstEdition(s string) string {
-	if e := tables().editions(s, len(s)); len(e) > 0 {
+	if e := tables().editions(s, byteRange{len(s), len(s)}); len(e) > 0 {
 		return e[0]
 	}
 	return ""
@@ -763,7 +853,7 @@ func TestEditionsMatchDotNetMatches(t *testing.T) {
 	edition := regexp2.MustCompile(upstream["edition/movie"].Pattern, regexp2.IgnoreCase)
 	for _, name := range append(corpusNames(t), append(oracleNames, "Movie.2012\nIMAX.Directors.Cut")...) {
 		s := spacedName(name)
-		got := tables().editions(s, len(s))
+		got := tables().editions(s, byteRange{len(s), len(s)})
 		if !strings.Contains(s, "\n") {
 			first := ""
 			m, err := report.FindStringMatch(s)

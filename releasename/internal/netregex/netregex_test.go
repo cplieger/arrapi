@@ -138,13 +138,6 @@ func (c oracleCase) compare(s string) ([]string, error) {
 	if c.re.MatchString(s) != ok {
 		diffs = append(diffs, "MatchString "+strconv.FormatBool(!ok))
 	}
-	repl, err := c.orig.Replace(s, "<>", -1, -1)
-	if err != nil {
-		return nil, err
-	}
-	if got := c.re.Replace(s, "<>"); got != repl {
-		diffs = append(diffs, "Replace "+strconv.Quote(got)+", want "+strconv.Quote(repl))
-	}
 	return diffs, nil
 }
 

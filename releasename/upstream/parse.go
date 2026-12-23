@@ -43,25 +43,34 @@ func Parse(name string, k releasename.Kind) releasename.Parsed {
 	// Source, cut and service read '_' as a space, as upstream's quality
 	// parser does; the group reads the name as written, since upstream's
 	// group lists spell underscores (Koten_Gars).
-	spaced := strings.TrimSpace(strings.ReplaceAll(name, "_", " "))
+	spaced, kept := trimSpace(strings.ReplaceAll(name, "_", " "))
+	group, at := t.group(name)
 	p := releasename.Parsed{
-		Source: t.source(spaced), Group: t.group(name), Resolution: t.resolution(spaced),
+		Source: t.source(spaced), Group: group, Resolution: t.resolution(spaced),
 		Revision: t.revision(spaced, name), Codec: t.codec(spaced), Remux: t.remux.MatchString(spaced),
 	}
-	for _, e := range tables().editions(spaced, groupStart(spaced, p.Group)) {
+	for _, e := range tables().editions(spaced, at.in(kept)) {
 		p.Cut |= table.CutOf(e)
 	}
 	p.Service = t.service(spaced, p.Group, p.Source)
 	return p
 }
 
-// groupStart is where the release group starts in s, or len(s) when none: an
-// edition word that is the group (x264-UNCUT) sets no cut.
-func groupStart(s, group string) int {
-	if i := strings.LastIndex(s, strings.ReplaceAll(group, "_", " ")); group != "" && i >= 0 {
-		return i
-	}
-	return len(s)
+// byteRange is the bytes [lo, hi) of a string.
+type byteRange struct{ lo, hi int }
+
+// in is r in window, a range of r's string, counted from window's start.
+func (r byteRange) in(window byteRange) byteRange {
+	at := func(i int) int { return min(max(i, window.lo), window.hi) - window.lo }
+	return byteRange{at(r.lo), at(r.hi)}
+}
+
+// trimSpace is strings.TrimSpace, and the bytes of s it keeps.
+func trimSpace(s string) (trimmed string, kept byteRange) {
+	t := strings.TrimLeftFunc(s, unicode.IsSpace)
+	lo := len(s) - len(t)
+	t = strings.TrimRightFunc(t, unicode.IsSpace)
+	return t, byteRange{lo, lo + len(t)}
 }
 
 func clamp(name string) string {
@@ -88,8 +97,8 @@ type kindTables struct {
 	invalid, anime, exceptionExact, exception, extension          *netregex.Regexp
 	heightRe, heightAlt, codecRe, mpeg2                           *netregex.Regexp
 	version, proper, repack, real                                 *netregex.Regexp
+	clean, website, torrent                                       *netregex.Regexp
 	release                                                       *groupPort
-	clean, website, torrent                                       table.Replacer
 	sourceAt, otherAt                                             []releasename.Source // by group index, SourceUnknown for a group that names none
 	extensions                                                    map[string]bool
 	formats                                                       []format
@@ -134,15 +143,12 @@ var tables = sync.OnceValue(func() *parseTables {
 func newKindTables(byID map[string]*table.Symbol, k releasename.Kind, exactFirst bool) kindTables {
 	suffix := table.KindSuffix[k]
 	p := func(id string) *netregex.Regexp { return mustCompile(byID, id+"/"+suffix) }
-	r := func(id string) table.Replacer {
-		return table.Replacer{Re: p(id), With: byID[id+"/"+suffix].Replacement}
-	}
 	t := kindTables{
 		sourceAll: p("source"), sourceOther: p("source-other"), animeBluray: p("anime-bluray"),
 		animeWebDL: p("anime-webdl"), remux: p("remux"), rawHD: p("rawhd"),
 		release: mustPort(byID, "group/release/"+suffix), invalid: p("group/invalid"), anime: p("group/anime"),
 		exceptionExact: p("group/exception-exact"), exception: p("group/exception"),
-		clean: r("group/clean"), website: r("prefix/website"), torrent: r("suffix/torrent"),
+		clean: p("group/clean"), website: p("prefix/website"), torrent: p("suffix/torrent"),
 		extension: p("extension/pattern"), extensions: map[string]bool{}, exactFirst: exactFirst,
 		heightRe: p("resolution"), heightAlt: p("resolution-alt"), codecRe: p("codec"), mpeg2: p("mpeg2"),
 		version: p("version"), proper: p("proper"), repack: p("repack"), real: p("real"),
@@ -244,20 +250,28 @@ func compileFormat(f *table.Format) format {
 }
 
 // editions are the movie grammar's EditionRegex matches in s from its second
-// rune that start before byte end. For a name on one line the first is
-// upstream's ParseEdition (ReportEditionRegex puts ^.+? before EditionRegex);
-// the cut reads them all, since a presentation word (IMAX, Remastered) can
-// come before a cut label.
-func (t *parseTables) editions(s string, end int) []string {
-	if s == "" {
-		return nil
+// rune, with each word character of skip read as '_', which no edition word
+// holds: a word of skip joins no label, and a word boundary at skip's edges
+// reads as in s. With no group, the first is upstream's ParseEdition on a name
+// on one line (ReportEditionRegex puts ^.+? before EditionRegex); the cut
+// reads them all, since a presentation word (IMAX, Remastered) can come
+// before a cut label.
+func (t *parseTables) editions(s string, skip byteRange) []string {
+	if skip.lo < skip.hi {
+		b := []byte(s)
+		for i := skip.lo; i < skip.hi; {
+			r, n := utf8.DecodeRune(b[i:])
+			for j := i; j < i+n && netregex.IsWordChar(r); j++ {
+				b[j] = '_'
+			}
+			i += n
+		}
+		s = string(b)
 	}
 	_, w := utf8.DecodeRuneInString(s)
-	var out []string
-	for _, m := range t.edition.FindAll(s, w) {
-		if m[0] >= end {
-			break
-		}
+	all := t.edition.FindAll(s, w)
+	out := make([]string, 0, len(all))
+	for _, m := range all {
 		e, _ := table.Group(t.edition, s, m, "edition")
 		out = append(out, strings.ReplaceAll(e, ".", " "))
 	}
@@ -310,47 +324,91 @@ func groupSource(m []int, at []releasename.Source) releasename.Source {
 }
 
 // group is upstream's ParseReleaseGroup without PreSubstitutionRegex, which
-// is not imported.
-func (t *kindTables) group(s string) string {
-	s = strings.TrimSpace(s)
-	s = t.removeExtension(s)
-	s = t.website.Replace(s)
-	s = t.torrent.Replace(s)
-	if m := t.anime.Find(s, 0); m != nil {
-		g, _ := table.Group(t.anime, s, m, "subgroup")
-		return g
+// is not imported, and the group's bytes in name: the empty range at its end
+// when it has none.
+func (t *kindTables) group(name string) (string, byteRange) {
+	w := t.removeExtension(newWorking(name).trimSpace())
+	w = w.drop(t.website).drop(t.torrent)
+	if m := t.anime.Find(w.s, 0); m != nil {
+		return w.capture(m, t.anime.SubexpIndex("subgroup"))
 	}
-	s = t.clean.Replace(s)
+	w = w.drop(t.clean)
 	exceptions := []*netregex.Regexp{t.exception, t.exceptionExact}
 	if t.exactFirst {
 		exceptions[0], exceptions[1] = exceptions[1], exceptions[0]
 	}
 	for _, p := range exceptions {
-		if all := p.FindAll(s, 0); len(all) > 0 {
-			g, _ := table.Group(p, s, all[len(all)-1], "releasegroup")
-			return g
+		if all := p.FindAll(w.s, 0); len(all) > 0 {
+			return w.capture(all[len(all)-1], p.SubexpIndex("releasegroup"))
 		}
 	}
-	all := t.release.findAll(s)
+	none := byteRange{len(name), len(name)}
+	all := t.release.findAll(w.s)
 	if len(all) == 0 {
-		return ""
+		return "", none
 	}
-	g, _ := portGroup(s, all[len(all)-1], "releasegroup")
+	g, at := w.capture(all[len(all)-1], slices.Index(groupNames, "releasegroup"))
 	// int.TryParse: a group that is an Int32 is a number, not a group.
 	if _, err := strconv.ParseInt(g, 10, 32); err == nil || t.invalid.MatchString(g) {
-		return ""
+		return "", none
 	}
-	return g
+	return g, at
 }
 
 // removeExtension is FileExtensions.RemoveFileExtension: the last
 // extension goes only when it is a media or usenet one.
-func (t *kindTables) removeExtension(s string) string {
-	m := t.extension.Find(s, 0)
-	if len(m) < 2 || !t.extensions[strings.ToLower(s[m[0]:m[1]])] {
-		return s
+func (t *kindTables) removeExtension(w working) working {
+	m := t.extension.Find(w.s, 0)
+	if len(m) < 2 || !t.extensions[strings.ToLower(w.s[m[0]:m[1]])] {
+		return w
 	}
-	return s[:m[0]] + s[m[1]:]
+	return w.cut(byteRange{m[0], m[1]})
+}
+
+// working is the text the group reader works on, and for each of its bytes
+// the byte of the name it came from. Every step only removes bytes: the
+// generator refuses a cleanup whose replacement is not empty.
+type working struct {
+	s    string
+	from []int
+	end  int // the name's length
+}
+
+func newWorking(name string) working {
+	from := make([]int, len(name))
+	for i := range from {
+		from[i] = i
+	}
+	return working{s: name, from: from, end: len(name)}
+}
+
+func (w working) trimSpace() working {
+	s, kept := trimSpace(w.s)
+	return working{s: s, from: w.from[kept.lo:kept.hi], end: w.end}
+}
+
+func (w working) cut(r byteRange) working {
+	return working{s: w.s[:r.lo] + w.s[r.hi:], from: slices.Concat(w.from[:r.lo], w.from[r.hi:]), end: w.end}
+}
+
+// drop is Regex.Replace(s, ""): it removes every match of re, the last
+// first, so each earlier match's offsets still hold.
+func (w working) drop(re *netregex.Regexp) working {
+	for _, m := range slices.Backward(re.FindAll(w.s, 0)) {
+		w = w.cut(byteRange{m[0], m[1]})
+	}
+	return w
+}
+
+// capture is group i of m, a match in w.s: its text and the name's bytes
+// from its first byte's to its last's, or the empty range at the name's end
+// when the group took no part or holds no byte.
+func (w working) capture(m []int, i int) (string, byteRange) {
+	if i < 0 || m[2*i] < 0 || m[2*i] == m[2*i+1] {
+		return "", byteRange{w.end, w.end}
+	}
+	lo, hi := m[2*i], m[2*i+1]
+	return w.s[lo:hi], byteRange{w.from[lo], w.from[hi-1] + 1}
 }
 
 // service is the label of the streaming formats that hold, with upstream's

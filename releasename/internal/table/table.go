@@ -12,13 +12,12 @@ import (
 // upstream ports by hand: the sha256 of the upstream text the port was
 // written from.
 type Symbol struct {
-	Groups      map[string]releasename.Source
-	ID          string
-	Pattern     string
-	Replacement string
-	Ported      string
-	Values      []string
-	Options     netregex.Options
+	Groups  map[string]releasename.Source
+	ID      string
+	Pattern string
+	Ported  string
+	Values  []string
+	Options netregex.Options
 }
 
 // Format is one kind's file of a TRaSH custom format: a streaming format
@@ -66,12 +65,3 @@ func Group(re *netregex.Regexp, s string, m []int, name string) (string, bool) {
 	}
 	return s[m[2*i]:m[2*i+1]], true
 }
-
-// Replacer is a RegexReplace: its pattern and its literal replacement.
-type Replacer struct {
-	Re   *netregex.Regexp
-	With string
-}
-
-// Replace replaces every match in s.
-func (r Replacer) Replace(s string) string { return r.Re.Replace(s, r.With) }
