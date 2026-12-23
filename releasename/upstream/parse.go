@@ -49,30 +49,33 @@ func Parse(name string, k releasename.Kind) releasename.Parsed {
 		Source: t.source(spaced), Group: group, Resolution: t.resolution(spaced),
 		Revision: t.revision(spaced, name), Codec: t.codec(spaced), Remux: t.remux.MatchString(spaced),
 	}
-	lo, hi := groupSpan(spaced, group, leading)
-	for _, e := range tables().editions(spaced, lo, hi) {
+	for _, e := range tables().editions(spaced, groupSpan(spaced, group, leading)) {
 		p.Cut |= table.CutOf(e)
 	}
 	p.Service = t.service(spaced, p.Group, p.Source)
 	return p
 }
 
-// groupSpan is the bytes [lo, hi) of s where an edition word is the group and
-// sets no cut: a leading anime subgroup's own bytes ([Uncut]), or a trailing
-// group's start to the end (x264-UNCUT). It is empty when there is no group.
-func groupSpan(s, group string, leading bool) (lo, hi int) {
+// byteRange is the bytes [lo, hi) of a string.
+type byteRange struct{ lo, hi int }
+
+// groupSpan is the bytes the release group takes in s, so that an edition
+// word in it (x264-UNCUT, [Uncut]) sets no cut: the anime subgroup's first
+// bracketed spelling, which the website prefix the reader strips cannot hold,
+// else the group's last spelling. It is empty at len(s) when s holds no
+// group.
+func groupSpan(s, group string, leading bool) byteRange {
 	g := strings.ReplaceAll(group, "_", " ")
 	i := strings.LastIndex(s, g)
 	if leading {
-		i = strings.Index(s, g)
+		if i = strings.Index(s, "["+g+"]"); i >= 0 {
+			i++
+		}
 	}
-	switch {
-	case group == "" || i < 0:
-		return len(s), len(s)
-	case leading:
-		return i, i + len(g)
+	if group == "" || i < 0 {
+		return byteRange{len(s), len(s)}
 	}
-	return i, len(s)
+	return byteRange{i, i + len(g)}
 }
 
 func clamp(name string) string {
@@ -255,20 +258,21 @@ func compileFormat(f *table.Format) format {
 }
 
 // editions are the movie grammar's EditionRegex matches in s from its second
-// rune that start outside bytes [lo, hi). For a name on one line the first is
-// upstream's ParseEdition (ReportEditionRegex puts ^.+? before EditionRegex);
-// the cut reads them all, since a presentation word (IMAX, Remastered) can
-// come before a cut label.
-func (t *parseTables) editions(s string, lo, hi int) []string {
-	if s == "" {
+// rune, read on each side of skip apart, so no match takes in a word of skip.
+// With skip empty, the first is upstream's ParseEdition on a name on one line
+// (ReportEditionRegex puts ^.+? before EditionRegex); the cut reads them all,
+// since a presentation word (IMAX, Remastered) can come before a cut label.
+func (t *parseTables) editions(s string, skip byteRange) []string {
+	_, w := utf8.DecodeRuneInString(s)
+	return append(t.editionsFrom(s[:skip.lo], w), t.editionsFrom(s[skip.hi:], 0)...)
+}
+
+func (t *parseTables) editionsFrom(s string, at int) []string {
+	if at >= len(s) {
 		return nil
 	}
-	_, w := utf8.DecodeRuneInString(s)
 	var out []string
-	for _, m := range t.edition.FindAll(s, w) {
-		if lo <= m[0] && m[0] < hi {
-			continue
-		}
+	for _, m := range t.edition.FindAll(s, at) {
 		e, _ := table.Group(t.edition, s, m, "edition")
 		out = append(out, strings.ReplaceAll(e, ".", " "))
 	}
@@ -321,7 +325,7 @@ func groupSource(m []int, at []releasename.Source) releasename.Source {
 }
 
 // group is upstream's ParseReleaseGroup without PreSubstitutionRegex, which
-// is not imported; leading reports the anime subgroup that opens the name.
+// is not imported.
 func (t *kindTables) group(s string) (g string, leading bool) {
 	s = strings.TrimSpace(s)
 	s = t.removeExtension(s)
