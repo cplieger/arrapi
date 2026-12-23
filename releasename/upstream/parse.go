@@ -269,8 +269,9 @@ func (t *parseTables) editions(s string, skip byteRange) []string {
 		s = string(b)
 	}
 	_, w := utf8.DecodeRuneInString(s)
-	var out []string
-	for _, m := range t.edition.FindAll(s, w) {
+	all := t.edition.FindAll(s, w)
+	out := make([]string, 0, len(all))
+	for _, m := range all {
 		e, _ := table.Group(t.edition, s, m, "edition")
 		out = append(out, strings.ReplaceAll(e, ".", " "))
 	}

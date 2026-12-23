@@ -153,7 +153,7 @@ func (c oracleCase) compare(t testing.TB, s string) string {
 	}
 	if got := newWorking(s).drop(c.re); got.s != want {
 		diffs = append(diffs, "Replace "+strconv.Quote(got.s)+", want "+strconv.Quote(want))
-	} else if !slices.Equal(got.from, c.dotnetKept(t, s)) {
+	} else if !slices.Equal(got.from, c.dotnetKeptOffsets(t, s)) || got.end != len(s) {
 		diffs = append(diffs, "Replace gives wrong byte origins")
 	}
 	return strings.Join(diffs, "; ")
@@ -193,8 +193,6 @@ func boolText(b bool) string {
 	return "no match"
 }
 
-// describe spells a match as its span and the span of every named group
-// both sides have, so the two engines' answers compare as text.
 func (c oracleCase) describe(m []int) string {
 	var b strings.Builder
 	b.WriteString(span(m[0], m[1]))
@@ -239,8 +237,7 @@ func (c oracleCase) groupNames() []string {
 
 func span(i, j int) string { return "[" + strconv.Itoa(i) + "," + strconv.Itoa(j) + ")" }
 
-// dotnetKept is the bytes of s the original's matches leave, in order.
-func (c oracleCase) dotnetKept(t testing.TB, s string) []int {
+func (c oracleCase) dotnetKeptOffsets(t testing.TB, s string) []int {
 	var kept []int
 	at := 0
 	m, err := c.orig.FindStringMatch(s)
@@ -291,6 +288,7 @@ var oracleNames = []string{
 	"éAMZNé.1080p.WEB-DL", "Show.AMZNé.WEB-DL", "Show.\u0301AMZN.WEB-DL", "Show.AMZN\u0301.WEB-DL", "Show.\u200dAMZN.WEB-DL", "Show.ǅAMZN.WEB-DL",
 	"Movie.2020.١٠٨٠p.BluRay", "Movie.2020.x264-١٢", "Show.S١E١.HDTV", "Movie\u00a0BluRay\u00a0x264-GRP", "Movie\u2003WEB\u2003DL", "Movie.HD\u3000TV",
 	"Show.S01E01.ＡＭＺＮ.WEB-DL", "Movie.Ünrated.Cut", "Movie.Ultimate\u00a0Cut", "[ＳｕｂＧｒｏｕｐ] Show", "[\u00a0Sub] Show", " Show.AMZN.WEB-DL \n",
+	"Show.S01E01.720p.HDTV-GRP-RP[rarbg]\n.mkv", "Show.S01E01.720p.HDTV-GRP-RP[rarbg]\n", "Show.S01E01.720p.HDTV-GRP-RP\n",
 }
 
 func goldenNames(t testing.TB) []string {
