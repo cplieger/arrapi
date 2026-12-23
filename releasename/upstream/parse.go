@@ -43,13 +43,13 @@ func Parse(name string, k releasename.Kind) releasename.Parsed {
 	// Source, cut and service read '_' as a space, as upstream's quality
 	// parser does; the group reads the name as written, since upstream's
 	// group lists spell underscores (Koten_Gars).
-	spaced, lead := trimSpace(strings.ReplaceAll(name, "_", " "))
+	spaced, kept := trimSpace(strings.ReplaceAll(name, "_", " "))
 	group, at := t.group(name)
 	p := releasename.Parsed{
 		Source: t.source(spaced), Group: group, Resolution: t.resolution(spaced),
 		Revision: t.revision(spaced, name), Codec: t.codec(spaced), Remux: t.remux.MatchString(spaced),
 	}
-	for _, e := range tables().editions(spaced, at.shift(lead, len(spaced))) {
+	for _, e := range tables().editions(spaced, at.in(kept)) {
 		p.Cut |= table.CutOf(e)
 	}
 	p.Service = t.service(spaced, p.Group, p.Source)
@@ -59,17 +59,18 @@ func Parse(name string, k releasename.Kind) releasename.Parsed {
 // byteRange is the bytes [lo, hi) of a string.
 type byteRange struct{ lo, hi int }
 
-// shift is r in a string that drops the first lead bytes of r's string and
-// keeps n: both ends move back by lead and stay within [0, n].
-func (r byteRange) shift(lead, n int) byteRange {
-	in := func(i int) int { return min(max(i-lead, 0), n) }
-	return byteRange{in(r.lo), in(r.hi)}
+// in is r in window, a range of r's string, counted from window's start.
+func (r byteRange) in(window byteRange) byteRange {
+	at := func(i int) int { return min(max(i, window.lo), window.hi) - window.lo }
+	return byteRange{at(r.lo), at(r.hi)}
 }
 
-// trimSpace is strings.TrimSpace, and the count of bytes it cut at the front.
-func trimSpace(s string) (string, int) {
+// trimSpace is strings.TrimSpace, and the bytes of s it keeps.
+func trimSpace(s string) (trimmed string, kept byteRange) {
 	t := strings.TrimLeftFunc(s, unicode.IsSpace)
-	return strings.TrimRightFunc(t, unicode.IsSpace), len(s) - len(t)
+	lo := len(s) - len(t)
+	t = strings.TrimRightFunc(t, unicode.IsSpace)
+	return t, byteRange{lo, lo + len(t)}
 }
 
 func clamp(name string) string {
@@ -249,21 +250,27 @@ func compileFormat(f *table.Format) format {
 }
 
 // editions are the movie grammar's EditionRegex matches in s from its second
-// rune, read on each side of skip apart, so no match takes in a word of skip.
-// With skip empty, the first is upstream's ParseEdition on a name on one line
-// (ReportEditionRegex puts ^.+? before EditionRegex); the cut reads them all,
-// since a presentation word (IMAX, Remastered) can come before a cut label.
+// rune, with each word character of skip read as '_', which no edition word
+// holds: a word of skip joins no label, and a word boundary at skip's edges
+// reads as in s. With no group, the first is upstream's ParseEdition on a name
+// on one line (ReportEditionRegex puts ^.+? before EditionRegex); the cut
+// reads them all, since a presentation word (IMAX, Remastered) can come
+// before a cut label.
 func (t *parseTables) editions(s string, skip byteRange) []string {
-	_, w := utf8.DecodeRuneInString(s)
-	return append(t.editionsFrom(s[:skip.lo], w), t.editionsFrom(s[skip.hi:], 0)...)
-}
-
-func (t *parseTables) editionsFrom(s string, at int) []string {
-	if at >= len(s) {
-		return nil
+	if skip.lo < skip.hi {
+		b := []byte(s)
+		for i := skip.lo; i < skip.hi; {
+			r, n := utf8.DecodeRune(b[i:])
+			for j := i; j < i+n && netregex.IsWordChar(r); j++ {
+				b[j] = '_'
+			}
+			i += n
+		}
+		s = string(b)
 	}
+	_, w := utf8.DecodeRuneInString(s)
 	var out []string
-	for _, m := range t.edition.FindAll(s, at) {
+	for _, m := range t.edition.FindAll(s, w) {
 		e, _ := table.Group(t.edition, s, m, "edition")
 		out = append(out, strings.ReplaceAll(e, ".", " "))
 	}
@@ -354,7 +361,7 @@ func (t *kindTables) removeExtension(w working) working {
 	if len(m) < 2 || !t.extensions[strings.ToLower(w.s[m[0]:m[1]])] {
 		return w
 	}
-	return w.cut(m[0], m[1])
+	return w.cut(byteRange{m[0], m[1]})
 }
 
 // working is the text the group reader works on, and for each of its bytes
@@ -375,19 +382,19 @@ func newWorking(name string) working {
 }
 
 func (w working) trimSpace() working {
-	s, lead := trimSpace(w.s)
-	return working{s: s, from: w.from[lead : lead+len(s)], end: w.end}
+	s, kept := trimSpace(w.s)
+	return working{s: s, from: w.from[kept.lo:kept.hi], end: w.end}
 }
 
-// cut removes the bytes [i, j).
-func (w working) cut(i, j int) working {
-	return working{s: w.s[:i] + w.s[j:], from: slices.Concat(w.from[:i], w.from[j:]), end: w.end}
+func (w working) cut(r byteRange) working {
+	return working{s: w.s[:r.lo] + w.s[r.hi:], from: slices.Concat(w.from[:r.lo], w.from[r.hi:]), end: w.end}
 }
 
-// drop is Regex.Replace(s, ""): it removes every match of re.
+// drop is Regex.Replace(s, ""): it removes every match of re, the last
+// first, so each earlier match's offsets still hold.
 func (w working) drop(re *netregex.Regexp) working {
 	for _, m := range slices.Backward(re.FindAll(w.s, 0)) {
-		w = w.cut(m[0], m[1])
+		w = w.cut(byteRange{m[0], m[1]})
 	}
 	return w
 }

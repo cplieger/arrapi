@@ -767,6 +767,7 @@ func TestCutSkipsOnlyTheGroup(t *testing.T) {
 		{"Movie.2020.1080p.BluRay.x264-GRP.ExtendedGRP", "GRP", 0, releasename.Movie},
 		{"Show.S02E03.1080p.BluRay.x264-Final.Cut.Final", "Final", 0, releasename.Episode},
 		{"      [Uncut] Show - 03 [1080p]", "Uncut", 0, releasename.Episode},
+		{"Show.S01E01.1080p.BluRay.x264-ExtendedQxR.mkv", "QxR", 0, releasename.Episode},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -791,6 +792,11 @@ func TestGroupIsWhereTheReaderFoundIt(t *testing.T) {
 		{"Movie.2020.1080p.BluRay.x264-Cut.Final.Cut", releasename.Movie, 29, 32},
 		{"GRP.S01E01.720p.HDTV-GRP [rarbg]", releasename.Episode, 21, 24},
 		{"Show.S01E01.720p.HDTV-GRP-RP", releasename.Episode, 22, 25},
+		{"Show.S01E01.720p.HDTV-GRP-RP[rarbg]\n.mkv", releasename.Episode, 22, 25},
+		{"Name.QxR.[Joy]", releasename.Episode, 10, 13},
+		{"Name.QxR.[Joy]", releasename.Movie, 5, 8},
+		{"Show.S01E01.720p.HDTV-123", releasename.Episode, 25, 25},
+		{"Show.S01E01.720p.HDTV-deadbeef", releasename.Episode, 30, 30},
 		{"  [Joy] Show.S01E01.1080p.mkv", releasename.Episode, 3, 6},
 		{"Movie.2020.1080p.BluRay", releasename.Movie, 23, 23},
 	}

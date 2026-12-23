@@ -245,9 +245,6 @@ func (g *generator) emitSymbol(b *bytes.Buffer, s *genSymbol) {
 		fmt.Fprintf(b, "Pattern: %s,\n", quote(s.pattern))
 		fmt.Fprintf(b, "Options: netregex.Options{IgnoreCase: %t, IgnorePatternWhitespace: %t},\n", s.options.IgnoreCase, s.options.IgnorePatternWhitespace)
 	}
-	if d.Kind == kindReplace {
-		fmt.Fprintf(b, "Replacement: %s,\n", quote(s.replacement))
-	}
 	if len(d.Groups) > 0 {
 		b.WriteString("Groups: map[string]releasename.Source{")
 		for _, k := range slices.Sorted(maps.Keys(d.Groups)) {

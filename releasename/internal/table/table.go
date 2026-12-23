@@ -12,13 +12,12 @@ import (
 // upstream ports by hand: the sha256 of the upstream text the port was
 // written from.
 type Symbol struct {
-	Groups      map[string]releasename.Source
-	ID          string
-	Pattern     string
-	Replacement string
-	Ported      string
-	Values      []string
-	Options     netregex.Options
+	Groups  map[string]releasename.Source
+	ID      string
+	Pattern string
+	Ported  string
+	Values  []string
+	Options netregex.Options
 }
 
 // Format is one kind's file of a TRaSH custom format: a streaming format

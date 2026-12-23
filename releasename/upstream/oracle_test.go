@@ -29,9 +29,8 @@ import (
 // upstreamPattern is one row of testdata/upstream.json, which the generator
 // writes.
 type upstreamPattern struct {
-	Pattern     string   `json:"pattern"`
-	Options     []string `json:"options"`
-	Replacement string   `json:"replacement"`
+	Pattern string   `json:"pattern"`
+	Options []string `json:"options"`
 }
 
 func readJSON(t testing.TB, name string, v any) {
@@ -56,7 +55,6 @@ type oracleCase struct {
 	port *groupPort
 	orig *regexp2.Regexp
 	id   string
-	repl string
 }
 
 var oracleCases = sync.OnceValues(func() ([]oracleCase, error) {
@@ -78,7 +76,7 @@ var oracleCases = sync.OnceValues(func() ([]oracleCase, error) {
 		if err != nil {
 			return err
 		}
-		c.orig, c.repl = re, o.Replacement
+		c.orig = re
 		cases = append(cases, c)
 		return nil
 	}
@@ -149,14 +147,14 @@ func (c oracleCase) compare(t testing.TB, s string) string {
 	if c.re.MatchString(s) != ok {
 		diffs = append(diffs, "IsMatch "+boolText(!ok))
 	}
-	want, err := c.orig.Replace(s, c.repl, -1, -1)
+	want, err := c.orig.Replace(s, "", -1, -1)
 	if err != nil {
 		t.Fatalf("%s: regexp2: %v", c.id, err)
 	}
 	if got := newWorking(s).drop(c.re); got.s != want {
 		diffs = append(diffs, "Replace "+strconv.Quote(got.s)+", want "+strconv.Quote(want))
-	} else if !keepsOrigins(s, got) {
-		diffs = append(diffs, "Replace keeps no byte's origin")
+	} else if !slices.Equal(got.from, c.dotnetKept(t, s)) {
+		diffs = append(diffs, "Replace gives wrong byte origins")
 	}
 	return strings.Join(diffs, "; ")
 }
@@ -170,7 +168,7 @@ func (c oracleCase) matches(s string) string {
 	}
 	parts := make([]string, 0, len(all))
 	for _, m := range all {
-		parts = append(parts, c.describe(s, m))
+		parts = append(parts, c.describe(m))
 	}
 	return strings.Join(parts, " ")
 }
@@ -195,23 +193,18 @@ func boolText(b bool) string {
 	return "no match"
 }
 
-// describe spells a match as its span and every named group both sides
-// have, so the two engines' answers compare as text.
-func (c oracleCase) describe(s string, m []int) string {
+// describe spells a match as its span and the span of every named group
+// both sides have, so the two engines' answers compare as text.
+func (c oracleCase) describe(m []int) string {
 	var b strings.Builder
 	b.WriteString(span(m[0], m[1]))
 	for _, name := range c.groupNames() {
-		var v string
-		var ok bool
-		if c.port != nil {
-			if i := slices.Index(groupNames, name); m[2*i] >= 0 {
-				v, ok = s[m[2*i]:m[2*i+1]], true
-			}
-		} else {
-			v, ok = table.Group(c.re, s, m, name)
+		i := slices.Index(groupNames, name)
+		if c.re != nil {
+			i = c.re.SubexpIndex(name)
 		}
-		if ok {
-			b.WriteString(" " + name + "=" + v)
+		if m[2*i] >= 0 {
+			b.WriteString(" " + name + "=" + span(m[2*i], m[2*i+1]))
 		}
 	}
 	return b.String()
@@ -223,7 +216,8 @@ func (c oracleCase) describeDotnet(m *regexp2.Match) string {
 	b.WriteString(span(i, i+n))
 	for _, name := range c.groupNames() {
 		if g := m.GroupByName(name); g != nil && len(g.Captures) > 0 {
-			b.WriteString(" " + name + "=" + g.String())
+			i, n := g.ByteRange()
+			b.WriteString(" " + name + "=" + span(i, i+n))
 		}
 	}
 	return b.String()
@@ -245,18 +239,25 @@ func (c oracleCase) groupNames() []string {
 
 func span(i, j int) string { return "[" + strconv.Itoa(i) + "," + strconv.Itoa(j) + ")" }
 
-// keepsOrigins reports whether each byte of w is the byte of name it says it
-// came from, in name's order.
-func keepsOrigins(name string, w working) bool {
-	if len(w.from) != len(w.s) || w.end != len(name) {
-		return false
-	}
-	for i, at := range w.from {
-		if name[at] != w.s[i] || i > 0 && at <= w.from[i-1] {
-			return false
+// dotnetKept is the bytes of s the original's matches leave, in order.
+func (c oracleCase) dotnetKept(t testing.TB, s string) []int {
+	var kept []int
+	at := 0
+	m, err := c.orig.FindStringMatch(s)
+	for ; m != nil && err == nil; m, err = c.orig.FindNextMatch(m) {
+		i, n := m.ByteRange()
+		for ; at < i; at++ {
+			kept = append(kept, at)
 		}
+		at = i + n
 	}
-	return true
+	if err != nil {
+		t.Fatalf("%s: regexp2: %v", c.id, err)
+	}
+	for ; at < len(s); at++ {
+		kept = append(kept, at)
+	}
+	return kept
 }
 
 // oracleNames are names aimed at each pattern's edges: where a lookaround,
