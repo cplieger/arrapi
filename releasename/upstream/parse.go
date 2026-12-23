@@ -44,24 +44,35 @@ func Parse(name string, k releasename.Kind) releasename.Parsed {
 	// parser does; the group reads the name as written, since upstream's
 	// group lists spell underscores (Koten_Gars).
 	spaced := strings.TrimSpace(strings.ReplaceAll(name, "_", " "))
+	group, leading := t.group(name)
 	p := releasename.Parsed{
-		Source: t.source(spaced), Group: t.group(name), Resolution: t.resolution(spaced),
+		Source: t.source(spaced), Group: group, Resolution: t.resolution(spaced),
 		Revision: t.revision(spaced, name), Codec: t.codec(spaced), Remux: t.remux.MatchString(spaced),
 	}
-	for _, e := range tables().editions(spaced, groupStart(spaced, p.Group)) {
+	lo, hi := groupSpan(spaced, group, leading)
+	for _, e := range tables().editions(spaced, lo, hi) {
 		p.Cut |= table.CutOf(e)
 	}
 	p.Service = t.service(spaced, p.Group, p.Source)
 	return p
 }
 
-// groupStart is where the release group starts in s, or len(s) when none: an
-// edition word that is the group (x264-UNCUT) sets no cut.
-func groupStart(s, group string) int {
-	if i := strings.LastIndex(s, strings.ReplaceAll(group, "_", " ")); group != "" && i >= 0 {
-		return i
+// groupSpan is the bytes [lo, hi) of s where an edition word is the group and
+// sets no cut: a leading anime subgroup's own bytes ([Uncut]), or a trailing
+// group's start to the end (x264-UNCUT). It is empty when there is no group.
+func groupSpan(s, group string, leading bool) (lo, hi int) {
+	g := strings.ReplaceAll(group, "_", " ")
+	i := strings.LastIndex(s, g)
+	if leading {
+		i = strings.Index(s, g)
 	}
-	return len(s)
+	switch {
+	case group == "" || i < 0:
+		return len(s), len(s)
+	case leading:
+		return i, i + len(g)
+	}
+	return i, len(s)
 }
 
 func clamp(name string) string {
@@ -244,19 +255,19 @@ func compileFormat(f *table.Format) format {
 }
 
 // editions are the movie grammar's EditionRegex matches in s from its second
-// rune that start before byte end. For a name on one line the first is
+// rune that start outside bytes [lo, hi). For a name on one line the first is
 // upstream's ParseEdition (ReportEditionRegex puts ^.+? before EditionRegex);
 // the cut reads them all, since a presentation word (IMAX, Remastered) can
 // come before a cut label.
-func (t *parseTables) editions(s string, end int) []string {
+func (t *parseTables) editions(s string, lo, hi int) []string {
 	if s == "" {
 		return nil
 	}
 	_, w := utf8.DecodeRuneInString(s)
 	var out []string
 	for _, m := range t.edition.FindAll(s, w) {
-		if m[0] >= end {
-			break
+		if lo <= m[0] && m[0] < hi {
+			continue
 		}
 		e, _ := table.Group(t.edition, s, m, "edition")
 		out = append(out, strings.ReplaceAll(e, ".", " "))
@@ -310,15 +321,15 @@ func groupSource(m []int, at []releasename.Source) releasename.Source {
 }
 
 // group is upstream's ParseReleaseGroup without PreSubstitutionRegex, which
-// is not imported.
-func (t *kindTables) group(s string) string {
+// is not imported; leading reports the anime subgroup that opens the name.
+func (t *kindTables) group(s string) (g string, leading bool) {
 	s = strings.TrimSpace(s)
 	s = t.removeExtension(s)
 	s = t.website.Replace(s)
 	s = t.torrent.Replace(s)
 	if m := t.anime.Find(s, 0); m != nil {
-		g, _ := table.Group(t.anime, s, m, "subgroup")
-		return g
+		g, _ = table.Group(t.anime, s, m, "subgroup")
+		return g, true
 	}
 	s = t.clean.Replace(s)
 	exceptions := []*netregex.Regexp{t.exception, t.exceptionExact}
@@ -327,20 +338,20 @@ func (t *kindTables) group(s string) string {
 	}
 	for _, p := range exceptions {
 		if all := p.FindAll(s, 0); len(all) > 0 {
-			g, _ := table.Group(p, s, all[len(all)-1], "releasegroup")
-			return g
+			g, _ = table.Group(p, s, all[len(all)-1], "releasegroup")
+			return g, false
 		}
 	}
 	all := t.release.findAll(s)
 	if len(all) == 0 {
-		return ""
+		return "", false
 	}
-	g, _ := portGroup(s, all[len(all)-1], "releasegroup")
+	g, _ = portGroup(s, all[len(all)-1], "releasegroup")
 	// int.TryParse: a group that is an Int32 is a number, not a group.
 	if _, err := strconv.ParseInt(g, 10, 32); err == nil || t.invalid.MatchString(g) {
-		return ""
+		return "", false
 	}
-	return g
+	return g, false
 }
 
 // removeExtension is FileExtensions.RemoveFileExtension: the last

@@ -746,8 +746,36 @@ func TestCutTokensEqual(t *testing.T) {
 	}
 }
 
+// The group sets no cut wherever it sits: an edition word in a trailing
+// group (x264-UNCUT) or in the anime subgroup that opens a name ([Uncut]) is
+// the group, while the edition labels after a leading subgroup still count.
+func TestCutSkipsOnlyTheGroup(t *testing.T) {
+	cases := []struct {
+		name, group string
+		want        releasename.Cut
+	}{
+		{"[Group] Show.S02E03.Extended.Cut.1080p.BluRay", "Group", releasename.CutExtended},
+		{"[Group] Show - 03 [Uncut] [1080p]", "Group", releasename.CutUncut},
+		{"Show.S02E03.Extended.Cut.1080p.BluRay.x264-UNCUT", "UNCUT", releasename.CutExtended},
+		{"Show.S02E03.1080p.BluRay.x264-UNCUT", "UNCUT", 0},
+		{"[Uncut] Show - 03 [1080p]", "Uncut", 0},
+		{"[Final] Show - 03 [Final.Cut] [1080p]", "Final", releasename.CutFinal},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			p := Parse(c.name, releasename.Episode)
+			if p.Group != c.group {
+				t.Fatalf("Setup: group %q, want %q", p.Group, c.group)
+			}
+			if p.Cut != c.want {
+				t.Errorf("cut %q, want %q", cutLabel(p.Cut), cutLabel(c.want))
+			}
+		})
+	}
+}
+
 func firstEdition(s string) string {
-	if e := tables().editions(s, len(s)); len(e) > 0 {
+	if e := tables().editions(s, len(s), len(s)); len(e) > 0 {
 		return e[0]
 	}
 	return ""
@@ -763,7 +791,7 @@ func TestEditionsMatchDotNetMatches(t *testing.T) {
 	edition := regexp2.MustCompile(upstream["edition/movie"].Pattern, regexp2.IgnoreCase)
 	for _, name := range append(corpusNames(t), append(oracleNames, "Movie.2012\nIMAX.Directors.Cut")...) {
 		s := spacedName(name)
-		got := tables().editions(s, len(s))
+		got := tables().editions(s, len(s), len(s))
 		if !strings.Contains(s, "\n") {
 			first := ""
 			m, err := report.FindStringMatch(s)
