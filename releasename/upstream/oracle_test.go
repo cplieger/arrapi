@@ -132,8 +132,8 @@ func dotnetOptions(names []string) regexp2.RegexOptions {
 }
 
 // compare reports how the executor's answers for s differ from the
-// original's (every match with its groups, IsMatch and Replace), or ""
-// when they agree.
+// original's (every match with its groups, IsMatch, and Replace as the group
+// reader's removal), or "" when they agree.
 func (c oracleCase) compare(t testing.TB, s string) string {
 	var diffs []string
 	if got, want := c.matches(s), c.dotnetMatches(t, s); got != want {
@@ -153,8 +153,10 @@ func (c oracleCase) compare(t testing.TB, s string) string {
 	if err != nil {
 		t.Fatalf("%s: regexp2: %v", c.id, err)
 	}
-	if got := c.re.Replace(s, c.repl); got != want {
-		diffs = append(diffs, "Replace "+strconv.Quote(got)+", want "+strconv.Quote(want))
+	if got := newWorking(s).drop(c.re); got.s != want {
+		diffs = append(diffs, "Replace "+strconv.Quote(got.s)+", want "+strconv.Quote(want))
+	} else if !keepsOrigins(s, got) {
+		diffs = append(diffs, "Replace keeps no byte's origin")
 	}
 	return strings.Join(diffs, "; ")
 }
@@ -202,7 +204,9 @@ func (c oracleCase) describe(s string, m []int) string {
 		var v string
 		var ok bool
 		if c.port != nil {
-			v, ok = portGroup(s, m, name)
+			if i := slices.Index(groupNames, name); m[2*i] >= 0 {
+				v, ok = s[m[2*i]:m[2*i+1]], true
+			}
 		} else {
 			v, ok = table.Group(c.re, s, m, name)
 		}
@@ -240,6 +244,20 @@ func (c oracleCase) groupNames() []string {
 }
 
 func span(i, j int) string { return "[" + strconv.Itoa(i) + "," + strconv.Itoa(j) + ")" }
+
+// keepsOrigins reports whether each byte of w is the byte of name it says it
+// came from, in name's order.
+func keepsOrigins(name string, w working) bool {
+	if len(w.from) != len(w.s) || w.end != len(name) {
+		return false
+	}
+	for i, at := range w.from {
+		if name[at] != w.s[i] || i > 0 && at <= w.from[i-1] {
+			return false
+		}
+	}
+	return true
+}
 
 // oracleNames are names aimed at each pattern's edges: where a lookaround,
 // a backtracking branch, a Unicode class or .NET's $ decides.

@@ -186,12 +186,3 @@ func (g *groupPort) findAll(s string) [][]int {
 	}
 	return all
 }
-
-// portGroup returns a named group's text in m, a match of a groupPort.
-func portGroup(s string, m []int, name string) (string, bool) {
-	i := slices.Index(groupNames, name)
-	if i < 0 || m[2*i] < 0 {
-		return "", false
-	}
-	return s[m[2*i]:m[2*i+1]], true
-}

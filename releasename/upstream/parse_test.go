@@ -763,6 +763,10 @@ func TestCutSkipsOnlyTheGroup(t *testing.T) {
 		{"[myUncut.example] [Uncut] Show - 03 [1080p]", "Uncut", 0, releasename.Episode},
 		{"[Uncut_Team] Show - 03 [Extended.Cut] [1080p]", "Uncut_Team", releasename.CutExtended, releasename.Episode},
 		{"Movie.2020.1080p.BluRay.[Tigole].Extended.Cut", "Tigole", releasename.CutExtended, releasename.Movie},
+		{"Movie.2020.1080p.BluRay.x264-Cut.Final.Cut", "Cut", releasename.CutFinal, releasename.Movie},
+		{"Movie.2020.1080p.BluRay.x264-GRP.ExtendedGRP", "GRP", 0, releasename.Movie},
+		{"Show.S02E03.1080p.BluRay.x264-Final.Cut.Final", "Final", 0, releasename.Episode},
+		{"      [Uncut] Show - 03 [1080p]", "Uncut", 0, releasename.Episode},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -775,6 +779,55 @@ func TestCutSkipsOnlyTheGroup(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestGroupIsWhereTheReaderFoundIt(t *testing.T) {
+	cases := []struct {
+		name   string
+		kind   releasename.Kind
+		lo, hi int
+	}{
+		{"[Uncut.example] [Uncut.example] Show - 03 [1080p]", releasename.Episode, 17, 30},
+		{"Movie.2020.1080p.BluRay.x264-Cut.Final.Cut", releasename.Movie, 29, 32},
+		{"GRP.S01E01.720p.HDTV-GRP [rarbg]", releasename.Episode, 21, 24},
+		{"Show.S01E01.720p.HDTV-GRP-RP", releasename.Episode, 22, 25},
+		{"  [Joy] Show.S01E01.1080p.mkv", releasename.Episode, 3, 6},
+		{"Movie.2020.1080p.BluRay", releasename.Movie, 23, 23},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if _, at := kindTablesOf(c.kind).group(c.name); at != (byteRange{c.lo, c.hi}) {
+				t.Errorf("group at %v, want [%d,%d)", at, c.lo, c.hi)
+			}
+		})
+	}
+	for _, name := range goldenNames(t) {
+		for _, k := range []releasename.Kind{releasename.Episode, releasename.Movie} {
+			g, at := kindTablesOf(k).group(name)
+			if g == "" && at != (byteRange{len(name), len(name)}) || g != "" && name[at.lo:at.hi] != g {
+				t.Errorf("%q kind %d: group %q at %v", name, k, g, at)
+			}
+		}
+	}
+}
+
+func TestCaptureOfNoGroup(t *testing.T) {
+	w := newWorking("abc")
+	for _, c := range []struct {
+		m []int
+		i int
+	}{{[]int{0, 3}, -1}, {[]int{0, 3, -1, -1}, 1}, {[]int{0, 3, 1, 1}, 1}} {
+		if g, at := w.capture(c.m, c.i); g != "" || at != (byteRange{3, 3}) {
+			t.Errorf("capture(%v, %d) = %q at %v, want none", c.m, c.i, g, at)
+		}
+	}
+}
+
+func kindTablesOf(k releasename.Kind) *kindTables {
+	if k == releasename.Movie {
+		return &tables().movie
+	}
+	return &tables().episode
 }
 
 func firstEdition(s string) string {

@@ -259,25 +259,3 @@ func (re *Regexp) FindAll(s string, from int) [][]int {
 	defer re.put(in)
 	return in.findAll(from)
 }
-
-// Replace is .NET's Replace with a literal replacement: no $ substitution.
-func (re *Regexp) Replace(s, replacement string) string {
-	if !re.pre.MatchString(s) {
-		return s
-	}
-	in := re.get(s)
-	defer re.put(in)
-	all := in.findAll(0)
-	if len(all) == 0 {
-		return s
-	}
-	var b strings.Builder
-	last := 0
-	for _, m := range all {
-		b.WriteString(s[last:m[0]])
-		b.WriteString(replacement)
-		last = m[1]
-	}
-	b.WriteString(s[last:])
-	return b.String()
-}

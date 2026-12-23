@@ -66,12 +66,3 @@ func Group(re *netregex.Regexp, s string, m []int, name string) (string, bool) {
 	}
 	return s[m[2*i]:m[2*i+1]], true
 }
-
-// Replacer is a RegexReplace: its pattern and its literal replacement.
-type Replacer struct {
-	Re   *netregex.Regexp
-	With string
-}
-
-// Replace replaces every match in s.
-func (r Replacer) Replace(s string) string { return r.Re.Replace(s, r.With) }
