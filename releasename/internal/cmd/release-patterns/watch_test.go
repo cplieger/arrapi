@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -203,13 +204,6 @@ func runNotices(t *testing.T, u *watchUpstream) []notice {
 
 func tryNotices(t *testing.T, u *watchUpstream, manifest map[string]any) ([]notice, error) {
 	t.Helper()
-	return noticesAfter(t, u, manifest, nil)
-}
-
-// noticesAfter returns the notices from P, recorded for every upstream, to
-// the heads u names, after the episode set notices sets.
-func noticesAfter(t *testing.T, u *watchUpstream, manifest map[string]any, sets []notice) ([]notice, error) {
-	t.Helper()
 	name := rootPath(t.TempDir(), manifestFile)
 	b, err := json.Marshal(manifest)
 	if err != nil {
@@ -239,7 +233,7 @@ func noticesAfter(t *testing.T, u *watchUpstream, manifest map[string]any, sets 
 	if err != nil {
 		return nil, err
 	}
-	got, err := w.notices(t.Context(), sets)
+	got, err := w.notices(t.Context())
 	if err == nil {
 		checkCIAccepts(t, got)
 	}
@@ -585,7 +579,7 @@ func TestNoticesRefuse(t *testing.T) {
 	t.Run("a branch the upstream lacks", func(t *testing.T) {
 		u := newWatchUpstream()
 		u.heads[sonarrRp] = ""
-		if _, err := tryNotices(t, u, watchManifest(radarrCF)); err == nil || !strings.Contains(err.Error(), sonarrRp+" develop head: not found") {
+		if _, err := tryNotices(t, u, watchManifest(radarrCF)); err == nil || !strings.Contains(err.Error(), sonarrRp+" develop head: ") || !errors.Is(err, errNotFound) {
 			t.Errorf("got %v", err)
 		}
 	})
