@@ -427,7 +427,7 @@ func TestRefreshRefuses(t *testing.T) {
 			m.f.atHead[trashRepo+"/"+licensePath] = otherLicense
 		}, "license/trash-guides: LICENSE at " + fixtureHead + " has sha256 " + otherSHA256 + ", not the manifest's " + licenseSHA256},
 		{"a head that is not a 40-hex commit", func(m *refreshModule) { m.f.heads[trashRepo] = strings.Repeat("4", 64) }, "is not a 40-hex commit"},
-		{"a branch the upstream lacks", func(m *refreshModule) { m.f.heads[trashRepo] = "" }, trashRepo + " master head: not found"},
+		{"a branch the upstream lacks", func(m *refreshModule) { m.f.heads[trashRepo] = "" }, trashRepo + " master head: fetch "},
 		{"labels that cannot be recorded", func(m *refreshModule) { m.goldenErr = errors.New("exit status 1") }, "re-record " + labelsFile + ": exit status 1"},
 		{"a golden run that records no labels", func(m *refreshModule) { m.noGolden = true }, "re-record " + labelsFile + ": the golden run wrote none"},
 	} {
