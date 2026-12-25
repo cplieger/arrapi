@@ -16,6 +16,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/cplieger/arrapi/v4/releasename"
 )
 
 // Numbers is what one name states. A fact the name does not state has its Has
@@ -23,20 +25,22 @@ import (
 // S01E00 is an episode.
 type Numbers struct {
 	// Spans are the episodes the name states under a season, ordered by
-	// season and episode and without repeats: an S01E05 or 1x05, an E05 or
-	// " - 05" after a season, and each range of them.
+	// season and episode, none of them inside another: an S01E05 or 1x05, an
+	// E05 or " - 05" after a season, and each range of them.
 	Spans []Span
-	// Loose is the first run of episodes the name states with no season before
-	// it, such as "E01-E12" or "[01 ~ 12]"; its Season is 0.
+	// Loose is the first run of episodes a name without a marker states with no
+	// season before it, such as "E01-E12" or "[01 ~ 12]"; its Season is 0.
 	Loose Span
 	// Absolute is the one episode a name without a marker states by a single
 	// number, whatever season stands before it: the last " - 26", else the
 	// first E05, EP05 or "Episode 5", else the last number between spaces. Its
 	// Season is 0.
 	Absolute Span
-	// Half is an episode between two, such as a recap "21.5": its First and
-	// Last are 21. It is in no other field, for it is not episode 21.
-	Half Span
+	// Between is an episode whose number is no whole one, such as a recap
+	// "21.5" or a part "13.1": its First and Last are the 21 before it. It is
+	// in no other field, for it is not episode 21. Its Season is the name's,
+	// 0 when Season is not stated.
+	Between Span
 	// Season is the season of the first S01, a marker's included, else of
 	// "Season 1", else of 1x05.
 	Season Stated
@@ -51,11 +55,11 @@ type Numbers struct {
 	Marker int
 	// Extra is what the file is, when its name says that it is no plain
 	// episode. A number after such a word counts extras, so only a marker's
-	// episode stays in Spans, and Absolute, Loose and Half are empty, except
+	// episode stays in Spans, and Absolute, Loose and Between are empty, except
 	// for a [Special], which is an episode.
 	Extra Extra
 
-	HasLoose, HasAbsolute, HasHalf, HasLeading bool
+	HasLoose, HasAbsolute, HasBetween, HasLeading bool
 	// Episode is whether the name states an episode at all, readable or not.
 	Episode bool
 }
@@ -76,7 +80,8 @@ func (n *Numbers) Has(season, episode int) bool {
 type Span struct {
 	Season, First, Last int
 	// From and To are where it stands in the name, name[From:To]: a marker
-	// whole ("S01E01-E13"), else the numbers alone, never a version.
+	// whole ("S01E01-E13"), else the number or range with the E, EP or Episode
+	// before it. A version after it is left out.
 	From, To int
 	// Marked is whether season and episode stand in one marker, as in S01E05,
 	// "S01 E05" and 1x05, and not apart, as in "S2 - 05".
@@ -105,10 +110,13 @@ const (
 	maxSuffixLen = 6
 )
 
-// Read returns what name states. A caller that has a path passes its last
-// element: a folder's numbers are not the file's. An underscore reads as a
-// space.
+// Read returns what name states, from its first [releasename.MaxNameLen] bytes.
+// A caller that has a path passes its last element: a folder's numbers are not
+// the file's. An underscore reads as a space.
 func Read(name string) Numbers {
+	if len(name) > releasename.MaxNameLen {
+		name = strings.ToValidUTF8(name[:releasename.MaxNameLen], "")
+	}
 	r := read(strings.ReplaceAll(name, "_", " "))
 	n := Numbers{Marker: -1, Extra: r.extra, Season: r.season(), Version: r.version}
 	if r.extra != Plain && r.extra != Special {
@@ -122,8 +130,9 @@ func Read(name string) Numbers {
 	n.Absolute, n.HasAbsolute = r.absolute()
 	n.Loose, n.HasLoose = r.loose()
 	if r.half != nil {
-		n.Half, n.HasHalf = *r.half, true
+		n.Between, n.HasBetween = *r.half, true
 	}
+	n.Episode = n.Episode || n.HasAbsolute || n.HasLoose
 	if len(n.Spans) == 0 {
 		n.Leading, n.HasLeading = leading(name)
 	}
@@ -164,7 +173,7 @@ func (r *reading) spans() []Span {
 		// Beside a marker, which numbers the name, a lone number is a tag or a
 		// group's ("x264-E02") and bare digits a title's ("Part.1-2"), so only
 		// a lettered run of numbers adds episodes.
-		if len(r.shapes) > 0 && (len(u.nums) == 1 || !u.form.lettered()) {
+		if len(r.shapes) > 0 && !u.listed && (len(u.nums) == 1 || !u.form.lettered()) {
 			continue
 		}
 		if sp, ok := r.spanOf(u); ok {
@@ -198,25 +207,26 @@ func (r *reading) spanOf(u *run) (Span, bool) {
 	if !u.states() || !seasoned || !ok || r.extra == Special && u.form != byMarker {
 		return Span{}, false
 	}
-	return Span{Season: season, First: first, Last: last, From: u.from, To: u.end, Marked: u.form == byMarker}, true
+	return Span{Season: season, First: first, Last: last, From: u.from, To: u.to(), Marked: u.form == byMarker}, true
 }
 
 // loose returns the first lettered or bracketed run that states episodes with
-// no season before it. A " - 05" is none: alone it is Absolute's.
+// no season before it. One number after a " - " or between spaces is none:
+// that is Absolute's.
 func (r *reading) loose() (Span, bool) {
 	if len(r.shapes) > 0 {
 		return Span{}, false
 	}
 	for i := range r.runs {
 		u := &r.runs[i]
-		if u.form == byDash || !u.states() {
+		if u.form == byDash && len(u.nums) == 1 || u.form == bySpace && len(u.nums) == 1 || !u.states() {
 			continue
 		}
 		if _, seasoned := r.seasonOf(u); seasoned {
 			continue
 		}
 		if first, last, ok := u.episodes(); ok {
-			return Span{First: first, Last: last, From: u.from, To: u.end}, true
+			return Span{First: first, Last: last, From: u.from, To: u.to()}, true
 		}
 	}
 	return Span{}, false
@@ -374,15 +384,15 @@ func (f form) lettered() bool { return f == byMarker || f == byE || f == byWord 
 // set in every notation, so a name stating one is no season pack.
 type run struct {
 	season string
+	text   string
 	nums   []string
-	// at is the first number's offset; from and end are the run's own, a
-	// marker's S## included and a version left out.
-	at, from, end int
-	form          form
-	// closed marks a number nothing but a bracket, another " - " or the name's
-	// end follows, so that one digit is enough ("Show - 1 [BD]").
+	at     int
+	from   int
+	end    int
+	form   form
 	closed bool
-	half   bool // a recap's, which Half holds
+	half   bool
+	listed bool
 }
 
 // readsAlone reports whether u's first number is an episode number by its own
@@ -402,7 +412,7 @@ func (u *run) states() bool {
 	case u.half:
 		return false
 	case len(u.nums) == 1:
-		return u.form != bySpace && u.readsAlone()
+		return u.readsAlone()
 	case u.form.lettered():
 		return true
 	}
@@ -437,6 +447,15 @@ func (u *run) episodes() (first, last int, ok bool) {
 	}
 	n, err := strconv.Atoi(u.nums[0])
 	return n, n, err == nil
+}
+
+// to returns where the run's episodes end in the name: numbers that go down
+// are no range, so then the first one alone counts ("E05-E02").
+func (u *run) to() int {
+	if _, _, ok := u.span(); ok || len(u.nums) == 1 {
+		return u.end
+	}
+	return u.at + strings.Index(u.text, u.nums[0]) + len(u.nums[0])
 }
 
 // token is one run of ASCII letters and digits. Every other byte, a non-ASCII
@@ -503,7 +522,8 @@ func read(name string) reading {
 		if t.group {
 			continue
 		}
-		if open && r.extend(t) {
+		if open && r.extend(toks, k) {
+			r.readTail(toks, k)
 			continue
 		}
 		runs := len(r.runs)
@@ -512,10 +532,7 @@ func read(name string) reading {
 		case markerRe.MatchString(t.text):
 			r.readMarkers(toks, k)
 		case cross(t.text) != "":
-			x := cross(t.text)
-			season := t.text[:len(t.text)-len(x)-1]
-			r.shapes = append(r.shapes, shape{season: season, episode: x, at: t.at, end: t.at + len(t.text), cross: true})
-			r.runs = append(r.runs, run{nums: []string{x}, season: season, at: t.at + len(season) + 1, from: t.at, end: t.at + len(t.text), form: byMarker})
+			r.readCross(&t)
 		case lower[0] == 's' && len(lower) > 1 && digitEnd(lower, 1) == len(lower):
 			k, rangeAt = r.readSeason(toks, k)
 		case strings.HasPrefix(lower, "season"):
@@ -529,7 +546,24 @@ func read(name string) reading {
 			r.readTail(toks, k)
 		}
 	}
+	r.keepText(name)
 	return r
+}
+
+// keepText gives every run the name from its first number on, for run.to.
+func (r *reading) keepText(name string) {
+	for i := range r.runs {
+		r.runs[i].text = name[r.runs[i].at:]
+	}
+}
+
+// readCross records a season and episode an x parts ("1x05").
+func (r *reading) readCross(t *token) {
+	x := cross(t.text)
+	season := t.text[:digitEnd(t.text, 0)]
+	end := t.at + bare(t.text)
+	r.shapes = append(r.shapes, shape{season: season, episode: x, at: t.at, end: end, cross: true})
+	r.runs = append(r.runs, run{nums: []string{x}, season: season, at: t.at + len(season) + 1, from: t.at, end: end, form: byMarker})
 }
 
 // readSeason records an S## token, with the E## token after it as a marker
@@ -552,7 +586,7 @@ func (r *reading) readSeason(toks []token, k int) (last, anchor int) {
 	}
 	e := toks[k+1]
 	r.shapes = append(r.shapes, shape{season: t.text[1:], episode: nums[0], at: t.at, end: e.at + strings.Index(e.text, nums[0]) + len(nums[0])})
-	r.runs = append(r.runs, run{nums: nums, season: t.text[1:], at: e.at, from: t.at, end: e.at + bare(e.text), form: byMarker})
+	r.addGlued(&run{nums: nums, season: t.text[1:], at: e.at, from: t.at, end: e.at + bare(e.text), form: byMarker})
 	return k + 1, -1
 }
 
@@ -577,9 +611,24 @@ func (r *reading) readMarkers(toks []token, k int) {
 	}
 	last := ms[len(ms)-1]
 	nums := append([]string{t.text[last[4]:last[5]]}, eNumbers(t.text[last[1]:])...)
-	r.runs = append(r.runs, run{
+	r.addGlued(&run{
 		nums: nums, season: t.text[last[2]:last[3]], at: t.at + last[4], from: t.at + last[0], end: t.at + bare(t.text), form: byMarker,
 	})
+}
+
+// addGlued adds the run of numbers one token holds. "E01E02" is a range, but
+// "E01E03" names two episodes and not the one between, so each is a run.
+func (r *reading) addGlued(u *run) {
+	first, last, ok := u.span()
+	if !ok || last-first == len(u.nums)-1 {
+		r.runs = append(r.runs, *u)
+		return
+	}
+	for _, d := range u.nums {
+		one := *u
+		one.nums, one.listed = []string{d}, true
+		r.runs = append(r.runs, one)
+	}
 }
 
 // readNumber reads an episode number, an E## token, an EP## or Episode N, or
@@ -587,7 +636,7 @@ func (r *reading) readMarkers(toks []token, k int) {
 func (r *reading) readNumber(toks []token, k int, lower string, anchored bool) int {
 	t := toks[k]
 	if nums := eNumbers(t.text); nums != nil {
-		r.runs = append(r.runs, run{nums: nums, at: t.at, from: t.at, end: t.at + bare(t.text), form: byE})
+		r.addGlued(&run{nums: nums, at: t.at, from: t.at, end: t.at + bare(t.text), form: byE})
 		return k
 	}
 	for _, word := range []string{"episode", "ep"} {
@@ -611,10 +660,11 @@ func (r *reading) readDigits(toks []token, k int, anchored bool) int {
 	t := toks[k]
 	digits, ok := number(t.text)
 	u := run{nums: []string{digits}, at: t.at, from: t.at, end: t.at + len(digits)}
+	e := numberEnd(toks, k)
 	switch {
-	case !ok || !numberEnds(toks, k):
+	case !ok || !numberEnds(toks, k) || year(digits):
 	case !t.inside && strings.HasSuffix(t.before, " - "):
-		u.form, u.closed = byDash, closes(toks, k)
+		u.form, u.closed = byDash, closes(toks, e)
 		r.runs = append(r.runs, u)
 	case k+1 < len(toks) && joinsNumber(toks[k+1]):
 		if anchored {
@@ -625,18 +675,42 @@ func (r *reading) readDigits(toks []token, k int, anchored bool) int {
 		for k+1 < len(toks) && joinsNumber(toks[k+1]) {
 			k++
 		}
-	case !t.inside && (spacedNumber(toks, k, digits) || dottedNumber(toks, k, digits)) && !countsOther(toks, k):
+	case !t.inside && (spacedNumber(toks, k, e, digits) || dottedNumber(toks, k, digits)) && !countsOther(toks, k):
 		u.form = bySpace
 		r.runs = append(r.runs, u)
 	}
 	return k
 }
 
+// numberEnd returns the token the number at token k ends with: the one after
+// it when a point parts them ("07.5", "14v2.1").
+func numberEnd(toks []token, k int) int {
+	if pointed(toks, k) {
+		return k + 1
+	}
+	return k
+}
+
+// pointed reports whether one or two digits follow token k's number after a
+// point and end there, unlike the "5.1" of a sound, a date and a title that
+// begins with a number ("S02E13.5.Minutes.Earlier").
+func pointed(toks []token, k int) bool {
+	if k+1 == len(toks) || toks[k].after != "." || bitDepth(toks, k+1) {
+		return false
+	}
+	digits, ok := number(toks[k+1].text)
+	if !ok || len(digits) > 2 {
+		return false
+	}
+	a := toks[k+1].after
+	return a == "" || a[0] == ' ' || a[0] == ']' || a[0] == ')' || spacedEnd(toks, k+1)
+}
+
 // numberEnds reports whether nothing glued to the number at token k makes it
 // part of something else, as in "100%" and "00's".
 func numberEnds(toks []token, k int) bool {
 	a := toks[k].after
-	return a == "" || strings.IndexByte(" .-~[]()+,", a[0]) >= 0
+	return a == "" || strings.IndexByte(" .-~[]()+,&", a[0]) >= 0
 }
 
 // closes reports whether a bracket, a " - ", the name's end or a file suffix
@@ -651,11 +725,13 @@ func closes(toks []token, k int) bool {
 // episode's: at the end of the title ("Claymore 01 (BD"), or padded with a zero
 // where words go on ("DB 067 Short"), since "Gundam 0083 Afterglow" and "Gundam
 // 00 A Wakening" are titles.
-func spacedNumber(toks []token, k int, digits string) bool {
-	if !strings.HasSuffix(toks[k].before, " ") || !spacedEnd(toks, k) || bitDepth(toks, k) || titled(toks, k) || year(digits) {
+// It ends at token e.
+func spacedNumber(toks []token, k, e int, digits string) bool {
+	next := k+1 < len(toks) && joinsNext(toks[k+1].before, digits, toks[k+1].text)
+	if !strings.HasSuffix(toks[k].before, " ") || !spacedEnd(toks, e) && !next || bitDepth(toks, k) || titled(toks, k) {
 		return false
 	}
-	return closes(toks, k) || padded(digits)
+	return (closes(toks, e) || padded(digits) || next) && (len(digits) <= 3 || digits[0] != '0') // "Gundam 0079"
 }
 
 // dottedNumber reports whether the number at token k stands between dots as an
@@ -702,41 +778,45 @@ func year(digits string) bool {
 	return len(digits) == 4 && (digits[:2] == "19" || digits[:2] == "20")
 }
 
-// readTail reads what follows the number of the run token k added: the ".5" of
-// a recap, which takes the run back, and a version.
+// readTail reads what follows the number of the run token k added or extended:
+// a point and more digits, which take the run back unless they are a version's
+// ("14v2.1"), and a version.
 func (r *reading) readTail(toks []token, k int) {
 	u := &r.runs[len(r.runs)-1]
-	if halves(toks, k) {
-		if n, err := strconv.Atoi(u.nums[len(u.nums)-1]); err == nil && len(u.nums) == 1 && r.half == nil {
-			h := Span{First: n, Last: n, From: u.from, To: u.end + len(".5"), Marked: u.form == byMarker}
-			h.Season, _ = r.seasonOf(u)
-			r.half = &h
-		}
-		if u.form == byMarker {
-			r.shapes[len(r.shapes)-1].half = true
-		}
-		u.half = true
-		k++ // a version stands behind the ".5"
-	}
-	if r.version.Has {
-		return
-	}
 	t := toks[k]
-	if i := strings.LastIndexAny(t.text, "vV"); i > 0 && version(t.text[i:]) {
-		r.version = versionAt(t.text[i:], t.at+i)
-	} else if k+1 < len(toks) && version(toks[k+1].text) {
+	glued := bare(t.text)
+	if glued == len(t.text) && pointed(toks, k) {
+		r.between(u, toks[k+1])
+		k++
+		t = toks[k]
+		glued = bare(t.text)
+	}
+	switch {
+	case r.version.Has:
+	case glued < len(t.text):
+		r.version = versionAt(t.text[glued:], t.at+glued)
+	case k+1 < len(toks) && version(toks[k+1].text):
 		r.version = versionAt(toks[k+1].text, toks[k+1].at)
 	}
 }
 
-// halves reports whether token k's number goes on with ".5", as a recap's
-// does, and ends there: "S02E13.5.Minutes.Earlier" is episode 13.
-func halves(toks []token, k int) bool {
-	if k+1 == len(toks) || toks[k].after != "." || toks[k+1].text[:bare(toks[k+1].text)] != "5" {
-		return false
+// between moves u's episode, whose number goes on in token point, to Between.
+func (r *reading) between(u *run, point token) {
+	alone := u.readsAlone() // "Evangelion 2.0" states no episode
+	u.half = true
+	if u.form == byMarker {
+		r.shapes[len(r.shapes)-1].half = true
 	}
-	a := toks[k+1].after
-	return a == "" || a[0] == ' ' || a[0] == ']' || a[0] == ')' || spacedEnd(toks, k+1)
+	n, err := strconv.Atoi(u.nums[len(u.nums)-1])
+	if err != nil || !alone || len(u.nums) > 1 || r.half != nil {
+		return
+	}
+	digits, _ := number(point.text)
+	h := Span{First: n, Last: n, From: u.from, To: point.at + len(digits), Marked: u.form == byMarker}
+	if season, ok := r.seasonOf(u); ok {
+		h.Season = season
+	}
+	r.half = &h
 }
 
 func versionAt(s string, at int) Stated {
@@ -782,25 +862,38 @@ func bitDepth(toks []token, k int) bool {
 // extend joins t to the last run when a range joiner precedes it and t is a
 // number in the run's notation: digits, an E## after an E## or a marker, an
 // EP## after an EP##.
-func (r *reading) extend(t token) bool {
+func (r *reading) extend(toks []token, k int) bool {
+	t := toks[k]
 	u := &r.runs[len(r.runs)-1]
-	var nums []string
-	e := false
-	if digits, ok := number(t.text); ok {
-		nums = []string{digits}
-	} else if u.form == byMarker || u.form == byE {
-		nums, e = eNumbers(t.text), true
-	} else if u.form == byWord && strings.HasPrefix(strings.ToLower(t.text), "ep") {
-		if digits, ok := number(t.text[2:]); ok {
-			nums = []string{digits}
-		}
+	if u.half || bitDepth(toks, k) {
+		return false
 	}
-	if nums == nil || !joinsRange(t.before, e, t.inside) {
+	nums, lettered := u.further(t.text)
+	if len(nums) == 0 || !joinsRange(t.before, lettered, t.inside) && !joinsNext(t.before, u.nums[len(u.nums)-1], nums[0]) {
 		return false
 	}
 	u.nums = append(u.nums, nums...)
 	u.end = t.at + bare(t.text)
 	return true
+}
+
+// further reads text as a further number of u in its notation; lettered is
+// whether an E stands before it.
+func (u *run) further(text string) (nums []string, lettered bool) {
+	if digits, ok := number(text); ok {
+		return []string{digits}, false
+	}
+	if u.form == byMarker || u.form == byE {
+		if glued := eNumbers(text); glued != nil {
+			return glued, true
+		}
+	}
+	if (u.form == byMarker || u.form == byWord) && len(text) > 2 && strings.EqualFold(text[:2], "ep") {
+		if digits, ok := number(text[2:]); ok {
+			return []string{digits}, false
+		}
+	}
+	return nil, false
 }
 
 // wordNumber reads the number a spelled-out word ending at prefix states,
@@ -841,6 +934,14 @@ func joinsRange(sep string, beforeE, inside bool) bool {
 	return sep == "-" || j == "~" || inside && j == "-" || beforeE && sep == "."
 }
 
+// joinsNext reports whether sep joins a number to the one right after it, as in
+// "031&032", two episodes in one file.
+func joinsNext(sep, a, b string) bool {
+	first, aErr := strconv.Atoi(a)
+	second, bErr := strconv.Atoi(b)
+	return (sep == "&" || sep == "+") && aErr == nil && bErr == nil && second == first+1
+}
+
 // joinsNumber reports whether t is a number a range joiner parts from the
 // token before it.
 func joinsNumber(t token) bool {
@@ -872,10 +973,10 @@ func cross(s string) string {
 		return ""
 	}
 	end := digitEnd(s, x+1)
-	if end != len(s) || end-x-1 < 2 || end-x-1 > 3 {
+	if end < len(s) && !version(s[end:]) || end-x < 3 || end-x > 4 {
 		return ""
 	}
-	return s[x+1:]
+	return s[x+1 : end]
 }
 
 // eNumbers reads a token of E## runs ("E05", "E01E02") with an optional

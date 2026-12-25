@@ -22,7 +22,7 @@ const (
 // extraRe splits a word that can name an extra from what is glued to it: the
 // season or disc before it, a count and a variant's letter after it, as in
 // "S01NCED", "BDMenu", "NCOP1a" and "OVA2v2".
-var extraRe = regexp.MustCompile(`(?i)^(?:s\d+|bd|dvd)?([a-z]+?)(s?)(\d{1,3}[a-z]?)?$`)
+var extraRe = regexp.MustCompile(`(?i)^(?:s\d+|bd|dvd)?([a-z]+?)(s|es)?(\d{1,3}[a-z]?)?$`)
 
 // extraWords are the words that name an extra. A capital one is a word in many
 // titles ("Takt.Op.Destiny"), so it counts in capitals alone. firm ones count
@@ -48,6 +48,9 @@ var extraWords = map[string]word{
 	"omake":      {extra: Bonus},
 	"endcard":    {extra: Bonus},
 	"interview":  {extra: Bonus},
+	"eyecatch":   {extra: Bonus},
+	"digest":     {extra: Bonus},
+	"mv":         {extra: Bonus, capital: true},
 	"ova":        {extra: Special},
 	"oad":        {extra: Special},
 	"sp":         {extra: Special, capital: true},
@@ -98,31 +101,37 @@ func extraAt(toks []token, k int) Extra {
 	w, ok := extraWord(m)
 	if !ok {
 		m = extraRe.FindStringSubmatch(t.text[:bare(t.text)]) // "NCED01v2", but not "PV2"
-		if w, ok = extraWord(m); !ok {
-			return Plain
-		}
+		w, ok = extraWord(m)
 	}
-	counted := m[3] != ""
-	switch {
-	case w.capital && m[1] != strings.ToUpper(m[1]):
-		return Plain
-	case w.firm || counted:
-		return w.extra
-	case !ends(toks, k), t.group && (k+1 == len(toks) || !toks[k+1].group):
-		// The bracket a name begins with is who made it, unless a number stands
-		// in it: "[PV 01] Show".
+	if !ok || w.capital && m[1] != strings.ToUpper(m[1]) || !w.firm && m[3] == "" && !uncounted(toks, k, w) {
 		return Plain
 	}
 	return w.extra
 }
 
-// ends reports whether no further word follows token k: a number, a bracket, a
-// " - ", a file suffix or nothing at all.
+// uncounted reports whether w, which could stand in a title and has no count
+// glued to it, names an extra at token k.
+func uncounted(toks []token, k int, w word) bool {
+	if w.extra == Credits && k > 0 && strings.EqualFold(toks[k-1].text, "clean") {
+		return true // "Clean ED Episode 13"
+	}
+	// The bracket a name begins with is who made it, unless a number stands in
+	// it: "[PV 01] Show".
+	return ends(toks, k) && (!toks[k].group || k+1 < len(toks) && toks[k+1].group)
+}
+
+// ends reports whether the title is over at token k: a number, a height, a
+// bracket, a " - ", a file suffix or nothing at all follows, or a word that
+// counts ("Menu Vol 1", "ED Episode 2", "PV ver.1").
 func ends(toks []token, k int) bool {
-	if k+1 == len(toks) || closes(toks, k) {
+	if k+1 == len(toks) || closes(toks, k) || toks[k].after == "-" {
 		return true
 	}
-	next := toks[k+1].text
-	_, isNumber := number(next)
+	next := strings.ToLower(toks[k+1].text)
+	switch next {
+	case "vol", "volume", "disc", "disk", "ver", "version", "episode", "ep":
+		return true
+	}
+	_, isNumber := number(strings.TrimSuffix(next, "p"))
 	return isNumber || version(next) || eNumbers(next) != nil
 }
