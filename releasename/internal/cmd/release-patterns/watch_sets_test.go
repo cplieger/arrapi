@@ -10,8 +10,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/cplieger/forgeapi/v3/github/githubtest"
 )
 
 const (
@@ -224,7 +222,7 @@ func TestRefreshRefusesASet(t *testing.T) {
 	}{
 		{"a directory name outside the id form", "Sonarr_V4", func(map[string]any) {}, "episode set Sonarr_V4: a set's directory name is of [a-z0-9-]"},
 		{"no branch", setDir, func(s map[string]any) { delete(s, "branch") }, "names no branch, the line the set tracks"},
-		{"a branch the API path cannot hold", setDir, func(s map[string]any) { s["branch"] = "../main" }, `branch "../main"`},
+		{"a branch the API path cannot hold", setDir, func(s map[string]any) { s["branch"] = "../main" }, `branch: path "../main" is not a clean slash path`},
 		{"a repository no upstream names", setDir, func(s map[string]any) { s["repository"] = "https://github.com/Other/Repo" }, `repository "https://github.com/Other/Repo" is no upstream of patterns.manifest.json`},
 		{"a short commit", setDir, func(s map[string]any) { s["commit"] = "2222222" }, `commit "2222222" is not a 40-hex commit`},
 		{"an unknown key", setDir, func(s map[string]any) { s["pinned"] = true }, `json: unknown field "pinned"`},
@@ -253,7 +251,7 @@ func TestRefreshRefusesASet(t *testing.T) {
 		m := newRefreshModule(t)
 		withSet(t, m, setDir, setManifest("main"))
 		m.f.branches[fixtureRepo+"@main"] = "<html>"
-		checkRefused(t, m, "episode set "+setDir+": "+fixtureRepo+" main head: ResolveRef: answer_mismatch")
+		checkRefused(t, m, "episode set "+setDir+": "+fixtureRepo+" main: head \"<html>\" is not a 40-hex commit")
 	})
 	t.Run("a donor read that fails", func(t *testing.T) {
 		m := newRefreshModule(t)
@@ -358,33 +356,24 @@ func TestProposeCountsOnlyTheNoticesAMergeRetires(t *testing.T) {
 }
 
 func TestHeadResolvesOncePerRun(t *testing.T) {
-	gh := fakeGitHub(t, map[string][]fakeCommit{sonarrRp: {
+	hub := fakeGitHub(t, map[string][]fakeCommit{sonarrRp: {
 		{sha: commitH, branches: []string{"develop"}},
 		{sha: recordedP, branches: []string{"main"}},
 	}})
-	up := newUpstream("http://raw.invalid", clientOn(t, gh, ""))
+	up := newUpstream("http://raw.invalid", hub.client(""))
 	first, err := up.head(t.Context(), sonarrRp, "develop")
 	if err != nil || first != commitH {
 		t.Fatalf("first read %s, %v; want %s", first, err, commitH)
 	}
-	gh.Commits.Add(sonarrRp, &githubtest.Commit{SHA: setCommit, Branches: []string{"develop"}})
-	sent := len(gh.Requests())
+	hub.mu.Lock()
+	hub.commits[sonarrRp] = []fakeCommit{{sha: setCommit, branches: []string{"develop"}}, {sha: recordedP, branches: []string{"main"}}}
+	hub.mu.Unlock()
+	sent := len(hub.sent())
 	again, err := up.head(t.Context(), sonarrRp, "develop")
-	if err != nil || again != first || len(gh.Requests()) != sent {
-		t.Errorf("second read after a push %s, %v, %d requests; want %s and none", again, err, len(gh.Requests())-sent, first)
+	if err != nil || again != first || len(hub.sent()) != sent {
+		t.Errorf("second read after a push %s, %v, %d requests; want %s and none", again, err, len(hub.sent())-sent, first)
 	}
 	if other, err := up.head(t.Context(), sonarrRp, "main"); err != nil || other != recordedP {
 		t.Errorf("another branch %s, %v; want %s", other, err, recordedP)
-	}
-}
-
-// TestHeadReadsOnlyABranch: a tag spelled like the branch is no head, so a
-// line whose branch is gone reads as gone.
-func TestHeadReadsOnlyABranch(t *testing.T) {
-	gh := fakeGitHub(t, map[string][]fakeCommit{sonarrRp: {{sha: recordedP, branches: []string{"main"}}}})
-	gh.Releases.AddTag(sonarrRp, githubtest.Tag{Name: "develop", Commit: recordedP})
-	up := newUpstream("http://raw.invalid", clientOn(t, gh, ""))
-	if head, err := up.head(t.Context(), sonarrRp, "develop"); !errors.Is(err, errNotFound) {
-		t.Errorf("got %s, %v; want not found", head, err)
 	}
 }

@@ -15,8 +15,6 @@ import (
 	"sync"
 	"testing"
 	"unicode/utf8"
-
-	"github.com/cplieger/forgeapi/v3/github/githubtest"
 )
 
 const (
@@ -168,7 +166,7 @@ func (u *watchUpstream) serve(t *testing.T) *httptest.Server {
 
 // github is a fake GitHub holding u's commits P and H and each repository's
 // head, every one of fakeBranches at the head; a head of "" has no branch.
-func (u *watchUpstream) github(t *testing.T) *githubtest.Fake {
+func (u *watchUpstream) github(t *testing.T) *fakeHub {
 	t.Helper()
 	commits := map[string][]fakeCommit{}
 	for repo, head := range u.heads {
@@ -228,7 +226,7 @@ func noticesAfter(t *testing.T, u *watchUpstream, manifest map[string]any, sets 
 		return nil, err
 	}
 	srv := u.serve(t)
-	up := newUpstream(srv.URL+"/raw", clientOn(t, u.github(t), ""))
+	up := newUpstream(srv.URL+"/raw", u.github(t).client(""))
 	from := map[string]string{}
 	for name := range m.Upstreams {
 		from[name] = recordedP
