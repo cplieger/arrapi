@@ -1,95 +1,71 @@
 package arrapi
 
-// API is the wire generation a client reads.
+import "time"
+
+// API is the version of a server's API.
 type API string
 
-// The generations arrapi reads.
+// The versions read here.
 const (
-	APIv3 API = "v3" // Sonarr v4 (API v3) and Radarr (API v3)
-	APIv5 API = "v5" // Sonarr v5 (API v5)
+	APIv3 API = "v3" // Sonarr 4 and Radarr
+	APIv5 API = "v5" // Sonarr 5
 )
 
-// The applications arrapi reads, as each names itself in its system/status answer.
-const (
-	AppSonarr = "Sonarr"
-	AppRadarr = "Radarr"
-)
-
-// Language is a language as the server names it.
-type Language struct {
-	Name string // "English", "Japanese": the server's name, not an ISO code
-	ID   int
+// Info is what a server says of itself.
+type Info struct {
+	Version string // such as "5.0.0.2941"
+	API     API    // what the client speaks with it
+	// Name is the instance name of its settings, "Sonarr" or "Radarr" unless
+	// somebody changed it. Two servers can have the same.
+	Name string
+	// Started is when the server's process began. While it stays the same, so did
+	// the server and its database. Another value says nothing: every restart
+	// gives one. It is zero if the server did not say.
+	Started time.Time
+	// DataFolder is where the server keeps its database, as it sees the path.
+	// Every container of one image has the same.
+	DataFolder string
 }
 
-// Revision is the release revision the server recorded at import: Version 1 is an
-// original release; a v2 token, PROPER or REPACK raises it.
+// Revision is the revision of a release the server wrote down when it imported the
+// file: Version 1 is the first one; a v2 in the name, PROPER or REPACK raises it.
 type Revision struct {
 	Version  int
 	IsRepack bool
 }
 
-// MediaInfo is the server's media analysis of a file.
+// MediaInfo is what the server found when it looked into a file.
 type MediaInfo struct {
 	VideoCodec string
-	// AudioLanguages lists the language of every tagged audio track in track order,
-	// trimmed and lowercased, duplicates kept; a track tagged "" or "und" is omitted
-	// on every server, so an index is not a track index.
+	// AudioLanguages has the language of every audio track that names one, in
+	// their order, in lower case, repeats kept. A track without one, or with
+	// "und", is left out, so an index here is no track number.
 	AudioLanguages []string
 }
 
-// Cover is a cover image file as Sonarr or Radarr sent it.
+// Cover is a picture as the server sent it.
 type Cover struct {
-	ContentType string // the media type the file's extension names, which the answer carried: "image/jpeg", "image/png" or "image/gif"
-	Data        []byte // the whole file, never empty; the caller's to keep or change
+	ContentType string // such as "image/jpeg", read from the picture itself
+	Data        []byte
 }
 
-// ReleaseSource is what made Sonarr or Radarr grab a release, as its grabbed history
-// record names it. Its values are the server's own words for its ReleaseSourceType.
-type ReleaseSource string
-
-// The release sources both servers write.
-const (
-	SourceRSS               ReleaseSource = "Rss"               // the server's RSS sync
-	SourceSearch            ReleaseSource = "Search"            // a search the server started on its own
-	SourceUserInvokedSearch ReleaseSource = "UserInvokedSearch" // an automatic search a user or an API caller started
-	SourceInteractiveSearch ReleaseSource = "InteractiveSearch" // a release a user or an API caller picked from a release search
-	SourceReleasePush       ReleaseSource = "ReleasePush"       // a release pushed to the server's release/push endpoint
-)
-
-// CommandStatus is where a Sonarr or Radarr command is in its run, in the server's own
-// words.
-type CommandStatus string
-
-// The command statuses both servers write.
-const (
-	CommandQueued    CommandStatus = "queued"
-	CommandStarted   CommandStatus = "started"
-	CommandCompleted CommandStatus = "completed"
-	CommandFailed    CommandStatus = "failed"
-	CommandAborted   CommandStatus = "aborted"
-	CommandCancelled CommandStatus = "cancelled"
-	CommandOrphaned  CommandStatus = "orphaned" // it was running when the server stopped
-)
-
-// DownloadState is where Sonarr or Radarr is with a download it tracks, in the server's
-// own words for its TrackedDownloadState.
+// DownloadState is how far a download in the queue is, in the server's own words.
 type DownloadState string
 
-// The download states both servers write.
+// The states both servers write.
 const (
 	DownloadDownloading   DownloadState = "downloading"
-	DownloadImportBlocked DownloadState = "importBlocked" // finished, and the server will not import it without the user
+	DownloadImportBlocked DownloadState = "importBlocked" // finished, and not imported without a person
 	DownloadImportPending DownloadState = "importPending"
 	DownloadImporting     DownloadState = "importing"
 	DownloadImported      DownloadState = "imported"
-	DownloadFailedPending DownloadState = "failedPending" // failed at the client; the server has not yet handled it
+	DownloadFailedPending DownloadState = "failedPending" // failed, and the server has not dealt with it yet
 	DownloadFailed        DownloadState = "failed"
 	DownloadIgnored       DownloadState = "ignored"
 )
 
-// StatusMessage is one group of the server's notes on a queue item, such as why it
-// will not import: a title, often a file or release name, and its lines. Both are
-// server text.
+// StatusMessage is a note of the server on a download, such as why it is not
+// imported: often a file's name as the title, and the reasons.
 type StatusMessage struct {
 	Title    string
 	Messages []string

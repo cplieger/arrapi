@@ -421,12 +421,14 @@ func (d *Doc) enum(s *schema) (name string, values []string) {
 // CheckDTO reports every JSON tag of dto, and of each struct it reaches through a field,
 // that schemaName (or the schema the property references) does not declare, or declares
 // with another JSON kind. The reverse is unchecked: a DTO decodes a subset by design.
-func (d *Doc) CheckDTO(schemaName string, dto reflect.Type, kinds Kinds) []string {
+// others are the properties, such as "QueueResource.episodeIds", that dto reads from
+// another version's server and schemaName's document must not declare.
+func (d *Doc) CheckDTO(schemaName string, dto reflect.Type, kinds Kinds, others ...string) []string {
 	s, ok := d.Components.Schemas[schemaName]
 	if !ok {
 		return []string{fmt.Sprintf("%s declares no schema %q: the upstream resource was renamed or removed", d.contract, schemaName)}
 	}
-	c := checker{d: d, kinds: kinds, seen: map[visit]bool{}}
+	c := checker{d: d, kinds: kinds, others: others, seen: map[visit]bool{}}
 	c.check(dto.Name(), schemaName, s, dto)
 	return c.problems
 }
@@ -441,6 +443,7 @@ type checker struct {
 	kinds    Kinds
 	seen     map[visit]bool
 	problems []string
+	others   []string
 }
 
 func (c *checker) fail(format string, args ...any) {
@@ -459,7 +462,13 @@ func (c *checker) check(at, schemaName string, s *schema, typ reflect.Type) {
 	}
 	for _, tag := range slices.Sorted(maps.Keys(fields)) {
 		ft, where := fields[tag], at+"."+tag
-		prop, ok := s.Properties[tag]
+		prop, ok := property(s, tag)
+		if slices.Contains(c.others, schemaName+"."+tag) {
+			if ok {
+				c.fail("%s: %s declares %q now, which was another version's alone: read it from both", where, schemaName, tag)
+			}
+			continue
+		}
 		if !ok {
 			c.fail("%s: %s declares no property %q: the upstream schema renamed or removed it", where, schemaName, tag)
 			continue
@@ -475,6 +484,20 @@ func (c *checker) check(at, schemaName string, s *schema, typ reflect.Type) {
 		}
 		c.descend(where, schemaName+"."+tag, prop, ft)
 	}
+}
+
+// property is s's property tag. Upper and lower case are one, as they are to the
+// decoder.
+func property(s *schema, tag string) (*schema, bool) {
+	if p, ok := s.Properties[tag]; ok {
+		return p, true
+	}
+	for name, p := range s.Properties {
+		if strings.EqualFold(name, tag) {
+			return p, true
+		}
+	}
+	return nil, false
 }
 
 // descend checks the struct a field of type ft decodes, if any, against the object
@@ -544,9 +567,14 @@ func (d *Doc) object(prop *schema) (string, *schema) {
 	}
 }
 
+// jsonFields are the fields of typ and of the structs it embeds, by their JSON names.
 func jsonFields(typ reflect.Type) map[string]reflect.Type {
 	fields := map[string]reflect.Type{}
 	for f := range typ.Fields() {
+		if f.Anonymous && f.Type.Kind() == reflect.Struct && f.Tag.Get("json") == "" {
+			maps.Copy(fields, jsonFields(f.Type))
+			continue
+		}
 		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
 		if name != "" && name != "-" {
 			fields[name] = f.Type

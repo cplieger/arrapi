@@ -2,6 +2,56 @@
 
 This page lists, newest first, what each major version and each dev release asks of a caller. It is not a history of the lane: a dev release that asks nothing of a caller has no section here. Pin one exact dev tag of `github.com/cplieger/arrapi/v4`, and read every section above your current pin before you move it.
 
+## The requests go through outbound
+
+arrapi now needs `github.com/cplieger/go/core` and `github.com/cplieger/go/outbound` in place of `go/masked`, `go/httpclient/v2` and `go/textsafe`. Its own request code, options and transport errors are gone, and so is what no known app used. `releasename` is unchanged.
+
+Making a client:
+
+- `New` takes the `http.Client` that carries the requests: `sonarr.New(url, key)` becomes `sonarr.New(address, key, httpclient.New(30*time.Second))`, and `masked.NewSecret` comes from `core/masked`. The same holds for `radarr.New`.
+- `WithProxy(fn)` becomes a setting of that client: `httpclient.New(30*time.Second, httpclient.WithProxy(fn))`. `WithHTTPClient(c)` is that argument.
+- `WithMaxAttempts`, `WithBaseDelay`, `WithLogger` and `WithObserver` come from `httpclient` and are passed to `New` as before.
+- `WithTimeout` is gone. The client's own `Timeout` bounds one try, and the context the whole call. A search for releases can take minutes: give it a client with a longer `Timeout`.
+- `WithLoggedErrorText` is gone: the text of no error holds what the server wrote. A refusal keeps it for `(*rest.RefusedError).Said`; never log that.
+- A `CheckRedirect` of your `http.Client` is not used. A read follows a redirect only below the address you gave, and everything else none.
+- `New` takes a key with any printable character but a space.
+- `Close` is gone. The connections are those of your `http.Client`.
+- Ask `client.Unencrypted()` once and say it in your own log.
+
+The version of the server:
+
+- `Info` is `arrapi.Info` for both packages. `InstanceName` is `Name`. `Started` and `DataFolder` are new. `Deprecated` is gone.
+- `Features` is gone: every flag was true from Sonarr 5 alone, so ask `info.API == arrapi.APIv5`.
+- What the client found out counts for a minute. `Grab` and the searches for releases ask in any case.
+- `Pin`, `Pinned` and `ServerChangedError` are gone. Call `Info` before and after a long reading, and read again if `Version`, `API` or `Started` differ. An update in between can also make a call fail like any other.
+- `Check` is gone: make a client and call `Info`. [Checking an address and a key](errors.md#checking-an-address-and-a-key) says what each error means.
+- The header `X-Application-Version` is not read any more, so a proxy may drop it.
+
+Calls:
+
+- `MediaCover(ctx, id, "poster.jpg", limit)` is `Poster(ctx, id)`, with a limit of 128 MiB. `ContentType` is read from the picture. `MediaCoverURL` and the other pictures are gone.
+- `SeasonReleases(ctx, sonarr.SeasonRef{SeriesID: id, Number: n})` is `SeasonReleases(ctx, id, n)`.
+- `Commands`, `SeriesSearch`, `SeasonSearch`, `EpisodeSearch` and `MoviesSearch` are gone, with `Command`, `CommandStatus` and `SeasonRef`.
+- An id below 1 is refused with `arrapi.ErrArgument` by every call.
+
+Types:
+
+- `OriginalLanguage`, `Language` and `Translation.Language` are the name of the language as a string, "" for none. `arrapi.Language` is gone.
+- These fields are gone: `Type`, `Seasons` and `Monitored` of `Series`, `Monitored` of `Episode` and `Movie`, `Source` of `HistoryRecord`, and `CommentURL`, `CustomFormatScore`, `Weight` and `Flags` of `Release`, with their types and constants. The list of releases is still in the server's order.
+- A list that is empty can be nil or not. Ask for its length.
+
+Errors:
+
+- `*arrapi.StatusError` becomes `*httpclient.StatusError`, whose `Code` you read. `Message` and `Body` are gone. The path stands in the text of the error around it.
+- `*arrapi.UnsupportedAPIError` becomes a `*rest.AnswerError` with the `Field` `/appName` or `/version`. `*arrapi.DecodeError` is a `*rest.AnswerError` too, whose `Field` names the place.
+- `*arrapi.ResponseTooLargeError` and `*arrapi.RedirectRefusedError` become the types of the same name in `httpclient`. The second no longer tells the address to use.
+- `*arrapi.CheckError` and `CheckReason` are gone, see above.
+- `*arrapi.GrabError` is now every refusal of a grab. `Reason` is 0 for one the server does not explain, where the error was a plain `*StatusError`. `Err` is an `error`.
+- `arrapi.ErrCommandNotSent` becomes `rest.ErrNotSent`. `arrapi.ErrCommandOutcomeUnknown` is gone. After a `Grab`, any error but `*GrabError`, `rest.ErrNotSent` and `ErrArgument` leaves open what happened.
+- A 429 is tried again only with `httpclient.WithRateLimitRetry`.
+- A row without its id, or a file or root folder without its path, makes the whole list an error.
+- An address `New` refuses is `rest.ErrAddress`, a key `arrapi.ErrKey`.
+
 ## Upgrading from v4.0.0-dev.62
 
 ### arrapi requires httpclient v2.0.0-dev.24
@@ -259,7 +309,7 @@ if _, err := c.RescanSeries(ctx, id); err != nil {
 
 `ErrCommandOutcomeUnknown` now also covers a command answered with a 502 or 504 that carries no `X-Application-Version`, which it did not before. An intermediary writes those about an exchange it may have forwarded, so a caller that read such an answer as the server's own refusal, through its `*arrapi.StatusError`, takes the outcome-unknown path instead and must not send the command again.
 
-Each sentinel wraps the cause, so `errors.As` still reaches the `*arrapi.StatusError` or `*arrapi.ServerChangedError` underneath, and no read, by-id read or interactive search wraps either: a GET's repeat is safe. [Commands](request-behavior.md#commands) lists which failure gets which.
+Each sentinel wraps the cause, so `errors.As` still reaches the `*arrapi.StatusError` or `*arrapi.ServerChangedError` underneath, and no read, by-id read or interactive search wraps either: a GET's repeat is safe.
 
 Both verdicts answer for the command's own request. A command runs a fresh detection first, so a client pointed at a closed port fails in that detection and returns the probe's error, which carries neither sentinel.
 

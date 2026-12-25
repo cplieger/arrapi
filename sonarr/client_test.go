@@ -2,753 +2,739 @@ package sonarr
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"io"
-	"log/slog"
 	"net/http"
-	"net/http/httptest"
-	"runtime"
+	"reflect"
+	"slices"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/cplieger/arrapi/v4"
-	"github.com/cplieger/go/masked"
+	"github.com/cplieger/arrapi/v4/internal/arrtest"
+	"github.com/cplieger/go/core/masked"
+	"github.com/cplieger/go/outbound/httpclient"
+	"github.com/cplieger/go/outbound/rest"
 )
 
-func TestNewMakesNoRequest(t *testing.T) {
-	var hits atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
-	t.Cleanup(srv.Close)
-	before := runtime.NumGoroutine()
-	c, err := New(srv.URL, testKey, WithMaxAttempts(2), WithTimeout(time.Second))
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	t.Cleanup(c.Close)
-	if after := runtime.NumGoroutine(); after > before {
-		t.Errorf("New started %d goroutines", after-before)
-	}
-	if n := hits.Load(); n != 0 {
-		t.Errorf("New sent %d requests, want none", n)
+// version is one of the two servers: what it is asked with and where its recorded
+// answers are.
+type version struct {
+	name, prefix, dir, files string
+}
+
+var (
+	four = version{"Sonarr 4", "/api/v3", "sonarr/v4-api-v3/", "includeEpisodeFile=true"}
+	five = version{"Sonarr 5", "/api/v5", "sonarr/v5-api-v5/", "includeSubresources=episodeFile"}
+)
+
+// both runs f against each server.
+func both(t *testing.T, f func(*testing.T, version)) {
+	t.Helper()
+	for _, v := range []version{four, five} {
+		t.Run(v.name, func(t *testing.T) { f(t, v) })
 	}
 }
 
-// TestNewRefusesAKeyAnEncoderRewrites: a key outside letters, digits, '.', '_' and
-// '-' is refused with a sentence naming the rule, never the key; Sonarr's and Radarr's
-// own keys are 32 hex digits (ConfigFileProvider.cs, Guid.NewGuid without dashes).
-func TestNewRefusesAKeyAnEncoderRewrites(t *testing.T) {
-	const refusal = "arrapi: key may hold only letters, digits, '.', '_' and '-'"
-	for _, key := range []string{"bad key", "bad+key", "bad%2Fkey", "bad~key", "bad\"key"} {
-		c, err := New("http://sonarr.test", masked.NewSecret(key))
-		if err == nil {
-			c.Close()
-			t.Errorf("New(%q) accepted the key", key)
-			continue
-		}
-		if err.Error() != refusal {
-			t.Errorf("New(%q) = %q, want %q", key, err.Error(), refusal)
-		}
-	}
-	c, err := New("http://sonarr.test", masked.NewSecret("0123456789abcdef0123456789abcdef")) // gitleaks:allow (fake key)
-	if err != nil {
-		t.Fatalf("New refused a provider-format key: %v", err)
-	}
-	c.Close()
-}
-
-func TestNewErrorNeverRendersURLOrKey(t *testing.T) {
-	const secret = "pw-9f3a"
-	for name, tc := range map[string]struct{ url, hidden string }{
-		"a key in the query":            {"http://sonarr.test/?apikey=" + testKeyText, testKeyText},
-		"a password in a malformed URL": {"https://u:" + secret + "@exa mple", secret},
-	} {
-		t.Run(name, func(t *testing.T) {
-			c, err := New(tc.url, testKey)
-			if err == nil {
-				c.Close()
-				t.Fatal("New accepted the URL")
-			}
-			for e := err; e != nil; e = errors.Unwrap(e) {
-				if s := e.Error(); strings.Contains(s, tc.hidden) || strings.Contains(s, tc.url) {
-					t.Errorf("error %T renders the input: %q", e, s)
-				}
-			}
-			if s := fmt.Sprintf("%+v", err); strings.Contains(s, tc.hidden) {
-				t.Errorf("%%+v renders the input: %q", s)
-			}
-		})
-	}
-}
-
-func TestWithHTTPClientCarriesDetectionProbes(t *testing.T) {
-	f := newFake().sonarr4(v4)
-	c := newClient(t, f)
-	if _, err := c.Series(t.Context()); err != nil {
-		t.Fatalf("Series: %v", err)
-	}
-	wantRequests(t, f, join(detectV4, []string{v4Series})...)
-}
-
-func TestInfo(t *testing.T) {
-	for name, tc := range map[string]struct {
-		serve    func(*fake) *fake
-		want     Info
-		requests []string
-	}{
-		"Sonarr v4 (API v3)": {
-			serve: func(f *fake) *fake { return f.sonarr4(v4) },
-			want:  Info{Version: v4, API: arrapi.APIv3, Features: Features{}},
-		},
-		"Sonarr v5 (API v5)": {
-			serve: func(f *fake) *fake { return f.sonarr5(v5) },
-			want: Info{Version: v5, API: arrapi.APIv5, Features: Features{
-				SeriesOrders: true, SeasonTitles: true, Translations: true, AnimeIDs: true,
-			}},
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := tc.serve(newFake())
-			c := newClient(t, f)
-			for range 2 {
-				got, err := c.Info(t.Context())
-				if err != nil {
-					t.Fatalf("Info: %v", err)
-				}
-				assertFields(t, got, tc.want)
-			}
-			if n := count(f, "GET /api"); n != 2 {
-				t.Errorf("two Info calls sent %d GET /api, want a fresh detection each", n)
-			}
-		})
-	}
-}
-
-func TestInfoDetectionServesTheNextRead(t *testing.T) {
-	f := newFake().sonarr5(v5)
-	c := newClient(t, f)
+// start is a server of version v that has been asked who it is, and a client of it.
+func start(t *testing.T, v version) (*Client, *arrtest.Server) {
+	t.Helper()
+	s := arrtest.New(t)
+	serve(t, s, v)
+	c := client(t, s.URL)
 	if _, err := c.Info(t.Context()); err != nil {
-		t.Fatalf("Info: %v", err)
+		t.Fatal(err)
 	}
-	f.clearLog()
-	if _, err := c.Series(t.Context()); err != nil {
-		t.Fatalf("Series: %v", err)
-	}
-	wantRequests(t, f, v5Series)
+	s.Sent()
+	return c, s
 }
 
-func TestInfoReportsDeprecated(t *testing.T) {
-	const v6 = "6.0.0.1"
-	f := newFake().sonarr5(v6)
-	f.on("GET /api", ans(200, v6, apiBody("v6", "v5")))
-	f.on("GET /api/v6/system/status", ans(200, v6, statusBody("Sonarr", v6)))
-	got, err := newClient(t, f).Info(t.Context())
+// asked are the requests that find out which version answers.
+func (v version) asked(then ...string) []string {
+	if v == four {
+		then = append([]string{"GET /api/v3/system/status"}, then...)
+	}
+	return append([]string{"GET /api/v5/system/status"}, then...)
+}
+
+func serve(t *testing.T, s *arrtest.Server, v version) {
+	t.Helper()
+	s.On("GET /api/v5/system/status", arrtest.NotFound(t, "sonarr/v4-api-v3/v5-system-status-404"))
+	s.On("GET "+v.prefix+"/system/status", arrtest.File(t, v.dir+"system-status.json"))
+}
+
+func client(t *testing.T, address string) *Client {
+	t.Helper()
+	c, err := New(address, masked.NewSecret("test-key"), httpclient.New(10*time.Second), httpclient.WithBaseDelay(time.Millisecond))
 	if err != nil {
-		t.Fatalf("Info: %v", err)
+		t.Fatal(err)
 	}
-	if got.API != arrapi.APIv5 || !got.Deprecated {
-		t.Errorf("Info = %+v, want Sonarr v6 (API v5) reported deprecated", got)
+	return c
+}
+
+func same(t *testing.T, what string, got, want any) {
+	t.Helper()
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("%s =\n  %+v\nwant\n  %+v", what, got, want)
 	}
 }
 
-// Info, Pinned.Info and Check report the status answer's instanceName; an answer
-// without one reports "".
-func TestInfoReportsInstanceName(t *testing.T) {
-	const name = "Sonarr (4K)"
-	for label, tc := range map[string]struct {
-		serve     func(*fake) *fake
-		v, status string
-	}{
-		"Sonarr v4 (API v3)": {func(f *fake) *fake { return f.sonarr4(v4) }, v4, "GET /api/v3/system/status"},
-		"Sonarr v5 (API v5)": {func(f *fake) *fake { return f.sonarr5(v5) }, v5, "GET /api/v5/system/status"},
-	} {
-		t.Run(label, func(t *testing.T) {
-			f := tc.serve(newFake())
-			f.on(tc.status, ans(200, tc.v, `{"appName":"Sonarr","version":"`+tc.v+`","instanceName":"`+name+`"}`))
-			c := newClient(t, f)
-			info, err := c.Info(t.Context())
-			if err != nil {
-				t.Fatalf("Info: %v", err)
-			}
-			checked, err := checkVia(t, f, fakeBase, testKey)
-			if err != nil {
-				t.Fatalf("Check: %v", err)
-			}
-			for via, got := range map[string]Info{"Info": info, "Pinned.Info": pin(t, c).Info(), "Check": checked} {
-				if got.InstanceName != name || got.Version != tc.v {
-					t.Errorf("%s = %+v, want InstanceName %q at %s", via, got, name, tc.v)
-				}
-			}
-			f.on(tc.status, ans(200, tc.v, statusBody("Sonarr", tc.v)))
-			if got, err := c.Info(t.Context()); err != nil || got.InstanceName != "" {
-				t.Errorf("Info without instanceName = %+v, %v; want InstanceName \"\"", got, err)
-			}
-		})
+func wantSent(t *testing.T, s *arrtest.Server, want ...string) {
+	t.Helper()
+	if got := s.Sent(); !slices.Equal(got, want) {
+		t.Errorf("sent\n  %q\nwant\n  %q", got, want)
 	}
 }
 
-func TestInfoAfterAContradictionDuringItsRunIsServerChanged(t *testing.T) {
-	f := newFake().sonarr4(v4)
-	c := newClient(t, f)
-	cached(t, c, f)
-	hold, release := releaser(t)
-	atStatus := make(chan struct{})
-	f.on("GET /api/v3/system/status", then(func() { close(atStatus) }, held(hold, ans(200, v4, statusBody("Sonarr", v4)))))
-	done := make(chan error, 1)
-	go func() { _, err := c.Info(t.Context()); done <- err }()
-	<-atStatus
-	f.on(v4Series, ans(404, "", ""))
-	_, err := c.Series(t.Context())
-	wantStatus(t, err, 404)
-	release()
-	if e := wantChanged(t, <-done); e.To != "" {
-		t.Errorf("ServerChangedError.To = %q, want \"\" after a header-less answer", e.To)
+// wantField wants a *rest.AnswerError at field, whose text does not hold what came.
+func wantField(t *testing.T, err error, field string) {
+	t.Helper()
+	if e, ok := errors.AsType[*rest.AnswerError](err); !ok || e.Field != field {
+		t.Errorf("err = %v, want a *rest.AnswerError at %q", err, field)
 	}
 }
 
-func TestInfoBoundedFiveSeconds(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		f := newFake().sonarr4(v4)
-		never := make(chan struct{})
-		f.on("GET /api", held(never, ans(200, v4, apiBody("v3"))))
-		c := newClient(t, f, WithTimeout(time.Hour))
-		start := time.Now()
-		_, err := c.Info(context.Background())
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Errorf("Info err = %v, want context.DeadlineExceeded", err)
+func codeGeass(v version) Series {
+	s := Series{
+		Title: "Code Geass: Lelouch of the Rebellion", OriginalLanguage: "Japanese", TitleSlug: "code-geass-lelouch-of-the-rebellion",
+		Order: Order{Type: "official", Official: true},
+		AlternateTitles: []string{
+			"Code Geass: Lelouch of the Rebellion R2", "Code Geass: Lelouch of the Rebellion", "コードギアス 反逆のルルーシュ",
+			"コードギアス 反逆のルルーシュ R2", "Code Geass", "Code Geass R2", "Code Geass S1", "Code Geass S2",
+		},
+		Tags: []int{}, IDs: ExternalIDs{IMDb: "tt0994314", TVDB: 79525, TMDB: 31724}, ID: 1, Year: 2006, FileCount: 51,
+	}
+	if v == four {
+		return s
+	}
+	s.OriginalTitle, s.Language, s.Order.Name = "コードギアス 反逆のルルーシュ", "English", "Aired Order"
+	s.IDs.AniList = []int{1575, 2904, 12685, 97880}
+	const usual = "Code Geass: Lelouch of the Rebellion"
+	s.Translations = []Translation{
+		{usual, "German"},
+		{usual, "English"},
+		{usual, "French"},
+		{"קוֹד גיאַס: לולוש של המהפכה", "Hebrew"},
+		{usual, "Italian"},
+		{"コードギアス 反逆のルルーシュ", "Japanese"},
+		{"코드 기아스: 반역의 를르슈", "Korean"},
+		{usual, "Dutch"},
+		{usual, "Polish"},
+		{usual, "Portuguese"},
+		{"Код Гиасс: Восстание Лелуша", "Russian"},
+		{"Code Geass: Hangyaku no Lelouch", "Spanish"},
+		{usual + " R2", "Turkish"},
+		{"反叛的鲁路修", "Chinese"},
+		{"Code Geass 反叛的魯路修", "Chinese"},
+		{"Code Geass", "Portuguese"},
+		{"Code Geass: Hangyaku no Lelouch", "Arabic"},
+		{"Code Geass - Lelouch of the Rebellion", "Swedish"},
+	}
+	return s
+}
+
+func TestRecordedSeries(t *testing.T) {
+	both(t, func(t *testing.T, v version) {
+		c, s := start(t, v)
+		s.On("GET "+v.prefix+"/series", arrtest.File(t, v.dir+"series-codegeass.json"))
+		s.On("GET "+v.prefix+"/series/1", arrtest.File(t, v.dir+"series-by-id-codegeass.json"))
+		s.On("GET "+v.prefix+"/series/9", arrtest.NotFound(t, v.dir+"series-404"))
+		all, err := c.Series(t.Context())
+		if err != nil || len(all) != 1 {
+			t.Fatalf("Series = %+v, %v", all, err)
 		}
-		if took := time.Since(start); took != 5*time.Second {
-			t.Errorf("Info took %v, want 5s", took)
+		same(t, "Series", all[0], codeGeass(v))
+		one, found, err := c.SeriesByID(t.Context(), 1)
+		if err != nil || !found {
+			t.Fatalf("SeriesByID = %t, %v", found, err)
+		}
+		same(t, "SeriesByID", one, codeGeass(v))
+		if gone, found, err := c.SeriesByID(t.Context(), 9); err != nil || found || gone.ID != 0 {
+			t.Errorf("SeriesByID of none = %+v, %t, %v", gone, found, err)
 		}
 	})
 }
 
-func TestDetectConcurrentFirstCallsShareOneDetection(t *testing.T) {
-	f := newFake().sonarr4(v4)
-	srv := httptest.NewServer(f)
-	t.Cleanup(srv.Close)
-	c, err := New(srv.URL, testKey)
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	t.Cleanup(c.Close)
-	var wg sync.WaitGroup
-	for range 16 {
-		wg.Go(func() {
-			if _, err := c.Series(t.Context()); err != nil {
-				t.Errorf("Series: %v", err)
+// TestRecordedEpisodes compares the files of both calls and the two versions with
+// each other, and a few of each with what the page of Sonarr shows.
+func TestRecordedEpisodes(t *testing.T) {
+	read := map[version][]Episode{}
+	both(t, func(t *testing.T, v version) {
+		c, s := start(t, v)
+		episodes, files := "GET "+v.prefix+"/episode?seriesId=1", "GET "+v.prefix+"/episodefile?seriesId=1"
+		s.On(episodes, arrtest.File(t, v.dir+"episodes-codegeass.json"))
+		s.On(episodes+"&"+v.files, arrtest.File(t, v.dir+"episodes-codegeass-files.json"))
+		s.On(files, arrtest.File(t, v.dir+"episodefiles-codegeass.json"))
+		plain, err := c.Episodes(t.Context(), 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		with, err := c.EpisodesWithFiles(t.Context(), 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		list, err := c.EpisodeFiles(t.Context(), 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(plain) != 102 || len(with) != 102 || len(list) != 51 {
+			t.Fatalf("%d and %d episodes, %d files; want 102, 102 and 51", len(plain), len(with), len(list))
+		}
+		file := map[int]EpisodeFile{}
+		for _, f := range list {
+			file[f.ID] = f
+		}
+		for i, e := range with {
+			if e.HasFile != (e.FileID > 0) || e.HasFile != (e.File != nil) {
+				t.Errorf("episode %d: HasFile %t, FileID %d, File %v", e.ID, e.HasFile, e.FileID, e.File)
 			}
+			if e.File != nil {
+				same(t, "the file of an episode", *e.File, file[e.FileID])
+			}
+			e.File = nil
+			same(t, "an episode of Episodes", plain[i], e)
+		}
+		same(t, "file 26", file[26], EpisodeFile{
+			MediaInfo:    &arrapi.MediaInfo{VideoCodec: "x264", AudioLanguages: []string{"eng", "jpn", "jpn", "jpn"}},
+			Revision:     &arrapi.Revision{Version: 1},
+			RelativePath: "Season 02/episode-file-26.mkv", Path: "/tv/folder-1/Season 02/episode-file-26.mkv",
+			ReleaseGroup: "group-4", ID: 26, Season: 2, Size: 1042000000,
 		})
-	}
-	wg.Wait()
-	if n := count(f, "GET /api"); n != 1 {
-		t.Errorf("16 first calls sent %d GET /api, want 1", n)
-	}
-	if n := count(f, v4Series); n != 16 {
-		t.Errorf("16 first calls sent %d series reads, want 16", n)
+		want := Episode{
+			Title: "The Day a Demon Awakens", AirDate: "2008-04-06", ID: 26, SeriesID: 1, Season: 2, Number: 1,
+			Absolute: 27, TVDBID: 359905, FileID: 26, HasFile: true,
+		}
+		if v == five {
+			want.TVDBID = 0 // recorded before its next refresh
+		}
+		i := slices.IndexFunc(plain, func(e Episode) bool { return e.ID == 26 })
+		same(t, "episode 26", plain[i], want)
+		read[v] = with
+	})
+	for i, e := range read[four] {
+		e.TVDBID = 0
+		same(t, "the same episode of Sonarr 5", read[five][i], e)
 	}
 }
 
-func TestUpgradeMidRunSwitchesToSonarrV5APIv5(t *testing.T) {
-	const upgraded = "5.0.0.1"
-	f := newFake().sonarr4(v4)
-	c := newClient(t, f)
-	cached(t, c, f)
-	f.sonarr5(upgraded)
-	f.on(v4Series, ans(200, upgraded, notAList))
-	f.on(v5Series, ans(200, upgraded, v5SeriesList))
-	got, err := c.Series(t.Context())
-	if err != nil {
-		t.Fatalf("Series: %v", err)
-	}
-	wantTitle(t, got, "Sonarr Five Show")
-	wantRequests(t, f, join([]string{v4Series}, detectV5, []string{v5Series})...)
-}
-
-func TestRestoreToSonarr4SwitchesToSonarrV4APIv3(t *testing.T) {
-	f := newFake().sonarr5(v5)
-	c := newClient(t, f)
-	cached(t, c, f)
-	const restored = "4.0.21.1"
-	f.sonarr4(restored)
-	f.on("GET /api/v5/series/7", ans(404, restored, ""))
-	f.on("GET /api/v3/series/7", ans(200, restored, `{"id":7,"title":"Back on Four"}`))
-	s, found, err := c.SeriesByID(t.Context(), 7)
-	if err != nil || !found || s.Title != "Back on Four" {
-		t.Fatalf("SeriesByID = (%+v, %v, %v), want the series found on /api/v3", s, found, err)
-	}
-	wantRequests(t, f, join([]string{"GET /api/v5/series/7"}, detectV4, []string{"GET /api/v3/series/7"})...)
-}
-
-func TestMinorUpgradeRedetectsAndReissues(t *testing.T) {
-	const upgraded = "4.0.21.1"
-	f := newFake().sonarr4(v4)
-	c := newClient(t, f)
-	cached(t, c, f)
-	f.sonarr4(upgraded)
-	f.on(v4Series, ans(200, upgraded, v4SeriesList))
-	got, err := c.Series(t.Context())
-	if err != nil {
-		t.Fatalf("Series: %v", err)
-	}
-	wantTitle(t, got, "Sonarr Four Show")
-	wantRequests(t, f, join([]string{v4Series}, detectV4, []string{v4Series})...)
-}
-
-func TestRepointToRadarrOnSharedRouteIsWrongApp(t *testing.T) {
-	f := newFake().sonarr4(v4)
-	c := newClient(t, f)
-	cached(t, c, f)
-	f.radarr(vRadarr)
-	f.on("GET /api/v3/tag", ans(200, vRadarr, `[{"id":1,"label":"radarr-tag"}]`))
-	tags, err := c.Tags(t.Context())
-	wantUnsupported(t, err, arrapi.ReasonWrongApp)
-	if tags != nil {
-		t.Errorf("Tags = %v, want none", tags)
-	}
-	wantRequests(t, f, join([]string{"GET /api/v3/tag"}, detectV4)...)
-	f.clearLog()
-	_, err = c.Tags(t.Context())
-	wantUnsupported(t, err, arrapi.ReasonWrongApp)
-	wantRequests(t, f, detectV4...)
-}
-
-func TestInfoDuringCallDoesNotMaskUpgrade(t *testing.T) {
-	f := newFake().sonarr4(v4)
-	c := newClient(t, f)
-	cached(t, c, f)
-	hold, release := releaser(t)
-	arrived := make(chan struct{})
-	f.on(v4Series, then(func() { close(arrived) }, held(hold, ans(200, v5, notAList))))
-	done := make(chan error, 1)
-	var got []Series
-	go func() {
-		var err error
-		got, err = c.Series(t.Context())
-		done <- err
-	}()
-	<-arrived
-	f.sonarr5(v5)
-	f.on(v5Series, ans(200, v5, v5SeriesList))
-	if info, err := c.Info(t.Context()); err != nil || info.API != arrapi.APIv5 {
-		t.Fatalf("Info = (%+v, %v), want Sonarr v5 (API v5)", info, err)
-	}
-	release()
-	if err := <-done; err != nil {
-		t.Fatalf("Series: %v", err)
-	}
-	wantTitle(t, got, "Sonarr Five Show")
-	wantRequests(t, f, join([]string{v4Series}, detectV5, []string{v5Series})...)
-}
-
-// missingParent404 is the header-less 404 Sonarr's exception pipeline writes for an
-// unknown series id on a list path, as recorded from both servers: no
-// X-Application-Version, a JSON message and a stack trace.
-var missingParent404 = ans(404, "", `{"message":"Series with ID 99999999 does not exist","description":"NzbDrone.Core.Datastore.ModelNotFoundException: ..."}`)
-
-func TestHeaderless404IsStatusAndNextCallDetects(t *testing.T) {
-	for name, tc := range map[string]struct {
-		route string
-		call  func(*Client) error
-	}{
-		"a list path": {"GET /api/v3/episodefile", func(c *Client) error {
-			_, err := c.EpisodeFiles(t.Context(), 99999999)
-			return err
-		}},
-		"a by-id read": {"GET /api/v3/series/5", func(c *Client) error {
-			_, found, err := c.SeriesByID(t.Context(), 5)
-			if found {
-				t.Error("SeriesByID found a series in a header-less 404")
-			}
-			return err
-		}},
+// TestOrders: the numbers of a series in another order than the aired one say so.
+func TestOrders(t *testing.T) {
+	for file, want := range map[string]Order{
+		"series-firefly.json":      {Type: "dvd", Name: "DVD Order"},
+		"series-office.json":       {Type: "alttwo", Name: "Superfan Order"},
+		"series-monogatari.json":   {Type: "alternate", Name: "Book Order"},
+		"series-haruhi.json":       {Type: "alternate", Name: "2009 Series"},
+		"series-swresistance.json": {Type: "alternate", Name: "Disney+ Order"},
 	} {
-		t.Run(name, func(t *testing.T) {
-			f := newFake().sonarr4(v4)
-			c := newClient(t, f)
-			cached(t, c, f)
-			f.on(tc.route, missingParent404)
-			wantStatus(t, tc.call(c), 404)
-			wantRequests(t, f, tc.route)
-			f.clearLog()
-			if _, err := c.Series(t.Context()); err != nil {
-				t.Fatalf("next Series: %v", err)
-			}
-			wantRequests(t, f, join(detectV4, []string{v4Series})...)
-			f.clearLog()
-			if _, err := c.Series(t.Context()); err != nil {
-				t.Fatalf("Series after that: %v", err)
-			}
-			wantRequests(t, f, v4Series)
-		})
+		c, s := start(t, five)
+		s.On("GET /api/v5/series", arrtest.File(t, five.dir+file))
+		got, err := c.Series(t.Context())
+		if err != nil || len(got) != 1 || got[0].Order != want {
+			t.Errorf("%s: %+v, %v; want %+v", file, got, err, want)
+		}
 	}
-}
-
-func TestHeaderlessErrorAfterReplacementDetectsNext(t *testing.T) {
-	f := newFake().sonarr4(v4)
-	c := newClient(t, f)
-	cached(t, c, f)
-	f.sonarr5(v5)
-	f.on("GET /api/v3/episodefile", missingParent404)
-	f.on(v5Series, ans(200, v5, v5SeriesList))
-	_, err := c.EpisodeFiles(t.Context(), 99999999)
-	wantStatus(t, err, 404)
-	got, err := c.Series(t.Context())
-	if err != nil {
-		t.Fatalf("Series: %v", err)
-	}
-	wantTitle(t, got, "Sonarr Five Show")
-	wantRequests(t, f, join([]string{"GET /api/v3/episodefile"}, detectV5, []string{v5Series})...)
-}
-
-func TestSeriesByIDAbsent(t *testing.T) {
-	for name, body := range map[string]string{
-		"an empty body":         "",
-		"a ProblemDetails body": `{"type":"https://tools.ietf.org/html/rfc9110#section-15.5.5","title":"Not Found","status":404}`,
-		"a Sonarr message body": `{"message":"NotFound"}`,
+	const types = `"seasonTypes":[{"name":"Aired Order","type":"official"},{"name":"DVD Order","type":"dvd"},{"name":"Second DVD","type":"dvd"},{"name":"Untyped","type":""}]`
+	for text, want := range map[string]Order{
+		`"seasonType":"official",` + types:                              {Type: "official", Name: "Aired Order", Official: true},
+		`"seasonType":"dvd",` + types:                                   {Type: "dvd", Name: "DVD Order"},
+		`"seasonType":"DVD",` + types:                                   {Type: "DVD"},
+		`"seasonType":"alttwo",` + types:                                {Type: "alttwo"},
+		`"seasonType":"official","seasonTypes":[]`:                      {Type: "official", Official: true},
+		`"seasonType":"dvd","seasonTypes":null`:                         {Type: "dvd"},
+		`"seasonType":"dvd"`:                                            {Type: "dvd"},
+		`"seasonType":"",` + types:                                      {}, // not known is never the aired one
+		`"seasonType":null,` + types:                                    {},
+		types:                                                           {},
+		`"seasonType":"dvd","seasonTypes":[{"name":null,"type":"dvd"}]`: {Type: "dvd"},
 	} {
-		t.Run(name, func(t *testing.T) {
-			f := newFake().sonarr4(v4)
-			c := newClient(t, f)
-			cached(t, c, f)
-			f.on("GET /api/v3/series/9", ans(404, v4, body))
-			s, found, err := c.SeriesByID(t.Context(), 9)
-			if err != nil || found {
-				t.Fatalf("SeriesByID = (%+v, %v, %v), want absent", s, found, err)
-			}
-			assertFields(t, s, Series{})
-			wantRequests(t, f, "GET /api/v3/series/9")
-		})
+		c, s := start(t, five)
+		s.On("GET /api/v5/series/7", arrtest.OK(`{"id":7,`+text+`}`))
+		if got, _, err := c.SeriesByID(t.Context(), 7); err != nil || got.Order != want {
+			t.Errorf("%s: %+v, %v; want %+v", text, got.Order, err, want)
+		}
 	}
 }
 
-func TestHeaderless200IsRefused(t *testing.T) {
-	f := newFake().sonarr4(v4)
-	c := newClient(t, f)
-	cached(t, c, f)
-	f.on(v4Series, ans(200, "", v4SeriesList))
+// In DVD order the pilot "Serenity", aired in December, is S01E01, and "The Train
+// Job", aired first, is S01E02.
+func TestTheNumbersAreThoseOfTheOrder(t *testing.T) {
+	c, s := start(t, five)
+	s.On("GET /api/v5/episode?seriesId=5", arrtest.File(t, five.dir+"episodes-firefly.json"))
+	s.On("GET /api/v5/episodefile?seriesId=2", arrtest.File(t, five.dir+"episodefiles-firefly.json"))
+	episodes, err := c.Episodes(t.Context(), 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := c.EpisodeFiles(t.Context(), 2)
+	if err != nil || len(files) != 14 {
+		t.Fatalf("%d files, %v; want 14", len(files), err)
+	}
+	at := map[string]string{}
+	for _, e := range episodes {
+		at[fmt.Sprintf("S%02dE%02d", e.Season, e.Number)] = e.Title + " " + e.AirDate
+		if e.Absolute != 0 {
+			t.Errorf("%s has the absolute number %d", e.Title, e.Absolute)
+		}
+	}
+	for number, want := range map[string]string{
+		"S01E01": "Serenity 2002-12-20", "S01E02": "The Train Job 2002-09-20", "S01E14": "Objects in Space 2002-12-13", "S00E01": "Serenity 2005-09-03",
+	} {
+		if at[number] != want {
+			t.Errorf("%s = %q, want %q", number, at[number], want)
+		}
+	}
+}
+
+// TestSonarr5OverTheOldAPI: after an update Sonarr 5 goes on answering over /api/v3,
+// where the numbers of any order look like the aired ones. The first list tells.
+func TestSonarr5OverTheOldAPI(t *testing.T) {
+	c, s := start(t, four)
+	serve(t, s, five)
+	s.On("GET /api/v3/series", arrtest.File(t, five.dir+"series-firefly.json"))
+	s.On("GET /api/v5/series", arrtest.File(t, five.dir+"series-firefly.json"))
 	got, err := c.Series(t.Context())
-	wantUnsupported(t, err, arrapi.ReasonNoVersionHeader)
+	wantField(t, err, "/[]/seasonType")
 	if got != nil {
-		t.Errorf("Series decoded a header-less answer: %+v", got)
+		t.Errorf("Series = %+v beside its error", got)
 	}
-	wantRequests(t, f, v4Series)
+	if got, err := c.Series(t.Context()); err != nil || len(got) != 1 || got[0].Order.Official {
+		t.Errorf("the next call = %+v, %v; want the DVD order", got, err)
+	}
+	wantSent(t, s, "GET /api/v3/series", "GET /api/v5/system/status", "GET /api/v5/series")
 }
 
-func TestHeaderlessErrorsOneDetectionPerCall(t *testing.T) {
-	for name, tc := range map[string]struct {
-		code int
-		runs []int // detection runs per call; the first call starts cached
-		data []int // data requests per call
-	}{
-		"header-less 404s": {404, []int{0, 1, 1, 1}, []int{1, 1, 1, 1}},
-		"header-less 500s": {500, []int{1, 1, 1, 1}, []int{3, 3, 3, 3}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				f := newFake().sonarr4(v4)
-				c := newClient(t, f)
-				cached(t, c, f)
-				f.on(v4Series, ans(tc.code, "", ""))
-				for call := range tc.runs {
-					_, err := c.Series(t.Context())
-					wantStatus(t, err, tc.code)
-					if n := count(f, "GET /api"); n != tc.runs[call] {
-						t.Errorf("call %d made %d detections, want %d", call, n, tc.runs[call])
-					}
-					if n := count(f, v4Series); n != tc.data[call] {
-						t.Errorf("call %d sent %d data requests, want %d", call, n, tc.data[call])
-					}
-					f.clearLog()
-				}
-			})
-		})
+// TestEveryField reads answers with everything the servers write, beside what is
+// read here.
+func TestEveryField(t *testing.T) {
+	series := Series{
+		Title: "Example Show", OriginalLanguage: "Japanese", TitleSlug: "example-show", Folder: "/tv/example-show", Order: Order{Type: "official", Official: true},
+		AlternateTitles: []string{"Example Alt", "Second Alt"}, Tags: []int{3, 1},
+		IDs: ExternalIDs{IMDb: "tt0000004", TVDB: 900001, TMDB: 800003}, ID: 41, Year: 2011, FileCount: 12,
 	}
-}
-
-func TestHeaderlessFiveXXGoesFresh(t *testing.T) {
-	for name, tc := range map[string]struct {
-		answers  []step
-		attempts int
-		code     int // 0: success
-		data     int
-	}{
-		"502 then 200":                  {[]step{ans(502, "", ""), ans(200, v4, v4SeriesList)}, 3, 0, 2},
-		"502 then 502 under 2 attempts": {[]step{ans(502, "", "")}, 2, 502, 2},
-		"502, a headered 503, then 200": {[]step{ans(502, "", ""), ans(503, v4, ""), ans(200, v4, v4SeriesList)}, 3, 0, 3},
-	} {
-		t.Run(name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				f := newFake().sonarr4(v4)
-				c := newClient(t, f, WithMaxAttempts(tc.attempts))
-				cached(t, c, f)
-				f.on(v4Series, tc.answers...)
-				got, err := c.Series(t.Context())
-				if tc.code != 0 {
-					wantStatus(t, err, tc.code)
-				} else {
-					if err != nil {
-						t.Fatalf("Series: %v", err)
-					}
-					wantTitle(t, got, "Sonarr Four Show")
-				}
-				if n := count(f, "GET /api"); n != 1 {
-					t.Errorf("Series made %d detections, want 1", n)
-				}
-				if n := count(f, v4Series); n != tc.data {
-					t.Errorf("Series sent %d data requests, want %d", n, tc.data)
-				}
-			})
-		})
+	file := EpisodeFile{
+		MediaInfo:    &arrapi.MediaInfo{VideoCodec: "x265", AudioLanguages: []string{"jpn", "eng", "jpn"}},
+		Revision:     &arrapi.Revision{Version: 2, IsRepack: true},
+		RelativePath: "Season 01/Example Show - S01E02.mkv", Path: "/tv/example-show/Season 01/Example Show - S01E02.mkv",
+		SceneName: "Example.Show.S01E02.1080p.BluRay-GRP", ReleaseGroup: "GRP", ID: 55, Season: 1, Size: 7340032001,
 	}
-}
-
-func TestReadRetriesByTheStatusRule(t *testing.T) {
-	t.Run("408 then 200 is retried", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			f := newFake().sonarr4(v4)
-			c := newClient(t, f)
-			cached(t, c, f)
-			f.on(v4Series, ans(408, v4, ""), ans(200, v4, v4SeriesList))
-			got, err := c.Series(t.Context())
-			if err != nil {
-				t.Fatalf("Series: %v", err)
-			}
-			wantTitle(t, got, "Sonarr Four Show")
-			wantRequests(t, f, v4Series, v4Series)
-		})
-	})
-	t.Run("501 is returned at once", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			f := newFake().sonarr4(v4)
-			c := newClient(t, f)
-			cached(t, c, f)
-			f.on(v4Series, ans(501, v4, ""), ans(200, v4, v4SeriesList))
-			_, err := c.Series(t.Context())
-			wantStatus(t, err, 501)
-			wantRequests(t, f, v4Series)
-		})
+	episode := Episode{
+		File: &file, Title: "The Second One", AirDate: "2011-04-10", ID: 301, SeriesID: 41, Season: 1, Number: 2,
+		Absolute: 14, TVDBID: 700101, FileID: 55, HasFile: true,
+	}
+	both(t, func(t *testing.T, v version) {
+		c, s := start(t, v)
+		wantSeries, body, episodeBody := series, v4SeriesBody, v4EpisodeBody
+		if v == five {
+			body, episodeBody = v5SeriesBody, v5EpisodeBody
+			wantSeries.OriginalTitle, wantSeries.Language = "Rei no Shou", "English"
+			wantSeries.Order = Order{Type: "dvd", Name: "DVD Order"}
+			wantSeries.Translations = []Translation{{"Rei no Shou", "Japanese"}, {"Beispielserie", "German"}}
+			wantSeries.IDs.AniList = []int{15, 3004, 97001}
+		}
+		s.On("GET "+v.prefix+"/series/41", arrtest.OK(body))
+		s.On("GET "+v.prefix+"/episode?seriesId=41&"+v.files, arrtest.OK("["+episodeBody+"]"))
+		got, _, err := c.SeriesByID(t.Context(), 41)
+		if err != nil {
+			t.Fatal(err)
+		}
+		same(t, "the series", got, wantSeries)
+		episodes, err := c.EpisodesWithFiles(t.Context(), 41)
+		if err != nil {
+			t.Fatal(err)
+		}
+		same(t, "the episodes", episodes, []Episode{episode})
 	})
 }
 
-func TestInfoSendsOneProbeOverA408(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		f := newFake().sonarr4(v4)
-		f.on("GET /api", ans(408, "", ""), ans(200, v4, apiBody("v3")))
-		_, err := newClient(t, f).Info(t.Context())
-		wantStatus(t, err, 408)
-		wantRequests(t, f, "GET /api")
-	})
-}
-
-func TestFirstCallHeaderlessFiveXXRetriesOnItsDetection(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		f := newFake().sonarr4(v4)
-		c := newClient(t, f)
-		f.on(v4Series, ans(503, "", ""), ans(200, v4, v4SeriesList))
+// TestWhatIsMissingStaysEmpty: a series that lost its number at TheTVDB is still
+// there, with 0.
+func TestWhatIsMissingStaysEmpty(t *testing.T) {
+	both(t, func(t *testing.T, v version) {
+		c, s := start(t, v)
+		s.On("GET "+v.prefix+"/series", arrtest.OK(`[{"id":7,"title":"Bare","originalLanguage":null,"language":null,"originalTitle":null,
+			"seasonType":null,"seasonTypes":null,"translations":null,"alternateTitles":null,"tags":null,"aniListIds":null,
+			"statistics":null,"imdbId":null,"titleSlug":null,"tvdbId":0,"tmdbId":0,"year":0}]`))
+		s.On("GET "+v.prefix+"/episodefile?seriesId=7", arrtest.OK(`[{"id":3,"path":"/tv/x.mkv","quality":null,"mediaInfo":null,"sceneName":null},
+			{"id":4,"path":"/tv/y.mkv","quality":{"quality":{"id":1},"revision":null},"mediaInfo":{"videoCodec":null}}]`))
+		want := Series{Title: "Bare", ID: 7}
+		if v == four {
+			want.Order = Order{Type: "official", Official: true}
+		}
 		got, err := c.Series(t.Context())
 		if err != nil {
-			t.Fatalf("Series: %v", err)
+			t.Fatal(err)
 		}
-		wantTitle(t, got, "Sonarr Four Show")
-		wantRequests(t, f, join(detectV4, []string{v4Series, v4Series})...)
-		f.clearLog()
-		if _, err := c.Series(t.Context()); err != nil {
-			t.Fatalf("second Series: %v", err)
-		}
-		wantRequests(t, f, join(detectV4, []string{v4Series})...)
-	})
-}
-
-func TestSelfMarkRetryAfterReplacementNeverDecoded(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		f := newFake().sonarr4(v4)
-		c := newClient(t, f)
-		replace := func() {
-			f.sonarr5(v5)
-			f.on(v4Series, ans(500, "", ""), ans(200, v5, notAList))
-			f.on(v5Series, ans(200, v5, v5SeriesList))
-		}
-		f.on("GET /api/v3/system/status", then(replace, ans(200, v4, statusBody("Sonarr", v4))))
-		got, err := c.Series(t.Context())
-		wantChanged(t, err)
-		if got != nil {
-			t.Errorf("Series decoded %+v", got)
-		}
-		wantRequests(t, f, join(detectV4, []string{v4Series, v4Series})...)
-		f.clearLog()
-		got, err = c.Series(t.Context())
+		same(t, "Series", got, []Series{want})
+		files, err := c.EpisodeFiles(t.Context(), 7)
 		if err != nil {
-			t.Fatalf("next Series: %v", err)
+			t.Fatal(err)
 		}
-		wantTitle(t, got, "Sonarr Five Show")
-		wantRequests(t, f, join(detectV5, []string{v5Series})...)
+		same(t, "EpisodeFiles", files, []EpisodeFile{{ID: 3, Path: "/tv/x.mkv"}, {ID: 4, Path: "/tv/y.mkv", MediaInfo: &arrapi.MediaInfo{}}})
 	})
 }
 
-func TestPendingHeaderlessRedirectWindow(t *testing.T) {
-	f := newFake().sonarr4(v4)
-	c := newClient(t, f)
-	cached(t, c, f)
-	f.sonarr5(v5)
-	hold, release := releaser(t)
-	atHop := make(chan struct{})
-	f.on(v4Series, redirect("", "/hop/series"))
-	f.on("GET /hop/series", then(func() { close(atHop) }, held(hold, ans(200, v5, notAList))))
-	f.on("GET /api/v3/tag", ans(200, v5, notAList))
-	f.on("GET /api/v5/tag", ans(200, v5, `[{"id":3,"label":"five"}]`))
-	f.on(v5Series, ans(200, v5, v5SeriesList))
-	done := make(chan error, 1)
-	var series []Series
-	go func() {
-		var err error
-		series, err = c.Series(t.Context())
-		done <- err
-	}()
-	<-atHop
-	tags, err := c.Tags(t.Context())
-	if err != nil || len(tags) != 1 || tags[0].Label != "five" {
-		t.Fatalf("Tags = (%v, %v), want the /api/v5/tag answer", tags, err)
+// lists are the calls that read a list, and the row field each cannot do without.
+func lists(c *Client, ctx context.Context) map[string]struct {
+	read func() (int, error)
+	need string
+} {
+	type list = struct {
+		read func() (int, error)
+		need string
 	}
-	release()
-	if err := <-done; err != nil {
-		t.Fatalf("Series: %v", err)
+	return map[string]list{
+		"/series":                 {func() (int, error) { v, err := c.Series(ctx); return len(v), err }, "id"},
+		"/episode?seriesId=1":     {func() (int, error) { v, err := c.Episodes(ctx, 1); return len(v), err }, "id"},
+		"/episodefile?seriesId=1": {func() (int, error) { v, err := c.EpisodeFiles(ctx, 1); return len(v), err }, "id"},
+		"/history/since?date=1970-01-01T00:00:00Z": {func() (int, error) { v, err := c.HistorySince(ctx, time.Unix(0, 0)); return len(v), err }, "id"},
+		"/history/series?seriesId=1":               {func() (int, error) { v, err := c.HistoryForSeries(ctx, 1); return len(v), err }, "id"},
+		"/queue/details":                           {func() (int, error) { v, err := c.Queue(ctx); return len(v), err }, ""},
+		"/tag":                                     {func() (int, error) { v, err := c.Tags(ctx); return len(v), err }, "id"},
+		"/rootfolder":                              {func() (int, error) { v, err := c.RootFolders(ctx); return len(v), err }, "path"},
+		"/release?episodeId=1":                     {func() (int, error) { v, err := c.EpisodeReleases(ctx, 1); return len(v), err }, ""},
 	}
-	wantTitle(t, series, "Sonarr Five Show")
-	wantRequests(t, f, join([]string{v4Series, "GET /hop/series", "GET /api/v3/tag"}, detectV5,
-		[]string{"GET /api/v5/tag", v5Series})...)
 }
 
-func TestHeaderlessRedirectHopFailureDetectsNext(t *testing.T) {
-	setup := func(t *testing.T, opts ...Option) (*Client, *fake) {
-		f := newFake().sonarr4(v4)
-		c := newClient(t, f, opts...)
-		cached(t, c, f)
-		f.sonarr5(v5)
-		f.on(v4Series, redirect("", "/hop/series"))
-		f.on("GET /hop/series", dialFails)
-		f.on(v5Series, ans(200, v5, v5SeriesList))
-		return c, f
-	}
-	t.Run("the cached call moves", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			c, f := setup(t)
-			got, err := c.Series(t.Context())
-			if err != nil {
-				t.Fatalf("Series: %v", err)
+// TestNothingLooksLikeAnEmptyList: only an empty list is one.
+func TestNothingLooksLikeAnEmptyList(t *testing.T) {
+	both(t, func(t *testing.T, v version) {
+		c, s := start(t, v)
+		for route, l := range lists(c, t.Context()) {
+			s.On("GET "+v.prefix+route, arrtest.OK("[]"))
+			if n, err := l.read(); n != 0 || err != nil {
+				t.Errorf("%s, empty: %d, %v", route, n, err)
 			}
-			wantTitle(t, got, "Sonarr Five Show")
-			wantRequests(t, f, join([]string{v4Series, "GET /hop/series"}, detectV5, []string{v5Series})...)
-		})
-	})
-	t.Run("one attempt returns the transport error", func(t *testing.T) {
-		c, f := setup(t, WithMaxAttempts(1))
-		if _, err := c.Series(t.Context()); err == nil || errors.As(err, new(*arrapi.StatusError)) {
-			t.Fatalf("Series err = %v, want the hop's transport error", err)
+			answers := []string{`null`, `[null]`, `{}`, `""`, ``, `<html>`, `[`}
+			if l.need != "" {
+				answers = append(answers, `[{"title":"x"}]`)
+			}
+			for _, body := range answers {
+				s.On("GET "+v.prefix+route, arrtest.OK(body))
+				n, err := l.read()
+				if _, ok := errors.AsType[*rest.AnswerError](err); !ok || n != 0 {
+					t.Errorf("%s, %s: %d, %v; want a *rest.AnswerError", route, body, n, err)
+				}
+			}
+			if l.need != "" {
+				s.On("GET "+v.prefix+route, arrtest.OK(`[{"title":"x"}]`))
+				_, err := l.read()
+				wantField(t, err, "/[]/"+l.need)
+			}
 		}
-		f.clearLog()
-		if _, err := c.Series(t.Context()); err != nil {
-			t.Fatalf("next Series: %v", err)
-		}
-		wantRequests(t, f, join(detectV5, []string{v5Series})...)
 	})
 }
 
-func TestRedirectAnswerEndsDetection(t *testing.T) {
-	const upgraded = "5.0.0.1"
-	setup := func(t *testing.T) (*Client, *fake, string) {
-		f := newFake().sonarr4(v4)
-		srv := httptest.NewServer(f)
-		t.Cleanup(srv.Close)
-		c, err := New(srv.URL, testKey, WithBaseDelay(time.Millisecond), WithLogger(slog.New(slog.DiscardHandler)))
-		if err != nil {
-			t.Fatalf("New: %v", err)
-		}
-		t.Cleanup(c.Close)
-		cached(t, c, f)
-		f.sonarr5(upgraded)
-		f.on(v5Series, ans(200, upgraded, v5SeriesList))
-		return c, f, srv.URL
-	}
-	t.Run("another origin is refused and the next call detects", func(t *testing.T) {
-		c, f, _ := setup(t)
-		f.on(v4Series, redirect(upgraded, "http://other.invalid/api/v3/series"))
-		if _, err := c.Series(t.Context()); err == nil {
-			t.Fatal("Series followed a redirect to another origin")
-		}
-		wantRequests(t, f, v4Series)
-		f.clearLog()
-		if _, err := c.Series(t.Context()); err != nil {
-			t.Fatalf("next Series: %v", err)
-		}
-		wantRequests(t, f, join(detectV5, []string{v5Series})...)
-	})
-	for name, location := range map[string]string{
-		"a malformed Location": "http://[::1",
-		"a same-origin target": "/hop/series",
+// TestNullInAList would read as tag 0 or as an episode without a number.
+func TestNullInAList(t *testing.T) {
+	c, s := start(t, five)
+	for list, field := range map[string]string{
+		`"tags":[3,null]`: "/tags", `"aniListIds":[null]`: "/aniListIds", `"alternateTitles":[null]`: "/alternateTitles",
+		`"translations":[null]`: "/translations", `"seasonTypes":[null]`: "/seasonTypes",
 	} {
-		t.Run(name, func(t *testing.T) {
-			c, f, _ := setup(t)
-			f.on(v4Series, redirect(upgraded, location))
-			got, err := c.Series(t.Context())
-			if err != nil {
-				t.Fatalf("Series: %v", err)
-			}
-			wantTitle(t, got, "Sonarr Five Show")
-			wantRequests(t, f, join([]string{v4Series}, detectV5, []string{v5Series})...)
-		})
+		s.On("GET /api/v5/series/1", arrtest.OK(`{"id":1,`+list+`}`))
+		_, _, err := c.SeriesByID(t.Context(), 1)
+		wantField(t, err, field)
+	}
+	for body, field := range map[string]string{
+		`[{"id":1,"episodeFile":{"id":2}}]`:                             "/[]/episodeFile/path",
+		`[{"id":1,"episodeFile":{"path":"/x"}}]`:                        "/[]/episodeFile/id",
+		`[{"id":1,"seasonNumber":"secret"}]`:                            "/[]/seasonNumber",
+		`[{"id":1,"episodeFile":{"id":2,"path":"/x","size":"secret"}}]`: "/[]/episodeFile/size",
+	} {
+		s.On("GET /api/v5/episode?seriesId=1&"+five.files, arrtest.OK(body))
+		_, err := c.EpisodesWithFiles(t.Context(), 1)
+		wantField(t, err, field)
+		if err != nil && strings.Contains(err.Error(), "secret") {
+			t.Errorf("%v holds the answer", err)
+		}
 	}
 }
 
-// idleCounter counts CloseIdleConnections calls on the transport it wraps.
-type idleCounter struct {
-	http.RoundTripper
-	closed atomic.Int32
+func recordedHistory(v version) []HistoryRecord {
+	at := func(h int) time.Time { return time.Date(2001, 1, 1, h, 0, 0, 0, time.UTC) }
+	records := []HistoryRecord{
+		{Date: at(0), EventType: EventGrabbed, ID: 1, SeriesID: 3, EpisodeID: 104, DownloadID: "download-1", SourceTitle: "release-7", GUID: "guid-1", Indexer: "indexer-1", InfoURL: "infourl-1"},
+		{Date: at(1), EventType: EventDownloadImported, ID: 2, SeriesID: 3, EpisodeID: 104, DownloadID: "download-1", SourceTitle: "release-6"},
+		{Date: at(2), EventType: EventGrabbed, ID: 3, SeriesID: 3, EpisodeID: 104, DownloadID: "download-2", SourceTitle: "release-5", GUID: "guid-2", Indexer: "indexer-3", InfoURL: "infourl-2"},
+		{Date: at(3), EventType: EventFileDeleted, ID: 4, SeriesID: 3, EpisodeID: 104, SourceTitle: "release-2"},
+		{Date: at(3), EventType: EventDownloadImported, ID: 5, SeriesID: 3, EpisodeID: 104, DownloadID: "download-2", SourceTitle: "release-5"},
+		{Date: at(4), EventType: EventGrabbed, ID: 6, SeriesID: 4, EpisodeID: 103, DownloadID: "download-3", SourceTitle: "release-3", GUID: "guid-3", Indexer: "indexer-2", InfoURL: "infourl-3"},
+		{Date: at(5), EventType: EventDownloadImported, ID: 7, SeriesID: 4, EpisodeID: 103, DownloadID: "download-3", SourceTitle: "release-4"},
+	}
+	if v == four {
+		return append(records, HistoryRecord{Date: at(6), EventType: EventGrabbed, ID: 8, SeriesID: 2, EpisodeID: 105, DownloadID: "download-4", SourceTitle: "release-8", GUID: "guid-4", Indexer: "indexer-2", InfoURL: "infourl-4"})
+	}
+	return append(records, HistoryRecord{Date: at(7), EventType: EventFileRenamed, ID: 9, SeriesID: 7, EpisodeID: 123, SourceTitle: "release-1"})
 }
 
-func (i *idleCounter) CloseIdleConnections() { i.closed.Add(1) }
+func TestHistory(t *testing.T) {
+	since := time.Date(2001, 1, 1, 1, 0, 0, 999_000_000, time.FixedZone("", 3600)) // sent in UTC, to the second
+	both(t, func(t *testing.T, v version) {
+		c, s := start(t, v)
+		s.On("GET "+v.prefix+"/history/since?date=2001-01-01T00:00:00Z", arrtest.File(t, v.dir+"history-since.json"))
+		s.On("GET "+v.prefix+"/history/series?seriesId=3", arrtest.File(t, v.dir+"history-since.json"))
+		s.On("GET "+v.prefix+"/history/series?seriesId=9", arrtest.Answer{Status: 404, Body: `{"message":"NotFound"}`})
+		all, err := c.HistorySince(t.Context(), since)
+		if err != nil {
+			t.Fatal(err)
+		}
+		same(t, "HistorySince", all, recordedHistory(v))
+		of, err := c.HistoryForSeries(t.Context(), 3, EventFileDeleted, EventGrabbed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := slices.DeleteFunc(recordedHistory(v), func(r HistoryRecord) bool {
+			return r.EventType != EventFileDeleted && r.EventType != EventGrabbed
+		})
+		same(t, "HistoryForSeries of two events", of, want)
+		if got, err := c.HistoryForSeries(t.Context(), 9); got != nil || !isStatus(err, 404) {
+			t.Errorf("the history of no series = %v, %v; want a 404", got, err)
+		}
+	})
+}
 
-func TestCloseReleasesTheCallerTransportsIdleConnections(t *testing.T) {
-	tr := &idleCounter{RoundTripper: newFake().sonarr4(v4)}
-	c, err := New(fakeBase, testKey, WithHTTPClient(&http.Client{Transport: tr}))
+func isStatus(err error, code int) bool {
+	e, ok := errors.AsType[*httpclient.StatusError](err)
+	return ok && e.Code == code
+}
+
+func TestEvents(t *testing.T) {
+	c, s := start(t, five)
+	s.On("GET /api/v5/history/series?seriesId=1", arrtest.OK(`[{"id":1,"eventType":"somethingNew"},{"id":2,"eventType":9},{"id":3,"eventType":null},{"id":4},
+		{"id":5,"eventType":"Grabbed"},{"id":6,"eventType":"movieFileDeleted"},{"id":7,"eventType":"downloadFailed","data":{"message":"why","indexer":"A"}},
+		{"id":8,"eventType":"grabbed","data":null}]`))
+	all, err := c.HistoryForSeries(t.Context(), 1)
+	if err != nil || len(all) != 8 {
+		t.Fatalf("%d records, %v; an unknown event must not cost one", len(all), err)
+	}
+	for _, r := range all[:6] {
+		if r.EventType != 0 {
+			t.Errorf("record %d is %v, want one not known", r.ID, r.EventType)
+		}
+	}
+	if r := all[6]; r.EventType != EventDownloadFailed || r.Message != "why" || r.Indexer != "A" {
+		t.Errorf("the failed download = %+v", r)
+	}
+	if none, err := c.HistoryForSeries(t.Context(), 1, EventType(0)); err != nil || len(none) != 0 {
+		t.Errorf("EventType(0) = %v, %v; want nothing", none, err)
+	}
+	for e, want := range map[EventType]string{EventGrabbed: "grabbed", EventFolderImported: "seriesFolderImported", 0: "EventType(0)", 8: "EventType(8)", -1: "EventType(-1)"} {
+		if e.String() != want {
+			t.Errorf("%d = %q, want %q", int(e), e, want)
+		}
+	}
+}
+
+func TestRecordedTagsAndRootFolders(t *testing.T) {
+	both(t, func(t *testing.T, v version) {
+		c, s := start(t, v)
+		s.On("GET "+v.prefix+"/tag", arrtest.File(t, v.dir+"tags.json"))
+		s.On("GET "+v.prefix+"/rootfolder", arrtest.File(t, v.dir+"rootfolders.json"))
+		tags, err := c.Tags(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		same(t, "Tags", tags, []arrapi.Tag{{Label: "tag-1", ID: 1}, {Label: "tag-2", ID: 4}, {Label: "tag-3", ID: 2}, {Label: "tag-4", ID: 3}})
+		folders, err := c.RootFolders(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		same(t, "RootFolders", folders, []string{"/tv/root-2", "/tv/root-1"})
+	})
+}
+
+// TestQueue: Sonarr 4 writes one row per episode with episodeId and sizeleft, Sonarr 5
+// one per download with episodeIds and sizeLeft.
+func TestQueue(t *testing.T) {
+	const pack = `"title":"Code.Geass.S02","downloadId":"qbit_9","downloadClient":"qBittorrent","trackedDownloadState":"downloading","seriesId":41,"size":3e9,`
+	const blocked = `"title":"Code.Geass.S01E02","downloadId":"SAB_2","downloadClient":"SABnzbd","trackedDownloadState":"importBlocked","seriesId":41,"size":700000000.4,
+		"statusMessages":[{"title":"Code.Geass.S01E02.mkv","messages":["Not an upgrade","Sample"]}],`
+	const held, unknown = `"title":"Held","trackedDownloadState":null,"statusMessages":[],"seriesId":41,"size":-1,`, `"title":"Unknown","downloadId":"qbit_9","downloadClient":"other","trackedDownloadState":7,"seriesId":null,"size":1e20,`
+	bodies := map[version]string{
+		four: `[{` + pack + `"episodeId":421,"sizeleft":1e9},{` + blocked + `"episodeId":412,"sizeleft":0},{` + pack + `"episodeId":422,"sizeleft":1e9},
+			{` + pack + `"episodeId":422,"sizeleft":1e9},{` + held + `"episodeId":413},{` + held + `"episodeId":414},{` + unknown + `"episodeId":null}]`,
+		five: `[{` + pack + `"episodeIds":[421,422],"sizeLeft":1e9},{` + blocked + `"episodeIds":[412],"sizeLeft":0},{` + held + `"episodeIds":[413]},
+			{` + held + `"episodeIds":[414]},{` + unknown + `"episodeIds":[]}]`,
+	}
+	want := []QueueItem{
+		{Title: "Code.Geass.S02", DownloadID: "qbit_9", DownloadClient: "qBittorrent", State: arrapi.DownloadDownloading, EpisodeIDs: []int{421, 422}, SeriesID: 41, Size: 3e9, SizeLeft: 1e9},
+		{
+			Title: "Code.Geass.S01E02", DownloadID: "SAB_2", DownloadClient: "SABnzbd", State: arrapi.DownloadImportBlocked, EpisodeIDs: []int{412}, SeriesID: 41, Size: 7e8,
+			Messages: []arrapi.StatusMessage{{Title: "Code.Geass.S01E02.mkv", Messages: []string{"Not an upgrade", "Sample"}}},
+		},
+		{Title: "Held", EpisodeIDs: []int{413}, SeriesID: 41},
+		{Title: "Held", EpisodeIDs: []int{414}, SeriesID: 41},
+		{Title: "Unknown", DownloadID: "qbit_9", DownloadClient: "other", Size: 1<<63 - 1},
+	}
+	both(t, func(t *testing.T, v version) {
+		c, s := start(t, v)
+		s.On("GET "+v.prefix+"/queue/details", arrtest.OK(bodies[v]), arrtest.File(t, v.dir+"queue.json"))
+		got, err := c.Queue(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range got {
+			if len(got[i].EpisodeIDs) == 0 {
+				got[i].EpisodeIDs = nil
+			}
+		}
+		same(t, "Queue", got, want)
+		if got, err := c.Queue(t.Context()); err != nil || len(got) != 0 {
+			t.Errorf("the recorded queue = %v, %v; want none", got, err)
+		}
+	})
+}
+
+// TestReleases reads answers built from Sonarr's ReleaseResource, since a recorded
+// search would count at the indexers. A download link must appear nowhere.
+func TestReleases(t *testing.T) {
+	want := []Release{
+		{
+			GUID: "g-1", Indexer: "indexer-1", Title: "Code.Geass.S01.1080p.BluRay.x264-GRP", Quality: "Bluray-1080p", InfoHash: "hash-1", InfoURL: "info-1",
+			MappedEpisodes: []ReleaseEpisode{{ID: 411, SeasonNumber: 1, EpisodeNumber: 1, Absolute: 1}, {ID: 412, SeasonNumber: 1, EpisodeNumber: 2, Absolute: 2}},
+			Size:           1_001_000_000, IndexerID: 3, MappedSeriesID: 41, Approved: true,
+		},
+		{
+			GUID: "g-2", Indexer: "indexer-2", Title: "Code.Geass.S01E01.720p.HDTV.x264-OTHER", Quality: "HDTV-720p",
+			Rejections:     []string{"Quality not wanted in profile", "Not an upgrade for existing episode file(s)"},
+			MappedEpisodes: []ReleaseEpisode{{ID: 411, SeasonNumber: 1, EpisodeNumber: 1}},
+			Size:           1_002_000_000, IndexerID: 4, MappedSeriesID: 41, Rejected: true,
+		},
+		{
+			GUID: "g-3", Indexer: "indexer-1", Title: "Unknown.Show.S01E01.1080p.WEB-DL", Quality: "WEBDL-1080p", InfoHash: "hash-3",
+			Rejections: []string{"Waiting for better quality release"}, IndexerID: 3, TemporarilyRejected: true,
+		},
+	}
+	both(t, func(t *testing.T, v version) {
+		c, s := start(t, v)
+		season, episode := "GET "+v.prefix+"/release?seriesId=41&seasonNumber=0", "GET "+v.prefix+"/release?episodeId=7"
+		built := arrtest.File(t, "built/"+v.dir+"releases.json")
+		s.On(season, built)
+		s.On(episode, built, arrtest.Answer{Status: 500}, built)
+		if n := strings.Count(built.Body, "LINKSECRET"); n < 4 {
+			t.Fatalf("the answer has %d links", n)
+		}
+		for _, search := range []func() ([]Release, error){
+			func() ([]Release, error) { return c.SeasonReleases(t.Context(), 41, 0) },
+			func() ([]Release, error) { return c.EpisodeReleases(t.Context(), 7) },
+		} {
+			got, err := search()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := range got {
+				if len(got[i].Rejections) == 0 {
+					got[i].Rejections = nil
+				}
+			}
+			same(t, "the releases", got, want)
+			if b, err := json.Marshal(got); err != nil || strings.Contains(string(b), "LINKSECRET") {
+				t.Errorf("a download link in %s, %v", b, err)
+			}
+		}
+		s.Sent()
+		if _, err := c.EpisodeReleases(t.Context(), 7); !isStatus(err, 500) {
+			t.Errorf("err = %v, want the 500", err)
+		}
+		wantSent(t, s, v.asked(episode)...) // once: each search counts at the indexers
+	})
+}
+
+// Sonarr 5 may leave out what it read from the title and what it thinks of it.
+func TestReleaseOfSonarr5WithNullParts(t *testing.T) {
+	c, s := start(t, five)
+	s.On("GET /api/v5/release?episodeId=7", arrtest.OK(`[{"parsedInfo":null,"release":{"guid":"g-9","indexerId":2},"decision":null}]`))
+	got, err := c.EpisodeReleases(t.Context(), 7)
 	if err != nil {
-		t.Fatalf("New: %v", err)
+		t.Fatal(err)
 	}
-	c.Close()
-	c.Close()
-	if n := tr.closed.Load(); n != 2 {
-		t.Errorf("CloseIdleConnections ran %d times, want 2", n)
+	same(t, "the release", got, []Release{{GUID: "g-9", IndexerID: 2, Rejections: []string{}}})
+}
+
+func TestPosterRescanAndGrabGoToTheRightAPI(t *testing.T) {
+	both(t, func(t *testing.T, v version) {
+		c, s := start(t, v)
+		s.On("GET "+v.prefix+"/mediacover/41/poster.jpg", arrtest.OK("\xff\xd8\xff"))
+		s.On("POST "+v.prefix+"/command", arrtest.Answer{Status: 201, Body: `{"id":1}`})
+		s.On("POST "+v.prefix+"/release", arrtest.OK(`{"guid":"g-1","indexerId":3}`))
+		if got, found, err := c.Poster(t.Context(), 41); err != nil || !found || got.ContentType != "image/jpeg" {
+			t.Errorf("Poster = %+v, %t, %v", got, found, err)
+		}
+		if err := c.RescanSeries(t.Context(), 41); err != nil {
+			t.Error(err)
+		}
+		if err := c.Grab(t.Context(), "g-1", 3); err != nil {
+			t.Error(err)
+		}
+		want := []string{"GET " + v.prefix + "/mediacover/41/poster.jpg", "POST " + v.prefix + "/command"}
+		wantSent(t, s, append(want, v.asked("POST "+v.prefix+"/release")...)...)
+	})
+}
+
+// TestBadArgumentsAreNotSent: 0 is what an app has that does not know the id, and
+// Sonarr answers some of these with everything or nothing.
+func TestBadArgumentsAreNotSent(t *testing.T) {
+	s := arrtest.New(t)
+	c := client(t, s.URL)
+	ctx := t.Context()
+	for name, call := range map[string]func() error{
+		"SeriesByID":           func() error { _, _, err := c.SeriesByID(ctx, 0); return err },
+		"Episodes":             func() error { _, err := c.Episodes(ctx, 0); return err },
+		"EpisodesWithFiles":    func() error { _, err := c.EpisodesWithFiles(ctx, -1); return err },
+		"EpisodeFiles":         func() error { _, err := c.EpisodeFiles(ctx, 0); return err },
+		"HistoryForSeries":     func() error { _, err := c.HistoryForSeries(ctx, 0); return err },
+		"Poster":               func() error { _, _, err := c.Poster(ctx, 0); return err },
+		"RescanSeries":         func() error { return c.RescanSeries(ctx, 0) },
+		"SeasonReleases":       func() error { _, err := c.SeasonReleases(ctx, 0, 1); return err },
+		"SeasonReleases of -1": func() error { _, err := c.SeasonReleases(ctx, 1, -1); return err },
+		"EpisodeReleases":      func() error { _, err := c.EpisodeReleases(ctx, 0); return err },
+		"Grab":                 func() error { return c.Grab(ctx, "", 1) },
+	} {
+		if err := call(); !errors.Is(err, arrapi.ErrArgument) {
+			t.Errorf("%s: %v, want ErrArgument", name, err)
+		}
+	}
+	wantSent(t, s)
+}
+
+func TestNew(t *testing.T) {
+	for address, want := range map[string]bool{"http://192.0.2.10:8989": true, "https://192.0.2.10:8989": false, "http://sonarr:8989/sonarr": false} {
+		if got := client(t, address).Unencrypted(); got != want {
+			t.Errorf("%s: %t, want %t", address, got, want)
+		}
+	}
+	if c, err := New("sonarr:8989", masked.NewSecret("k"), http.DefaultClient); c != nil || !errors.Is(err, rest.ErrAddress) {
+		t.Errorf("New = %v, %v; want ErrAddress", c, err)
+	}
+	c := client(t, "http://sonarr:8989")
+	if text := fmt.Sprintf("%v %+v %#v", c, c, *c); strings.Contains(text, "test-key") {
+		t.Errorf("a printed Client shows the key: %s", text)
+	}
+	if got := (&Series{TitleSlug: "the-show"}).WebURL("https://s.example/sonarr/"); got != "https://s.example/sonarr/series/the-show" {
+		t.Errorf("WebURL = %q", got)
 	}
 }
 
-func TestDetectJudgesTheStatusInOrder(t *testing.T) {
-	for name, tc := range map[string]struct {
-		status step
-		want   arrapi.UnsupportedReason
-	}{
-		"another application naming no version": {ans(200, v4, `{"appName":"Radarr"}`), arrapi.ReasonNotAPI},
-		"another application with no header":    {ans(200, "", statusBody("Radarr", v4)), arrapi.ReasonWrongApp},
-		"Sonarr with no header":                 {ans(200, "", statusBody("Sonarr", v4)), arrapi.ReasonNoVersionHeader},
-		"Sonarr with a repeated header": {func(w http.ResponseWriter, _ *http.Request) error {
-			w.Header()["X-Application-Version"] = []string{v4, v4}
-			_, err := io.WriteString(w, statusBody("Sonarr", v4))
-			return err
-		}, arrapi.ReasonNoVersionHeader},
-	} {
-		for _, hidden := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s, API root hidden %v", name, hidden), func(t *testing.T) {
-				f := newFake().sonarr4(v4)
-				if hidden {
-					f.on("GET /api", ans(404, v4, ""))
-				}
-				f.on("GET /api/v3/system/status", tc.status)
-				_, err := newClient(t, f).Info(t.Context())
-				wantUnsupported(t, err, tc.want)
-			})
-		}
-	}
+// TestAnswersForAnotherSeries: a path of the wrong series would put a subtitle beside
+// the wrong video.
+func TestAnswersForAnotherSeries(t *testing.T) {
+	both(t, func(t *testing.T, v version) {
+		c, s := start(t, v)
+		s.On("GET "+v.prefix+"/episode?seriesId=41", arrtest.OK(`[{"id":1,"seriesId":42}]`))
+		_, err := c.Episodes(t.Context(), 41)
+		wantField(t, err, "/[]/seriesId")
+		s.On("GET "+v.prefix+"/episode?seriesId=41&"+v.files, arrtest.OK(`[{"id":1,"seriesId":41,"episodeFileId":5,"episodeFile":{"id":6,"path":"/tv/x.mkv"}}]`))
+		_, err = c.EpisodesWithFiles(t.Context(), 41)
+		wantField(t, err, "/[]/episodeFile/id")
+	})
+}
+
+// TestAVersionThatDoesNotFitItsAPI: a proxy that changes the path.
+func TestAVersionThatDoesNotFitItsAPI(t *testing.T) {
+	s := arrtest.New(t)
+	s.On("GET /api/v5/system/status", arrtest.OK(`{"appName":"Sonarr","version":"4.0.20.3014"}`))
+	_, err := client(t, s.URL).Info(t.Context())
+	wantField(t, err, "/version")
 }
