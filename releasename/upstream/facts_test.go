@@ -163,6 +163,13 @@ func TestReadFacts(t *testing.T) {
 		{"[Grp] Show - 01 [BD-Remux]", both, facts{Source: bluRay, Remux: true}},
 		{"[Grp] Show - 01 [BDRemux FLAC]", both, facts{Source: bluRay, Remux: true}},
 		{"[FFF-Remux] Show - 17 [Dual-Audio]", both, facts{}},
+		{"[FFF-UHD-Remux] Show - 17 [Dual-Audio]", both, facts{Resolution: releasename.R2160p}},
+		{"[WEB] Episode 04", both, facts{Source: webDL}},
+		{"映画JPBD部.東京Remux編.2024", both, facts{}},
+		{"Movie 1280x800", both, facts{}},
+		{"Show - 01 [ID-A1920x816B]", both, facts{}},
+		{"Movie 4096x1716", both, facts{Resolution: releasename.R2160p}},
+		{"Movie 2048x858", both, facts{Resolution: releasename.R1080p}},
 	} {
 		for _, k := range c.kinds {
 			if got := factsOf(Parse(c.name, k)); got != c.want {

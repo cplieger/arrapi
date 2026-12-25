@@ -10,6 +10,7 @@
 package upstream
 
 import (
+	"cmp"
 	"slices"
 	"strconv"
 	"strings"
@@ -45,9 +46,10 @@ func Parse(name string, k releasename.Kind) releasename.Parsed {
 	// group lists spell underscores (Koten_Gars).
 	spaced, kept := trimSpace(strings.ReplaceAll(name, "_", " "))
 	group, at := t.group(name)
+	ungrouped := mask(spaced, at.in(kept))
 	p := releasename.Parsed{
-		Source: t.source(spaced), Group: group, Resolution: t.resolution(spaced),
-		Revision: t.revision(spaced, name), Codec: t.codec(spaced), Remux: t.remux.MatchString(spaced) || ownRemux.MatchString(mask(spaced, at.in(kept))),
+		Source: cmp.Or(t.source(spaced), ownSource(ungrouped)), Group: group, Resolution: t.resolution(spaced),
+		Revision: t.revision(spaced, name), Codec: t.codec(spaced), Remux: t.remux.MatchString(spaced) || ownRemux.MatchString(ungrouped),
 	}
 	for _, e := range tables().editions(spaced, at.in(kept)) {
 		p.Cut |= table.CutOf(e)
@@ -312,7 +314,7 @@ func (t *kindTables) source(s string) releasename.Source {
 	if m := t.sourceOther.Find(s, 0); m != nil {
 		return groupSource(m, t.otherAt)
 	}
-	return ownSource(s)
+	return releasename.SourceUnknown
 }
 
 func (t *kindTables) animeWeb(s string) bool {

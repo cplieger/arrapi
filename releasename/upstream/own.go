@@ -7,23 +7,23 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/cplieger/arrapi/v4/releasename"
 )
 
 // This file holds the readings that are arrapi's own: spellings names use and
-// neither Sonarr nor Radarr reads. Each is asked only after upstream's.
+// neither Sonarr nor Radarr reads. Each is asked only after upstream's, and the
+// source and the remux token not in the group, whose name can hold the word
+// (DHD-Remux).
 
 var (
 	// ownDisc is a disc with its region or country glued on (R2DVD, JPBD).
-	ownDisc = regexp.MustCompile(`(?i)(?:^|[^0-9a-z])(?:R[1-6]J?|JPN?|USA?|UK|EU|ITA?|FR|GER?|KR|HK|TW|AU)(?:(DVD(?:Rip)?)|(BDRip)|(BD))(?:$|[^0-9a-z])`)
+	ownDisc = regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}])(?:R[1-6]J?|JPN?|USA?|UK|EU|ITA?|FR|GER?|KR|HK|TW|AU)(?:(DVD(?:Rip)?)|(BDRip)|(BD))(?:$|[^\p{L}\p{N}])`)
 	// ownWeb is a bare WEB between a height and a closing bracket.
 	ownWeb = regexp.MustCompile(`(?i)(?:720|1080|2160)p[-. ]WEB[)\]]`)
-	// ownRemux is a remux token after any mark (BD-Remux, [BDRemux). It is not
-	// read in the group, whose name can hold the word (DHD-Remux).
-	ownRemux = regexp.MustCompile(`(?i)(?:^|[^0-9a-z])(?:(BD|UHD)[-. ]?)?Remux(?:$|[^0-9a-z])`)
+	// ownRemux is a remux token after any mark (BD-Remux, [BDRemux).
+	ownRemux = regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}])(?:(BD|UHD)[-. ]?)?Remux(?:$|[^\p{L}\p{N}])`)
 	// webTitle is what follows a "[Web " that opens a title and names no source.
 	webTitle  = regexp.MustCompile(`(?i)^(?:Episode|Preview|Special|Series|Comic|Extra)`)
 	frameSize = regexp.MustCompile(`(\d{3,4})[xX×](\d{3,4})`)
@@ -57,7 +57,7 @@ func frameHeight(s string) releasename.Resolution {
 	for _, m := range frameSize.FindAllStringSubmatchIndex(s, -1) {
 		before, _ := utf8.DecodeLastRuneInString(s[:m[0]])
 		after, _ := utf8.DecodeRuneInString(strings.TrimPrefix(strings.ToLower(s[m[1]:min(m[1]+8, len(s))]), "p"))
-		if unicode.IsDigit(before) || unicode.IsDigit(after) {
+		if alnum(before) || alnum(after) {
 			continue
 		}
 		width, _ := strconv.Atoi(s[m[2]:m[3]])
@@ -75,7 +75,8 @@ func frameHeight(s string) releasename.Resolution {
 }
 
 // fullHeight is the larger of what the two sides stand for, since a frame is
-// cut on one side and rounded a little on the other.
+// cut on one side and rounded a little on the other. A width stands for no
+// height the frame already passes: 1280x800 is no 720p.
 func fullHeight(width, height int) releasename.Resolution {
 	var h releasename.Resolution
 	for _, f := range []struct {
@@ -88,11 +89,11 @@ func fullHeight(width, height int) releasename.Resolution {
 		{h: releasename.R576p, fromHeight: 576, toHeight: 576},
 		{h: releasename.R720p, fromW: 1240, width: 1280, fromHeight: 700, toHeight: 720},
 		{h: releasename.R960p, fromHeight: 960, toHeight: 960},
-		{h: releasename.R1080p, fromW: 1840, width: 1920, fromHeight: 1020, toHeight: 1088},
+		{h: releasename.R1080p, fromW: 1840, width: 2048, fromHeight: 1020, toHeight: 1088},
 		{h: releasename.R1440p, fromW: 2480, width: 2560, fromHeight: 1400, toHeight: 1440},
-		{h: releasename.R2160p, fromW: 3700, width: 3840, fromHeight: 2060, toHeight: 2160},
+		{h: releasename.R2160p, fromW: 3700, width: 4096, fromHeight: 2060, toHeight: 2160},
 	} {
-		if height >= f.fromHeight && height <= f.toHeight || f.width != 0 && width >= f.fromW && width <= f.width {
+		if height >= f.fromHeight && height <= f.toHeight || width >= f.fromW && width <= f.width && height <= int(f.h) {
 			h = f.h
 		}
 	}
@@ -101,4 +102,6 @@ func fullHeight(width, height int) releasename.Resolution {
 
 // opensTitle reports a match of the anime WEB pattern, ending at end, that
 // opens a title ("[Web Episode Preview 04]").
-func opensTitle(s string, end int) bool { return webTitle.MatchString(strings.TrimLeft(s[end:], " .")) }
+func opensTitle(s string, end int) bool {
+	return s[end-1] != ']' && webTitle.MatchString(strings.TrimLeft(s[end:], " ."))
+}
