@@ -1,9 +1,6 @@
-// Package arrapi holds what its packages sonarr and radarr share: which server
-// answered ([Info]), tags, file facts and the errors of their own. The clients are
-// in those packages. They read Sonarr 4 over its API v3, Sonarr 5 over its API v5
-// and Radarr over its API v3.
-//
-// The requests go through github.com/cplieger/go/outbound/rest, so its errors are
-// this module's too. None shows the API key, the address, an argument or anything of
-// an answer.
+// Package arrapi holds the vocabulary the sonarr and radarr packages share: the API
+// generation type, the error types every call can return, tags, languages, revisions
+// and media info. The clients live in those packages and read three server
+// shapes: Sonarr v4 (API v3), Sonarr v5 (API v5) and Radarr (API v3). A Sonarr 5
+// reachable only over /api/v3 is refused with an *UnsupportedAPIError, never read.
 package arrapi

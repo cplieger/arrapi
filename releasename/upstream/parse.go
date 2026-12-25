@@ -10,7 +10,6 @@
 package upstream
 
 import (
-	"cmp"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,8 +27,8 @@ import (
 // Kind reads as nothing. It reads at most releasename.MaxNameLen bytes of the
 // name as given: a caller holding a path passes its base name. The source is a
 // raw HD token's, else the source pattern's last label, else, in order, BluRay
-// for a BD or UHD remux, the anime patterns, a "bluray" resolution token, the
-// other source pattern's first label and the spellings of own.go.
+// for a BD or UHD remux, the anime patterns, a "bluray" resolution token and
+// the other source pattern's first label.
 func Parse(name string, k releasename.Kind) releasename.Parsed {
 	var t *kindTables
 	switch k {
@@ -46,10 +45,9 @@ func Parse(name string, k releasename.Kind) releasename.Parsed {
 	// group lists spell underscores (Koten_Gars).
 	spaced, kept := trimSpace(strings.ReplaceAll(name, "_", " "))
 	group, at := t.group(name)
-	ungrouped := mask(spaced, at.in(kept))
 	p := releasename.Parsed{
-		Source: cmp.Or(t.source(spaced), ownSource(ungrouped)), Group: group, Resolution: t.resolution(spaced),
-		Revision: t.revision(spaced, name), Codec: t.codec(spaced), Remux: t.remux.MatchString(spaced) || ownRemux.MatchString(ungrouped),
+		Source: t.source(spaced), Group: group, Resolution: t.resolution(spaced),
+		Revision: t.revision(spaced, name), Codec: t.codec(spaced), Remux: t.remux.MatchString(spaced),
 	}
 	for _, e := range tables().editions(spaced, at.in(kept)) {
 		p.Cut |= table.CutOf(e)
@@ -259,7 +257,17 @@ func compileFormat(f *table.Format) format {
 // reads them all, since a presentation word (IMAX, Remastered) can come
 // before a cut label.
 func (t *parseTables) editions(s string, skip byteRange) []string {
-	s = mask(s, skip)
+	if skip.lo < skip.hi {
+		b := []byte(s)
+		for i := skip.lo; i < skip.hi; {
+			r, n := utf8.DecodeRune(b[i:])
+			for j := i; j < i+n && netregex.IsWordChar(r); j++ {
+				b[j] = '_'
+			}
+			i += n
+		}
+		s = string(b)
+	}
 	_, w := utf8.DecodeRuneInString(s)
 	all := t.edition.FindAll(s, w)
 	out := make([]string, 0, len(all))
@@ -268,19 +276,6 @@ func (t *parseTables) editions(s string, skip byteRange) []string {
 		out = append(out, strings.ReplaceAll(e, ".", " "))
 	}
 	return out
-}
-
-// mask is s with each word character of skip written as '_'.
-func mask(s string, skip byteRange) string {
-	b := []byte(s)
-	for i := skip.lo; i < skip.hi; {
-		r, n := utf8.DecodeRune(b[i:])
-		for j := i; j < i+n && netregex.IsWordChar(r); j++ {
-			b[j] = '_'
-		}
-		i += n
-	}
-	return string(b)
 }
 
 // source is upstream's ParseQualityName reduced to the source a name states:
@@ -302,7 +297,7 @@ func (t *kindTables) source(s string) releasename.Source {
 		return releasename.BluRay
 	case t.animeBluray.MatchString(s):
 		return releasename.BluRay
-	case t.animeWeb(s):
+	case t.animeWebDL.MatchString(s):
 		return releasename.WebDL
 	}
 	lower := strings.ToLower(s)
@@ -315,10 +310,6 @@ func (t *kindTables) source(s string) releasename.Source {
 		return groupSource(m, t.otherAt)
 	}
 	return releasename.SourceUnknown
-}
-
-func (t *kindTables) animeWeb(s string) bool {
-	return slices.ContainsFunc(t.animeWebDL.FindAll(s, 0), func(m []int) bool { return !opensTitle(s, m[1]) })
 }
 
 // groupSource is the Source of the first group of m that took part and
@@ -507,10 +498,7 @@ func (t *kindTables) resolution(s string) releasename.Resolution {
 	if t.heightAlt.MatchString(s) {
 		return releasename.R2160p
 	}
-	if h := t.spelledHeight(s); h != 0 {
-		return h
-	}
-	return frameHeight(s)
+	return t.spelledHeight(s)
 }
 
 func (t *kindTables) patternHeight(s string) releasename.Resolution {

@@ -17,6 +17,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/cplieger/forgeapi/v3"
 )
 
 // refreshModule is f's checkout root, generated at the recorded commits,
@@ -93,7 +95,7 @@ func (m *refreshModule) refreshInto(t *testing.T, out, token string) error {
 	t.Helper()
 	srv := m.f.serve(t)
 	r := refreshRun{
-		root: m.root, out: out, up: newUpstream(srv.URL+"/raw", m.f.github(t).client(token)),
+		root: m.root, out: out, up: newUpstream(srv.URL+"/raw", clientOn(t, m.f.github(t), token)),
 		golden: func(ctx context.Context, module string) error {
 			m.modules = append(m.modules, module)
 			switch {
@@ -427,7 +429,7 @@ func TestRefreshRefuses(t *testing.T) {
 			m.f.atHead[trashRepo+"/"+licensePath] = otherLicense
 		}, "license/trash-guides: LICENSE at " + fixtureHead + " has sha256 " + otherSHA256 + ", not the manifest's " + licenseSHA256},
 		{"a head that is not a 40-hex commit", func(m *refreshModule) { m.f.heads[trashRepo] = strings.Repeat("4", 64) }, "is not a 40-hex commit"},
-		{"a branch the upstream lacks", func(m *refreshModule) { m.f.heads[trashRepo] = "" }, trashRepo + " master head: fetch "},
+		{"a branch the upstream lacks", func(m *refreshModule) { m.f.heads[trashRepo] = "" }, trashRepo + " master head: not found"},
 		{"labels that cannot be recorded", func(m *refreshModule) { m.goldenErr = errors.New("exit status 1") }, "re-record " + labelsFile + ": exit status 1"},
 		{"a golden run that records no labels", func(m *refreshModule) { m.noGolden = true }, "re-record " + labelsFile + ": the golden run wrote none"},
 	} {
@@ -456,10 +458,10 @@ func TestRefreshTokenReachesTheAPIOnly(t *testing.T) {
 	if _, err := m.refresh(t, "s3cret"); err != nil {
 		t.Fatal(err)
 	}
-	sent := m.f.hub.sent()
-	for i, h := range sent {
-		if h != "Bearer s3cret" {
-			t.Errorf("API request %d with Authorization %q", i, h)
+	sent := m.f.forge.Requests()
+	for _, r := range sent {
+		if !r.Authorized {
+			t.Errorf("API request %s without Authorization", r.Route)
 		}
 	}
 	m.f.mu.Lock()
@@ -475,9 +477,9 @@ func TestRefreshTokenReachesTheAPIOnly(t *testing.T) {
 	}
 }
 
-// TestRunReadsGitHubWithTheRunsToken: refresh opens its client with
+// TestRunOpensTheForgeWithTheRunsToken: refresh opens its client with
 // GITHUB_TOKEN, and generate an anonymous one whatever the environment holds.
-func TestRunReadsGitHubWithTheRunsToken(t *testing.T) {
+func TestRunOpensTheForgeWithTheRunsToken(t *testing.T) {
 	t.Setenv("GITHUB_TOKEN", "s3cret")
 	dir := t.TempDir()
 	for _, c := range []struct {
@@ -489,12 +491,12 @@ func TestRunReadsGitHubWithTheRunsToken(t *testing.T) {
 	} {
 		t.Run(c.args[0], func(t *testing.T) {
 			var got []string
-			open := func(token string) *gitHub {
+			open := func(_ context.Context, token string) (*forgeapi.Client, error) {
 				got = append(got, token)
-				return newGitHub("http://api.invalid", token)
+				return nil, errors.New("no forge")
 			}
 			var stderr bytes.Buffer
-			if code := run(t.Context(), c.args, open, &bytes.Buffer{}, &stderr); code != 1 || !strings.Contains(stderr.String(), path.Base(manifestFile)) {
+			if code := run(t.Context(), c.args, open, &bytes.Buffer{}, &stderr); code != 1 || !strings.Contains(stderr.String(), ": no forge") {
 				t.Errorf("exit %d, stderr %q", code, stderr.String())
 			}
 			if !slices.Equal(got, []string{c.token}) {
@@ -690,9 +692,9 @@ func TestRunUsage(t *testing.T) {
 	} {
 		t.Run(strings.ReplaceAll(strings.Join(args, " "), dir, "dir"), func(t *testing.T) {
 			var stderr bytes.Buffer
-			open := func(token string) *gitHub {
-				t.Error("a usage error opened a GitHub client")
-				return newGitHub("http://api.invalid", token)
+			open := func(context.Context, string) (*forgeapi.Client, error) {
+				t.Error("a usage error opened a forge client")
+				return nil, errors.New("opened")
 			}
 			if code := run(t.Context(), args, open, &bytes.Buffer{}, &stderr); code != 2 || !strings.Contains(stderr.String(), "usage:") {
 				t.Errorf("exit %d, stderr %q", code, stderr.String())

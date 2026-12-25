@@ -19,7 +19,7 @@ import (
 	"time"
 )
 
-func runRefresh(ctx context.Context, args []string, open openGitHub, stdout, stderr io.Writer) int {
+func runRefresh(ctx context.Context, args []string, open openForge, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("refresh", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	out := flags.String("out", "", "write the proposal to this directory, which must not exist")
@@ -32,8 +32,13 @@ func runRefresh(ctx context.Context, args []string, open openGitHub, stdout, std
 		fmt.Fprintln(stderr, usage)
 		return 2
 	}
-	r := refreshRun{root: *root, out: *out, up: newUpstream(*raw, open(os.Getenv("GITHUB_TOKEN"))), golden: recordLabels, today: utcDate}
-	if err := r.run(ctx, stdout); err != nil {
+	forge, err := open(ctx, os.Getenv("GITHUB_TOKEN"))
+	if err == nil {
+		defer forge.Close()
+		r := refreshRun{root: *root, out: *out, up: newUpstream(*raw, forge), golden: recordLabels, today: utcDate}
+		err = r.run(ctx, stdout)
+	}
+	if err != nil {
 		fmt.Fprintln(stderr, "release-patterns refresh:", err)
 		return 1
 	}
@@ -66,6 +71,10 @@ func (r *refreshRun) run(ctx context.Context, log io.Writer) error {
 	if err != nil {
 		return err
 	}
+	sets, err := readSets(r.root, m)
+	if err != nil {
+		return err
+	}
 	from, date, err := readRecorded(rootPath(r.root, generated), m)
 	if err != nil {
 		return err
@@ -89,7 +98,11 @@ func (r *refreshRun) run(ctx context.Context, log io.Writer) error {
 	if err != nil {
 		return err
 	}
-	notices, err := w.notices(ctx)
+	setN, err := setNotices(ctx, r.up, r.root, sets)
+	if err != nil {
+		return err
+	}
+	notices, err := w.notices(ctx, setN)
 	if err != nil {
 		return err
 	}
@@ -266,7 +279,7 @@ func compare(root string, regenerated []namedFile) ([]changedFile, error) {
 func propose(m *manifest, from, to map[string]string, share string, changed []changedFile, notices []notice) *proposal {
 	p := &proposal{notices: notices}
 	moved := slices.ContainsFunc(changed, func(f changedFile) bool { return f.moved })
-	if len(changed) == 0 || !moved && len(notices) == 0 {
+	if len(changed) == 0 || !moved && !slices.ContainsFunc(notices, func(n notice) bool { return !n.regenerate }) {
 		return p
 	}
 	for _, f := range changed {
@@ -305,11 +318,23 @@ func prBody(m *manifest, from, to map[string]string, share string, changed []nam
 		names[i] = "`" + path.Base(f.name) + "`"
 	}
 	fmt.Fprintf(&b, "\nChanged: %s. %s.\n", strings.Join(names, ", "), strings.TrimPrefix(share, "release-patterns: "))
-	switch n := len(notices); {
-	case n == 1:
+	sets := 0
+	for i := range notices {
+		if notices[i].regenerate {
+			sets++
+		}
+	}
+	switch retired := len(notices) - sets; {
+	case retired == 1:
 		b.WriteString("\n1 notice lists an upstream change outside the import, as a `community-data` issue. Merging records the commits above, which closes that issue, so review it first.\n")
-	case n > 1:
-		fmt.Fprintf(&b, "\n%d notices list upstream changes outside the import, one `community-data` issue each. Merging records the commits above, which closes those issues, so review them first.\n", n)
+	case retired > 1:
+		fmt.Fprintf(&b, "\n%d notices list upstream changes outside the import, one `community-data` issue each. Merging records the commits above, which closes those issues, so review them first.\n", retired)
+	}
+	switch {
+	case sets == 1:
+		b.WriteString("\n1 notice names an episode set to update. Merging this does not close it: updating the set does.\n")
+	case sets > 1:
+		fmt.Fprintf(&b, "\n%d notices name episode sets to update. Merging this does not close them: updating the sets does.\n", sets)
 	}
 	return b.String()
 }

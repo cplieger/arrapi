@@ -1,12 +1,25 @@
 # Third-party notices
 
-The module is licensed Apache-2.0, except `releasename/upstream`, which is licensed GPL-3.0-or-later and holds code copied from Sonarr and Radarr and ported from them, and TRaSH-Guides' custom formats under the MIT License (see [releasename/upstream/LICENSE](releasename/upstream/LICENSE)), and `releasename/internal/netregex/exec.go`, which also carries Go's BSD-3-Clause licence. The sections below are the ones in [releasename/upstream/THIRD_PARTY_NOTICES.md](releasename/upstream/THIRD_PARTY_NOTICES.md), then the ones in [releasename/internal/netregex/THIRD_PARTY_NOTICES.md](releasename/internal/netregex/THIRD_PARTY_NOTICES.md).
+The module is licensed Apache-2.0, except `releasename/upstream`, which is licensed GPL-3.0-or-later and holds code copied from Sonarr and Radarr and ported from them, TRaSH-Guides' custom formats and Diacritical.Net's character map under the MIT License (see [releasename/upstream/LICENSE](releasename/upstream/LICENSE)), and `releasename/internal/netregex/exec.go`, which also carries Go's BSD-3-Clause licence. The sections below are the ones in [releasename/upstream/THIRD_PARTY_NOTICES.md](releasename/upstream/THIRD_PARTY_NOTICES.md), then the ones in [releasename/internal/netregex/THIRD_PARTY_NOTICES.md](releasename/internal/netregex/THIRD_PARTY_NOTICES.md).
 
 ## Sonarr
 
-<https://github.com/Sonarr/Sonarr>, licensed under the GNU General Public License version 3 (Sonarr's `LICENSE.md`). Code included, in `releasename/upstream`, copied or ported to Go and modified by cplieger in 2026:
+<https://github.com/Sonarr/Sonarr>, licensed under the GNU General Public License version 3 (Sonarr's `LICENSE.md`). Code included, in `releasename/upstream/episode`, copied or ported to Go and modified by cplieger on 17 and 18 Dec 2026, at two Sonarr commits: cab419ade8ac7fcab5bf80394ee492abd35d5f5a (v4.0.20.3014, the v4 set) and 5c6c271fdabaf3f6dda17511672f1f2ad7596ec5 (5.0.0.3119, the v5 set):
 
-- `patterns_gen.go`: the source, resolution, codec, version, proper, repack, real, remux and raw HD regexes of `src/NzbDrone.Core/Parser/QualityParser.cs`, the release-group regexes of `src/NzbDrone.Core/Parser/ReleaseGroupParser.cs`, the `WebsitePrefixRegex` and `CleanTorrentSuffixRegex` of `src/NzbDrone.Core/Parser/ParserCommon.cs`, the `FileExtensionRegex` and `UsenetExtensions` of `src/NzbDrone.Core/MediaFiles/FileExtensions.cs`, the `FileExtensions` of `src/NzbDrone.Core/MediaFiles/MediaFileExtensions.cs` and the `QualitySource` enum of `src/NzbDrone.Core/Qualities/QualitySource.cs`, copied as published by the release-patterns generator at the Sonarr commit `patterns_gen.go` records; `testdata/upstream.json` holds each pattern as published.
+- `sonarr_v4_rules.go`: the patterns, replacement templates and fixed arrays of the v4 commit's `src/NzbDrone.Core/Parser/Parser.cs`, `src/NzbDrone.Core/Parser/QualityParser.cs` and `src/NzbDrone.Core/MediaFiles/MediaFileExtensions.cs`, copied as written; each report pattern also as a marked copy, with the marker slots of `testdata/markers.txt` added as capture groups.
+- `sonarr_v5_rules.go`: the same from the v5 commit's `Parser.cs`, `src/NzbDrone.Core/Parser/ParserCommon.cs`, `src/NzbDrone.Core/MediaFiles/FileExtensions.cs`, `QualityParser.cs` and `MediaFileExtensions.cs`, with the character map of `src/NzbDrone.Common/Globalization/AdditionalDiacriticsProvider.cs`.
+- `sonarr_parse.go`: a port of `Parser.cs` at both commits (ParseTitle, ValidateBeforeParsing, RemoveFileExtension, ParseMatchCollection, GetSeriesTitleInfo, CleanSeriesTitle, GetSubGroup, GetReleaseHash, ParseNumber, ParseDecimal), `src/NzbDrone.Common/Extensions/StringExtensions.cs` (RemoveAccent on the v4 set, the diacritics provider its static constructor registers on the v5 set) and `src/NzbDrone.Core/Parser/Model/ParsedEpisodeInfo.cs` (IsPossibleSpecialEpisode). The port keeps each byte's origin in the name, decodes every rule that matches, and leaves out the language, release group and quality results.
+- `sonarr_season_title.go`: a port of the v5 commit's `Parser.cs` ParseSeasonTitle, which the v5 parse endpoint (`src/Sonarr.Api.V5/Parse/ParseController.cs`) falls back to.
+- `sonarr_quality.go`: a port of `QualityParser.cs` (ParseQuality and ParseQualityName) and `src/NzbDrone.Core/Qualities/QualityFinder.cs` (FindBySourceAndResolution), the same code at both commits, only as far as what a reading depends on: whether the quality is Unknown, and whether ParseQualityModifiers throws.
+- `dotnet.go` and `tokens.go`: written to the behaviour of `Parser.cs`'s ConvertToNumerals and `StringExtensions.cs`'s ContainsIgnoreCase, as the port calls them.
+- `testdata/sonarr-v4`: the v4 commit's files above, `RegexReplace.cs`, `src/NzbDrone.Core/Qualities/Quality.cs` and `LICENSE.md` unchanged (their sha256 in `manifest.json`), and Sonarr's own answers for the test names (`sonarr-v4.tsv`, `sonarr2-v4.tsv`) and for the culture probe names (`culture.tsv`).
+- `testdata/sonarr-v5`: the same for the v5 commit, with `src/NzbDrone.Common/Sonarr.Common.csproj`, whose Diacritical.Net version the v5 table's character map follows, and Sonarr 5.0.0.3119's own answers (`sonarr-v5.tsv`, `sonarr2-v5.tsv`, `culture.tsv`).
+- `testdata/markers.txt`: the report patterns of both commits' `Parser.cs`, each with its marker slots enclosed in « and ».
+- Test cases taken from Sonarr's `src/NzbDrone.Core.Test/ParserTests` fixtures at both commits, in `read_test.go` and `sonarr_parse_test.go`.
+
+Code included, in `releasename/upstream`, copied or ported to Go and modified by cplieger in 2026:
+
+- `patterns_gen.go`: the `SourceRegex`, `OtherSourceRegex`, `AnimeBlurayRegex`, `AnimeWebDlRegex`, `RemuxRegex` and `RawHDRegex` of `src/NzbDrone.Core/Parser/QualityParser.cs`, the release-group regexes of `src/NzbDrone.Core/Parser/ReleaseGroupParser.cs`, the `WebsitePrefixRegex` and `CleanTorrentSuffixRegex` of `src/NzbDrone.Core/Parser/ParserCommon.cs`, the `FileExtensionRegex` and `UsenetExtensions` of `src/NzbDrone.Core/MediaFiles/FileExtensions.cs`, the `FileExtensions` of `src/NzbDrone.Core/MediaFiles/MediaFileExtensions.cs` and the `QualitySource` enum of `src/NzbDrone.Core/Qualities/QualitySource.cs`, copied as published by the release-patterns generator at the Sonarr commit `patterns_gen.go` records; `testdata/upstream.json` holds each pattern as published.
 - `parse.go`: a port, written at commit 03f822c78293981e6e1459fbce59d11476b2107f, of `QualityParser.cs` (ParseQualityName, as far as the source a name states), `ReleaseGroupParser.cs` (ParseReleaseGroup) and `FileExtensions.cs` (RemoveFileExtension).
 - `overrides.go`: `ReleaseGroupRegex` at commit 03f822c78293981e6e1459fbce59d11476b2107f, ported by hand, since netregex does not run its backreference; the generator refuses to import once that pattern changes.
 - `oracle_test.go`: shortened excerpts, in `netregexCases`, of patterns of `ParserCommon.cs` and `ReleaseGroupParser.cs` at commit 03f822c78293981e6e1459fbce59d11476b2107f.
@@ -1380,7 +1393,7 @@ Public License instead of this License.  But first, please read
 
 <https://github.com/TRaSH-Guides/Guides>, licensed under the MIT License. Code included, in `releasename/upstream`:
 
-- `patterns_gen.go`: the specifications of 72 streaming-service and 6 codec custom formats under `docs/json/sonarr/cf/` and `docs/json/radarr/cf/`, copied as published by the release-patterns generator at the TRaSH-Guides commit `patterns_gen.go` records; `testdata/upstream.json` holds each pattern as published.
+- `patterns_gen.go`: the specifications of 72 streaming-service custom formats under `docs/json/sonarr/cf/` and `docs/json/radarr/cf/`, copied as published by the release-patterns generator at the TRaSH-Guides commit `patterns_gen.go` records; `testdata/upstream.json` holds each pattern as published.
 - `oracle_test.go`: an excerpt, in `netregexCases`, of the specification of the `max` custom format at commit 1a8f42d7ebc5e6e11a6fd0fb60470bb7bcf78906.
 - `testdata/trash-guides/LICENSE`: the licence below, unchanged.
 
@@ -1388,6 +1401,39 @@ Public License instead of this License.  But first, please read
 MIT License
 
 Copyright (c) 2021 TRaSH
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## Diacritical.Net
+
+<https://github.com/anth12/diacritical-dotnet>, licensed under the MIT License. Code included, in `releasename/upstream/episode`, at commit 476b8303a8e1dd110d2627e5bddd5b8a60111513 (1.0.5, the build Sonarr 5.0.0.3119 ships):
+
+- `sonarr_v5_rules.go`: the character map of `Diacritical/DefaultDiacriticProvider.cs`, copied as written.
+- `testdata/sonarr-v5/diacritical`: `DefaultDiacriticProvider.cs`, `DiacriticIndex.cs`, `DiacriticMap.cs`, `StringExtensions.cs` and `LICENSE` unchanged (their sha256 in `manifest.json`).
+
+Design followed, no code included: `sonarr_parse.go` builds the map in `DiacriticMap.cs`'s order (a later provider's entry wins) and folds a title as `StringExtensions.cs`'s RemoveDiacritics does.
+
+```text
+MIT License
+
+Copyright (c) 2019 Anthony Halliday
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
