@@ -1,0 +1,15 @@
+{
+  "appName": "Sonarr",
+  "instanceName": "Sonarr upstairs",
+  "version": "5.0.0.2941",
+  "buildTime": "2001-01-01T00:00:00Z",
+  "startupPath": "/app/bin",
+  "appData": "/config",
+  "isDocker": true,
+  "branch": "develop",
+  "databaseType": "sqLite",
+  "databaseVersion": "3.50.4",
+  "migrationVersion": 231,
+  "urlBase": "",
+  "startTime": "2001-01-02T03:04:05Z"
+}

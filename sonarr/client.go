@@ -1,215 +1,201 @@
+// Package sonarr reads a Sonarr server: Sonarr 4 over its API v3 and Sonarr 5 over
+// its API v5, with the same types from both. The first call finds out which one
+// answers. docs/data-model.md says what each of the two leaves out.
 package sonarr
 
 import (
 	"context"
-	"slices"
+	"net/http"
+	"net/url"
+	"strconv"
 	"time"
 
 	"github.com/cplieger/arrapi/v4"
-	"github.com/cplieger/arrapi/v4/internal/detect"
-	"github.com/cplieger/arrapi/v4/internal/transport"
-	"github.com/cplieger/go/masked"
+	"github.com/cplieger/arrapi/v4/internal/arr"
+	"github.com/cplieger/go/core/masked"
+	"github.com/cplieger/go/outbound/httpclient"
+	"github.com/cplieger/go/outbound/rest"
 )
 
-// Client reads one Sonarr server. It is safe for concurrent use.
-type Client struct {
-	t  *transport.Client
-	s  *detect.Session[engine]
-	v4 sonarrV4APIv3
-	v5 sonarrV5APIv5
-}
+// Client is one Sonarr server. Make it with [New]. It is safe for concurrent use.
+type Client struct{ server *arr.Server }
 
-// New validates baseURL (absolute http(s), a host, no query or fragment, no user name
-// or password; a path is allowed) and key (not empty or whitespace; only letters,
-// digits, '.', '_' and '-', as every key the server generates is). It makes no request
-// and starts no goroutine. A validation error names the rule, never the URL or the key.
-func New(baseURL string, key masked.Secret, opts ...Option) (*Client, error) {
-	var o options
-	for _, opt := range opts {
-		if opt == nil {
-			continue
-		}
-		opt(&o)
-	}
-	t, err := transport.New(baseURL, key, o.cfg)
+// New is the Sonarr server at address: http or https, with the path of its URL base
+// setting, such as /sonarr, if it has one. A refused address is [rest.ErrAddress] and
+// a refused key [arrapi.ErrKey]; neither error repeats what it refuses. Nothing is
+// sent: to try an address and a key before they are saved, call [Client.Info].
+//
+// client carries the requests, such as httpclient.New(30*time.Second), and bounds one
+// try; put the budget of a whole call on its context. It must not try again by itself.
+// opts change how a read is tried again, three times unless they say so. A search for
+// releases, a rescan and a grab are sent once.
+func New(address string, key masked.Secret, client *http.Client, opts ...httpclient.Option) (*Client, error) {
+	server, err := arr.Connect(arr.Sonarr, address, key, client, opts, arrapi.APIv5, arrapi.APIv3)
 	if err != nil {
 		return nil, err
 	}
-	c := &Client{t: t, v4: sonarrV4APIv3{t: t}, v5: sonarrV5APIv5{t: t}}
-	c.s = detect.NewSession(t, arrapi.AppSonarr, c.engine)
-	return c, nil
+	return &Client{server: server}, nil
 }
 
-// engine names the engine that reads d's API; detection yields only APIv3 at major 4
-// and APIv5 for Sonarr.
-func (c *Client) engine(d *transport.Detection) engine {
-	if d.API == arrapi.APIv5 {
-		return c.v5
-	}
-	return c.v4
+// Unencrypted reports whether the key crosses a network in the clear: http to
+// anything but this machine or a container beside it. Say so once in the log.
+func (c *Client) Unencrypted() bool { return c.server.Unencrypted() }
+
+// Info asks the server afresh which one it is. An answer that is no Sonarr 4 or 5 is a
+// *[rest.AnswerError] with the Field "/appName" or "/version". Ask before and after a
+// long reading: if Version, API or Started differ, the server was changed or
+// restarted meanwhile, so read again.
+func (c *Client) Info(ctx context.Context) (arrapi.Info, error) { return c.server.Info(ctx) }
+
+// Series reads every series.
+func (c *Client) Series(ctx context.Context) ([]Series, error) {
+	t := c.server.Ask(ctx)
+	return arr.List(ctx, t, rest.Request{Route: "/series"}, seriesOf(t))
 }
 
-// Close releases idle connections; it is idempotent.
-func (c *Client) Close() { c.t.Close() }
-
-// via runs one read's attempts: Session.Read for a Client, Session.ReadPinned for a Pinned.
-type via func(context.Context, func(context.Context, *transport.Detection, engine) transport.Result) error
-
-// read runs one read through v and returns the value of the call's last attempt when
-// err is nil (the zero value when that attempt reported the resource absent).
-func read[T any](ctx context.Context, v via, f func(context.Context, *transport.Detection, engine) (T, transport.Result)) (T, error) {
-	var out T
-	err := v(ctx, func(ctx context.Context, d *transport.Detection, e engine) transport.Result {
-		var r transport.Result
-		out, r = f(ctx, d, e)
-		return r
-	})
-	if err != nil {
-		var zero T
-		return zero, err
-	}
-	return out, nil
-}
-
-// Series returns every series in the library.
-func (c *Client) Series(ctx context.Context) ([]Series, error) { return readSeries(ctx, c.s.Read) }
-
-// SeriesByID returns the series with id; (zero, false, nil) when the server has none.
+// SeriesByID reads one series. It is false only if Sonarr says that it has none with
+// that id: a 404 is checked with a second request, since a proxy can write one too.
 func (c *Client) SeriesByID(ctx context.Context, id int) (Series, bool, error) {
-	return readSeriesByID(ctx, c.s.Read, id)
+	if err := arr.CheckID("series id", id); err != nil {
+		return Series{}, false, err
+	}
+	t := c.server.Ask(ctx)
+	return arr.One(ctx, t, "/series", id, seriesOf(t), func(w *seriesRow) int { return w.ID })
 }
 
-// Episodes returns the series' episodes, Episode.File nil.
+// Episodes reads every episode of a series, Episode.File nil. Sonarr sends an empty
+// list, too, for a series it does not have.
 func (c *Client) Episodes(ctx context.Context, seriesID int) ([]Episode, error) {
-	return readEpisodes(ctx, c.s.Read, seriesID, false)
+	return c.episodes(ctx, seriesID, false)
 }
 
-// EpisodesWithFiles returns the series' episodes with Episode.File set where HasFile.
+// EpisodesWithFiles is [Client.Episodes] with Episode.File set where there is one.
 func (c *Client) EpisodesWithFiles(ctx context.Context, seriesID int) ([]Episode, error) {
-	return readEpisodes(ctx, c.s.Read, seriesID, true)
+	return c.episodes(ctx, seriesID, true)
 }
 
-// EpisodeFiles returns the series' episode files.
+func (c *Client) episodes(ctx context.Context, seriesID int, withFiles bool) ([]Episode, error) {
+	q, err := ofSeries(seriesID)
+	if err != nil {
+		return nil, err
+	}
+	t := c.server.Ask(ctx)
+	switch {
+	case !withFiles:
+	case t.Speaks(arrapi.APIv5): // which does not know the other name and would send no file
+		q.Set("includeSubresources", "episodeFile")
+	default:
+		q.Set("includeEpisodeFile", "true")
+	}
+	return arr.List(ctx, t, rest.Request{Route: "/episode", Query: q}, (*episodeRow).episode)
+}
+
+// EpisodeFiles reads every episode file of a series. A series Sonarr does not have is
+// a 404.
 func (c *Client) EpisodeFiles(ctx context.Context, seriesID int) ([]EpisodeFile, error) {
-	return readEpisodeFiles(ctx, c.s.Read, seriesID)
+	q, err := ofSeries(seriesID)
+	if err != nil {
+		return nil, err
+	}
+	return arr.List(ctx, c.server.Ask(ctx), rest.Request{Route: "/episodefile", Query: q}, (*fileRow).file)
 }
 
-// HistorySince returns, in one request, every history record dated at or after since
-// (sent at second precision), oldest first, keeping only the listed types when any are
-// given; EventType(0) matches nothing. Sonarr inner-joins each record with its series
-// and its episode, so a deleted series' or episode's records are not returned: they
-// vanish with it, and a later call never brings them back.
-func (c *Client) HistorySince(ctx context.Context, since time.Time, types ...EventType) ([]HistoryRecord, error) {
-	return readHistorySince(ctx, c.s.Read, since, types)
+// HistorySince reads every event from since on, to the second, the oldest first, and
+// keeps those of events if any are given. Sonarr leaves out the events of a series or
+// an episode it has no more.
+func (c *Client) HistorySince(ctx context.Context, since time.Time, events ...EventType) ([]HistoryRecord, error) {
+	records, err := arr.List(ctx, c.server.Ask(ctx), arr.Since(since), (*historyRow).record)
+	return arr.Keep(records, err, eventOf, events)
 }
 
-// HistoryForSeries returns, in one request, every history record of the series,
-// newest first, keeping only the listed types when any are given; EventType(0) matches
-// nothing. Sonarr inner-joins each record with its episode, so a deleted episode's
-// records are not returned. The answer does not page: a history over the list cap
-// (64 MiB, about 70,000 records of 900 bytes) is an *arrapi.ResponseTooLargeError. A
-// series Sonarr does not have is an *arrapi.StatusError with Code 404.
-func (c *Client) HistoryForSeries(ctx context.Context, seriesID int, types ...EventType) ([]HistoryRecord, error) {
-	return readHistoryForSeries(ctx, c.s.Read, seriesID, types)
+// HistoryForSeries reads every event of a series, the newest first, and keeps those
+// of events if any are given. A series Sonarr does not have is a 404.
+func (c *Client) HistoryForSeries(ctx context.Context, seriesID int, events ...EventType) ([]HistoryRecord, error) {
+	q, err := ofSeries(seriesID)
+	if err != nil {
+		return nil, err
+	}
+	records, err := arr.List(ctx, c.server.Ask(ctx), rest.Request{Route: "/history/series", Query: q}, (*historyRow).record)
+	return arr.Keep(records, err, eventOf, events)
 }
 
-// Commands returns, in one request, every command Sonarr holds in memory: those queued
-// or running, and those that ended within the last 5 to 10 minutes, in Sonarr's order
-// (queued and running first, then by priority), not by time. A Sonarr restart empties
-// the list.
-func (c *Client) Commands(ctx context.Context) ([]Command, error) {
-	return readCommands(ctx, c.s.Read)
+// Queue reads the whole queue: every download Sonarr follows at its download clients,
+// whether it knows the series or not, and every release it holds back. Sonarr asks
+// its clients about once a minute, and 5 seconds after a grab.
+func (c *Client) Queue(ctx context.Context) ([]QueueItem, error) {
+	items, err := arr.List(ctx, c.server.Ask(ctx), rest.Request{Route: "/queue/details"}, (*queueRow).item)
+	if err != nil {
+		return nil, err
+	}
+	return oneEach(items), nil
 }
 
-// Queue returns, in one request, Sonarr's whole queue: every download Sonarr tracks at
-// its download clients, matched to a series or not, and every release it holds back
-// (a delay profile, an unavailable client), which has no DownloadID. Each download is
-// one item on Sonarr 4 and on Sonarr 5 alike (a held-back release is not, QueueItem).
-// Sonarr refreshes it from its clients about once a minute, and 5 seconds after a grab.
-func (c *Client) Queue(ctx context.Context) ([]QueueItem, error) { return readQueue(ctx, c.s.Read) }
+// Tags reads every tag.
+func (c *Client) Tags(ctx context.Context) ([]arrapi.Tag, error) {
+	return arr.Tags(ctx, c.server.Ask(ctx))
+}
 
-// Tags returns every tag.
-func (c *Client) Tags(ctx context.Context) ([]arrapi.Tag, error) { return readTags(ctx, c.s.Read) }
-
-// RootFolders returns the path of every root folder.
+// RootFolders reads the path of every root folder.
 func (c *Client) RootFolders(ctx context.Context) ([]string, error) {
-	return readRootFolders(ctx, c.s.Read)
+	return arr.RootFolders(ctx, c.server.Ask(ctx))
 }
 
-func readSeries(ctx context.Context, v via) ([]Series, error) {
-	return read(ctx, v, func(ctx context.Context, d *transport.Detection, e engine) ([]Series, transport.Result) {
-		return e.series(ctx, d)
-	})
-}
-
-func readSeriesByID(ctx context.Context, v via, id int) (Series, bool, error) {
-	type found struct {
-		s  Series
-		ok bool
+// Poster reads the poster of a series in its full size, with the key, so that nobody
+// else needs it. It is false only if Sonarr says that it has none.
+func (c *Client) Poster(ctx context.Context, seriesID int) (arrapi.Cover, bool, error) {
+	if err := arr.CheckID("series id", seriesID); err != nil {
+		return arrapi.Cover{}, false, err
 	}
-	f, err := read(ctx, v, func(ctx context.Context, d *transport.Detection, e engine) (found, transport.Result) {
-		s, r := e.seriesByID(ctx, d, id)
-		return found{s, r.Accepted()}, r
-	})
-	return f.s, f.ok, err
+	return arr.Poster(ctx, c.server.Ask(ctx), seriesID)
 }
 
-func readEpisodes(ctx context.Context, v via, seriesID int, withFiles bool) ([]Episode, error) {
-	return read(ctx, v, func(ctx context.Context, d *transport.Detection, e engine) ([]Episode, transport.Result) {
-		return e.episodes(ctx, d, seriesID, withFiles)
-	})
+// RescanSeries asks Sonarr to look at the files of a series again. It is sent once,
+// and no error means queued: Sonarr also takes the id of a series it does not have.
+func (c *Client) RescanSeries(ctx context.Context, seriesID int) error {
+	return arr.Rescan(ctx, c.server, "RescanSeries", "seriesId", seriesID)
 }
 
-func readEpisodeFiles(ctx context.Context, v via, seriesID int) ([]EpisodeFile, error) {
-	return read(ctx, v, func(ctx context.Context, d *transport.Detection, e engine) ([]EpisodeFile, transport.Result) {
-		return e.episodeFiles(ctx, d, seriesID)
-	})
-}
-
-func readHistorySince(ctx context.Context, v via, since time.Time, types []EventType) ([]HistoryRecord, error) {
-	recs, err := read(ctx, v, func(ctx context.Context, d *transport.Detection, e engine) ([]HistoryRecord, transport.Result) {
-		return e.historySince(ctx, d, since)
-	})
-	return keepTypes(recs, err, types)
-}
-
-func readHistoryForSeries(ctx context.Context, v via, seriesID int, types []EventType) ([]HistoryRecord, error) {
-	recs, err := read(ctx, v, func(ctx context.Context, d *transport.Detection, e engine) ([]HistoryRecord, transport.Result) {
-		return e.historyForSeries(ctx, d, seriesID)
-	})
-	return keepTypes(recs, err, types)
-}
-
-// keepTypes filters in arrapi: the since, series and movie routes take at most one eventType.
-func keepTypes(recs []HistoryRecord, err error, types []EventType) ([]HistoryRecord, error) {
-	if err != nil || len(types) == 0 {
-		return recs, err
+// SeasonReleases searches every indexer of Sonarr for one season, 0 for the
+// specials, and gives what they offer, the best first. It is sent once, since each
+// search counts at the indexers, and can take minutes: use a Client whose http.Client
+// gives it the time.
+func (c *Client) SeasonReleases(ctx context.Context, seriesID, season int) ([]Release, error) {
+	q, err := ofSeries(seriesID)
+	if err != nil {
+		return nil, err
 	}
-	return slices.DeleteFunc(recs, func(r HistoryRecord) bool {
-		return r.EventType == 0 || !slices.Contains(types, r.EventType)
-	}), nil
+	if season < 0 {
+		return nil, arr.Refuse("season", "must be 0 or more")
+	}
+	q.Set("seasonNumber", strconv.Itoa(season))
+	return c.releases(ctx, q)
 }
 
-func readCommands(ctx context.Context, v via) ([]Command, error) {
-	return read(ctx, v, func(ctx context.Context, d *transport.Detection, e engine) ([]Command, transport.Result) {
-		return e.commands(ctx, d)
-	})
+// EpisodeReleases is [Client.SeasonReleases] for one episode.
+func (c *Client) EpisodeReleases(ctx context.Context, episodeID int) ([]Release, error) {
+	if err := arr.CheckID("episode id", episodeID); err != nil {
+		return nil, err
+	}
+	return c.releases(ctx, url.Values{"episodeId": {strconv.Itoa(episodeID)}})
 }
 
-func readQueue(ctx context.Context, v via) ([]QueueItem, error) {
-	return read(ctx, v, func(ctx context.Context, d *transport.Detection, e engine) ([]QueueItem, transport.Result) {
-		return e.queue(ctx, d)
-	})
+func (c *Client) releases(ctx context.Context, q url.Values) ([]Release, error) {
+	t := c.server.Ask(ctx)
+	r := rest.Request{Route: "/release", Query: q, Once: true}
+	if t.Speaks(arrapi.APIv5) {
+		return arr.List(ctx, t, r, (*releaseRowV5).release)
+	}
+	return arr.List(ctx, t, r, (*releaseRowV4).release)
 }
 
-func readTags(ctx context.Context, v via) ([]arrapi.Tag, error) {
-	return read(ctx, v, func(ctx context.Context, d *transport.Detection, e engine) ([]arrapi.Tag, transport.Result) {
-		return e.tags(ctx, d)
-	})
+// Grab asks Sonarr to download a release of a search it ran in the last 30 minutes,
+// by the release's GUID and IndexerID. It is sent once. A refusal is a
+// *[arrapi.GrabError] and nothing was grabbed; the same holds for [rest.ErrNotSent].
+// After any other error the release may have been grabbed.
+func (c *Client) Grab(ctx context.Context, guid string, indexerID int) error {
+	return arr.Grab(ctx, c.server, guid, indexerID)
 }
 
-func readRootFolders(ctx context.Context, v via) ([]string, error) {
-	return read(ctx, v, func(ctx context.Context, d *transport.Detection, e engine) ([]string, transport.Result) {
-		return e.rootFolders(ctx, d)
-	})
+func ofSeries(id int) (url.Values, error) {
+	return url.Values{"seriesId": {strconv.Itoa(id)}}, arr.CheckID("series id", id)
 }

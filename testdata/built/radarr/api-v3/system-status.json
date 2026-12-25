@@ -1,0 +1,15 @@
+{
+  "appName": "Radarr",
+  "instanceName": "Radarr upstairs",
+  "version": "6.4.4.10685",
+  "buildTime": "2001-01-01T00:00:00Z",
+  "startupPath": "/app/bin",
+  "appData": "/config",
+  "isDocker": true,
+  "branch": "develop",
+  "databaseType": "sqLite",
+  "databaseVersion": "3.50.4",
+  "migrationVersion": 242,
+  "urlBase": "",
+  "startTime": "2001-01-02T03:04:05Z"
+}

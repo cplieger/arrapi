@@ -1,146 +1,131 @@
+// Package radarr reads a Radarr server over its API v3.
 package radarr
 
 import (
 	"context"
-	"slices"
+	"net/http"
+	"net/url"
+	"strconv"
 	"time"
 
 	"github.com/cplieger/arrapi/v4"
-	"github.com/cplieger/arrapi/v4/internal/detect"
-	"github.com/cplieger/arrapi/v4/internal/transport"
-	"github.com/cplieger/go/masked"
+	"github.com/cplieger/arrapi/v4/internal/arr"
+	"github.com/cplieger/go/core/masked"
+	"github.com/cplieger/go/outbound/httpclient"
+	"github.com/cplieger/go/outbound/rest"
 )
 
-// Client reads one Radarr server. It is safe for concurrent use.
-type Client struct {
-	t *transport.Client
-	s *detect.Session[radarrAPIv3]
-}
+// Client is one Radarr server. Make it with [New]. It is safe for concurrent use.
+type Client struct{ server *arr.Server }
 
-// New validates baseURL (absolute http(s), a host, no query or fragment, no user name
-// or password; a path is allowed) and key (not empty or whitespace; only letters,
-// digits, '.', '_' and '-', as every key the server generates is). It makes no request
-// and starts no goroutine. A validation error names the rule, never the URL or the key.
-func New(baseURL string, key masked.Secret, opts ...Option) (*Client, error) {
-	var o options
-	for _, opt := range opts {
-		if opt == nil {
-			continue
-		}
-		opt(&o)
-	}
-	t, err := transport.New(baseURL, key, o.cfg)
+// New is the Radarr server at address: http or https, with the path of its URL base
+// setting, such as /radarr, if it has one. A refused address is [rest.ErrAddress] and
+// a refused key [arrapi.ErrKey]; neither error repeats what it refuses. Nothing is
+// sent: to try an address and a key before they are saved, call [Client.Info].
+//
+// client carries the requests, such as httpclient.New(30*time.Second), and bounds one
+// try; put the budget of a whole call on its context. It must not try again by itself.
+// opts change how a read is tried again, three times unless they say so. A search for
+// releases, a rescan and a grab are sent once.
+func New(address string, key masked.Secret, client *http.Client, opts ...httpclient.Option) (*Client, error) {
+	server, err := arr.Connect(arr.Radarr, address, key, client, opts, arrapi.APIv3)
 	if err != nil {
 		return nil, err
 	}
-	e := radarrAPIv3{t: t}
-	return &Client{t: t, s: detect.NewSession(t, arrapi.AppRadarr, func(*transport.Detection) radarrAPIv3 { return e })}, nil
+	return &Client{server: server}, nil
 }
 
-// Close releases idle connections; it is idempotent.
-func (c *Client) Close() { c.t.Close() }
+// Unencrypted reports whether the key crosses a network in the clear: http to
+// anything but this machine or a container beside it. Say so once in the log.
+func (c *Client) Unencrypted() bool { return c.server.Unencrypted() }
 
-// read runs one read through the session and returns the value of the call's last
-// attempt when err is nil (the zero value when that attempt reported the resource absent).
-func read[T any](ctx context.Context, c *Client, f func(context.Context, *transport.Detection, radarrAPIv3) (T, transport.Result)) (T, error) {
-	var out T
-	err := c.s.Read(ctx, func(ctx context.Context, d *transport.Detection, e radarrAPIv3) transport.Result {
-		var r transport.Result
-		out, r = f(ctx, d, e)
-		return r
-	})
-	if err != nil {
-		var zero T
-		return zero, err
-	}
-	return out, nil
-}
+// Info asks the server afresh which one it is. An answer that is not Radarr's is a
+// *[rest.AnswerError] with the Field "/appName" or "/version".
+func (c *Client) Info(ctx context.Context) (arrapi.Info, error) { return c.server.Info(ctx) }
 
-// Movies returns every movie in the library.
+// Movies reads every movie.
 func (c *Client) Movies(ctx context.Context) ([]Movie, error) {
-	return read(ctx, c, func(ctx context.Context, d *transport.Detection, e radarrAPIv3) ([]Movie, transport.Result) {
-		return e.movies(ctx, d)
-	})
+	return arr.List(ctx, c.server.Ask(ctx), rest.Request{Route: "/movie"}, (*movieRow).movie)
 }
 
-// MovieByID returns the movie with id; (zero, false, nil) when the server has none.
+// MovieByID reads one movie. It is false only if Radarr says that it has none with
+// that id: a 404 is checked with a second request, since a proxy can write one too.
 func (c *Client) MovieByID(ctx context.Context, id int) (Movie, bool, error) {
-	type found struct {
-		m  Movie
-		ok bool
+	if err := arr.CheckID("movie id", id); err != nil {
+		return Movie{}, false, err
 	}
-	f, err := read(ctx, c, func(ctx context.Context, d *transport.Detection, e radarrAPIv3) (found, transport.Result) {
-		m, r := e.movieByID(ctx, d, id)
-		return found{m, r.Accepted()}, r
-	})
-	return f.m, f.ok, err
+	return arr.One(ctx, c.server.Ask(ctx), "/movie", id, (*movieRow).movie, func(w *movieRow) int { return w.ID })
 }
 
-// HistorySince returns, in one request, every history record dated at or after since
-// (sent at second precision), oldest first, keeping only the listed types when any are
-// given; EventType(0) matches nothing. Radarr inner-joins each record with its movie,
-// so a deleted movie's records are not returned: they vanish with it, and a later call
-// never brings them back.
-func (c *Client) HistorySince(ctx context.Context, since time.Time, types ...EventType) ([]HistoryRecord, error) {
-	recs, err := read(ctx, c, func(ctx context.Context, d *transport.Detection, e radarrAPIv3) ([]HistoryRecord, transport.Result) {
-		return e.historySince(ctx, d, since)
-	})
-	return keepTypes(recs, err, types)
+// HistorySince reads every event from since on, to the second, the oldest first, and
+// keeps those of events if any are given. Radarr leaves out the events of a movie it
+// has no more.
+func (c *Client) HistorySince(ctx context.Context, since time.Time, events ...EventType) ([]HistoryRecord, error) {
+	records, err := arr.List(ctx, c.server.Ask(ctx), arr.Since(since), (*historyRow).record)
+	return arr.Keep(records, err, eventOf, events)
 }
 
-// HistoryForMovie returns, in one request, every history record of the movie, newest
-// first, keeping only the listed types when any are given; EventType(0) matches nothing.
-// Radarr inner-joins each record with its movie, so a movie Radarr does not have has no
-// records and no error. The answer does not page: a history over the list cap (64 MiB,
-// about 70,000 records of 900 bytes) is an *arrapi.ResponseTooLargeError.
-func (c *Client) HistoryForMovie(ctx context.Context, movieID int, types ...EventType) ([]HistoryRecord, error) {
-	recs, err := read(ctx, c, func(ctx context.Context, d *transport.Detection, e radarrAPIv3) ([]HistoryRecord, transport.Result) {
-		return e.historyForMovie(ctx, d, movieID)
-	})
-	return keepTypes(recs, err, types)
-}
-
-// keepTypes filters in arrapi: the since, series and movie routes take at most one eventType.
-func keepTypes(recs []HistoryRecord, err error, types []EventType) ([]HistoryRecord, error) {
-	if err != nil || len(types) == 0 {
-		return recs, err
+// HistoryForMovie reads every event of a movie, the newest first, and keeps those of
+// events if any are given. Radarr sends an empty list, too, for a movie it does not
+// have.
+func (c *Client) HistoryForMovie(ctx context.Context, movieID int, events ...EventType) ([]HistoryRecord, error) {
+	if err := arr.CheckID("movie id", movieID); err != nil {
+		return nil, err
 	}
-	return slices.DeleteFunc(recs, func(r HistoryRecord) bool {
-		return r.EventType == 0 || !slices.Contains(types, r.EventType)
-	}), nil
+	r := rest.Request{Route: "/history/movie", Query: ofMovie(movieID)}
+	records, err := arr.List(ctx, c.server.Ask(ctx), r, (*historyRow).record)
+	return arr.Keep(records, err, eventOf, events)
 }
 
-// Commands returns, in one request, every command Radarr holds in memory: those queued
-// or running, and those that ended within the last 5 to 10 minutes, in Radarr's order
-// (queued and running first, then by priority), not by time. A Radarr restart empties
-// the list.
-func (c *Client) Commands(ctx context.Context) ([]Command, error) {
-	return read(ctx, c, func(ctx context.Context, d *transport.Detection, e radarrAPIv3) ([]Command, transport.Result) {
-		return e.commands(ctx, d)
-	})
-}
-
-// Queue returns, in one request, Radarr's whole queue: every download Radarr tracks at
-// its download clients, matched to a movie or not, and every release it holds back (a
-// delay profile, an unavailable client), which has no DownloadID. Each download is one
-// item. Radarr refreshes it from its clients about once a minute, and 5 seconds after a
-// grab.
+// Queue reads the whole queue: every download Radarr follows at its download clients,
+// whether it knows the movie or not, and every release it holds back. Radarr asks its
+// clients about once a minute, and 5 seconds after a grab.
 func (c *Client) Queue(ctx context.Context) ([]QueueItem, error) {
-	return read(ctx, c, func(ctx context.Context, d *transport.Detection, e radarrAPIv3) ([]QueueItem, transport.Result) {
-		return e.queue(ctx, d)
-	})
+	return arr.List(ctx, c.server.Ask(ctx), rest.Request{Route: "/queue/details"}, (*queueRow).item)
 }
 
-// Tags returns every tag.
+// Tags reads every tag.
 func (c *Client) Tags(ctx context.Context) ([]arrapi.Tag, error) {
-	return read(ctx, c, func(ctx context.Context, d *transport.Detection, e radarrAPIv3) ([]arrapi.Tag, transport.Result) {
-		return e.tags(ctx, d)
-	})
+	return arr.Tags(ctx, c.server.Ask(ctx))
 }
 
-// RootFolders returns the path of every root folder.
+// RootFolders reads the path of every root folder.
 func (c *Client) RootFolders(ctx context.Context) ([]string, error) {
-	return read(ctx, c, func(ctx context.Context, d *transport.Detection, e radarrAPIv3) ([]string, transport.Result) {
-		return e.rootFolders(ctx, d)
-	})
+	return arr.RootFolders(ctx, c.server.Ask(ctx))
 }
+
+// Poster reads the poster of a movie in its full size, with the key, so that nobody
+// else needs it. It is false only if Radarr says that it has none.
+func (c *Client) Poster(ctx context.Context, movieID int) (arrapi.Cover, bool, error) {
+	if err := arr.CheckID("movie id", movieID); err != nil {
+		return arrapi.Cover{}, false, err
+	}
+	return arr.Poster(ctx, c.server.Ask(ctx), movieID)
+}
+
+// RescanMovie asks Radarr to look at the files of a movie again. It is sent once, and
+// no error means queued: Radarr also takes the id of a movie it does not have.
+func (c *Client) RescanMovie(ctx context.Context, movieID int) error {
+	return arr.Rescan(ctx, c.server, "RescanMovie", "movieId", movieID)
+}
+
+// MovieReleases searches every indexer of Radarr for a movie and gives what they
+// offer, the best first. It is sent once, since each search counts at the indexers,
+// and can take minutes: use a Client whose http.Client gives it the time.
+func (c *Client) MovieReleases(ctx context.Context, movieID int) ([]Release, error) {
+	if err := arr.CheckID("movie id", movieID); err != nil {
+		return nil, err
+	}
+	r := rest.Request{Route: "/release", Query: ofMovie(movieID), Once: true}
+	return arr.List(ctx, c.server.Ask(ctx), r, (*releaseRow).release)
+}
+
+// Grab asks Radarr to download a release of a search it ran in the last 30 minutes,
+// by the release's GUID and IndexerID. It is sent once. A refusal is a
+// *[arrapi.GrabError] and nothing was grabbed; the same holds for [rest.ErrNotSent].
+// After any other error the release may have been grabbed.
+func (c *Client) Grab(ctx context.Context, guid string, indexerID int) error {
+	return arr.Grab(ctx, c.server, guid, indexerID)
+}
+
+func ofMovie(id int) url.Values { return url.Values{"movieId": {strconv.Itoa(id)}} }
