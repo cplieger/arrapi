@@ -196,7 +196,6 @@ func (w *watcher) notices(ctx context.Context) ([]notice, error) {
 		return nil, err
 	}
 	out := []notice{}
-	seen := map[string]string{}
 	for _, k := range keys {
 		from, to := w.from[k.upstream], w.to[k.upstream]
 		r, err := w.report(ctx, k, from, to)
@@ -206,12 +205,7 @@ func (w *watcher) notices(ctx context.Context) ([]notice, error) {
 		if r.empty() {
 			continue
 		}
-		n := newNotice(k, r, from, to)
-		if prev, dup := seen[n.ID]; dup {
-			return nil, fmt.Errorf("notices %s and %s share the id %s", prev, k.key, n.ID)
-		}
-		seen[n.ID] = k.key
-		out = append(out, n)
+		out = append(out, newNotice(k, r, from, to))
 	}
 	return capNotices(out), nil
 }

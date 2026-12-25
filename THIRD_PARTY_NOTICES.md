@@ -6,7 +6,7 @@ The module is licensed Apache-2.0, except `releasename/upstream`, which is licen
 
 <https://github.com/Sonarr/Sonarr>, licensed under the GNU General Public License version 3 (Sonarr's `LICENSE.md`). Code included, in `releasename/upstream`, copied or ported to Go and modified by cplieger in 2026:
 
-- `patterns_gen.go`: the `SourceRegex`, `OtherSourceRegex`, `AnimeBlurayRegex`, `AnimeWebDlRegex`, `RemuxRegex` and `RawHDRegex` of `src/NzbDrone.Core/Parser/QualityParser.cs`, the release-group regexes of `src/NzbDrone.Core/Parser/ReleaseGroupParser.cs`, the `WebsitePrefixRegex` and `CleanTorrentSuffixRegex` of `src/NzbDrone.Core/Parser/ParserCommon.cs`, the `FileExtensionRegex` and `UsenetExtensions` of `src/NzbDrone.Core/MediaFiles/FileExtensions.cs`, the `FileExtensions` of `src/NzbDrone.Core/MediaFiles/MediaFileExtensions.cs` and the `QualitySource` enum of `src/NzbDrone.Core/Qualities/QualitySource.cs`, copied as published by the release-patterns generator at the Sonarr commit `patterns_gen.go` records; `testdata/upstream.json` holds each pattern as published.
+- `patterns_gen.go`: the source, resolution, codec, version, proper, repack, real, remux and raw HD regexes of `src/NzbDrone.Core/Parser/QualityParser.cs`, the release-group regexes of `src/NzbDrone.Core/Parser/ReleaseGroupParser.cs`, the `WebsitePrefixRegex` and `CleanTorrentSuffixRegex` of `src/NzbDrone.Core/Parser/ParserCommon.cs`, the `FileExtensionRegex` and `UsenetExtensions` of `src/NzbDrone.Core/MediaFiles/FileExtensions.cs`, the `FileExtensions` of `src/NzbDrone.Core/MediaFiles/MediaFileExtensions.cs` and the `QualitySource` enum of `src/NzbDrone.Core/Qualities/QualitySource.cs`, copied as published by the release-patterns generator at the Sonarr commit `patterns_gen.go` records; `testdata/upstream.json` holds each pattern as published.
 - `parse.go`: a port, written at commit 03f822c78293981e6e1459fbce59d11476b2107f, of `QualityParser.cs` (ParseQualityName, as far as the source a name states), `ReleaseGroupParser.cs` (ParseReleaseGroup) and `FileExtensions.cs` (RemoveFileExtension).
 - `overrides.go`: `ReleaseGroupRegex` at commit 03f822c78293981e6e1459fbce59d11476b2107f, ported by hand, since netregex does not run its backreference; the generator refuses to import once that pattern changes.
 - `oracle_test.go`: shortened excerpts, in `netregexCases`, of patterns of `ParserCommon.cs` and `ReleaseGroupParser.cs` at commit 03f822c78293981e6e1459fbce59d11476b2107f.
@@ -1380,7 +1380,7 @@ Public License instead of this License.  But first, please read
 
 <https://github.com/TRaSH-Guides/Guides>, licensed under the MIT License. Code included, in `releasename/upstream`:
 
-- `patterns_gen.go`: the specifications of 72 streaming-service custom formats under `docs/json/sonarr/cf/` and `docs/json/radarr/cf/`, copied as published by the release-patterns generator at the TRaSH-Guides commit `patterns_gen.go` records; `testdata/upstream.json` holds each pattern as published.
+- `patterns_gen.go`: the specifications of 72 streaming-service and 6 codec custom formats under `docs/json/sonarr/cf/` and `docs/json/radarr/cf/`, copied as published by the release-patterns generator at the TRaSH-Guides commit `patterns_gen.go` records; `testdata/upstream.json` holds each pattern as published.
 - `oracle_test.go`: an excerpt, in `netregexCases`, of the specification of the `max` custom format at commit 1a8f42d7ebc5e6e11a6fd0fb60470bb7bcf78906.
 - `testdata/trash-guides/LICENSE`: the licence below, unchanged.
 

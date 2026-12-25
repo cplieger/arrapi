@@ -154,4 +154,4 @@ This project was built with AI assistance. The human maintainer defines architec
 
 ## License
 
-Apache-2.0. See [LICENSE](LICENSE). The `releasename/upstream` packages are GPL-3.0-or-later and hold code from Sonarr and Radarr under their GPL-3.0-only grant, and TRaSH-Guides' custom formats and Diacritical.Net's character map under the MIT License. See [releasename/upstream/LICENSE](releasename/upstream/LICENSE). Third-party attributions are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Apache-2.0. See [LICENSE](LICENSE). The package `releasename/upstream` is GPL-3.0-or-later and holds code from Sonarr and Radarr under their GPL-3.0-only grant, and TRaSH-Guides' custom formats under the MIT License. See [releasename/upstream/LICENSE](releasename/upstream/LICENSE). Third-party attributions are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

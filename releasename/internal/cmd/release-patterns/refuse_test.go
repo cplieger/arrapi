@@ -182,7 +182,6 @@ type fixture struct {
 	atHead   map[string]string
 	statuses map[string]int
 	heads    map[string]string // repo -> the commit its branch names
-	branches map[string]string // "<repo>@<branch>" -> its head over heads; "" is a branch that does not exist
 	manifest map[string]any
 	recorded map[string]string // repo -> the commit patterns_gen.go records
 	extra    string            // an override no entry names
@@ -207,7 +206,6 @@ func newFixture(t *testing.T) *fixture {
 		atHead:   map[string]string{},
 		statuses: map[string]int{},
 		heads:    map[string]string{fixtureRepo: fixtureHead, trashRepo: fixtureHead},
-		branches: map[string]string{},
 		manifest: fixtureManifest(),
 		recorded: map[string]string{fixtureRepo: fixtureRecorded, trashRepo: fixtureRecorded},
 	}
@@ -254,21 +252,14 @@ func (f *fixture) serve(t *testing.T) *httptest.Server {
 
 // github is a fake GitHub holding f's repositories: the recorded commit with
 // the base files, the head with the files at the head, and each of
-// fakeBranches at the commit branches names, else at the repository's head.
-// A branch named "" in branches, or every branch of a head of "", is absent.
+// fakeBranches at the repository's head; a head of "" has no branch.
 func (f *fixture) github(t *testing.T) *fakeHub {
 	t.Helper()
 	commits := map[string][]fakeCommit{}
 	for repo, head := range f.heads {
 		at := map[string][]string{f.recorded[repo]: nil, fixtureHead: nil}
-		for _, b := range fakeBranches {
-			sha, named := f.branches[repo+"@"+b]
-			if !named {
-				sha = head
-			}
-			if sha != "" {
-				at[sha] = append(at[sha], b)
-			}
+		if head != "" {
+			at[head] = fakeBranches
 		}
 		for _, sha := range slices.Sorted(maps.Keys(at)) {
 			commits[repo] = append(commits[repo], fakeCommit{sha: sha, branches: at[sha], files: f.tree(repo, sha)})
