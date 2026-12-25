@@ -17,8 +17,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/cplieger/forgeapi/v3"
 )
 
 // refreshModule is f's checkout root, generated at the recorded commits,
@@ -95,7 +93,7 @@ func (m *refreshModule) refreshInto(t *testing.T, out, token string) error {
 	t.Helper()
 	srv := m.f.serve(t)
 	r := refreshRun{
-		root: m.root, out: out, up: newUpstream(srv.URL+"/raw", clientOn(t, m.f.github(t), token)),
+		root: m.root, out: out, up: newUpstream(srv.URL+"/raw", m.f.github(t).client(token)),
 		golden: func(ctx context.Context, module string) error {
 			m.modules = append(m.modules, module)
 			switch {
@@ -458,10 +456,10 @@ func TestRefreshTokenReachesTheAPIOnly(t *testing.T) {
 	if _, err := m.refresh(t, "s3cret"); err != nil {
 		t.Fatal(err)
 	}
-	sent := m.f.forge.Requests()
-	for _, r := range sent {
-		if !r.Authorized {
-			t.Errorf("API request %s without Authorization", r.Route)
+	sent := m.f.hub.sent()
+	for i, h := range sent {
+		if h != "Bearer s3cret" {
+			t.Errorf("API request %d with Authorization %q", i, h)
 		}
 	}
 	m.f.mu.Lock()
@@ -477,9 +475,9 @@ func TestRefreshTokenReachesTheAPIOnly(t *testing.T) {
 	}
 }
 
-// TestRunOpensTheForgeWithTheRunsToken: refresh opens its client with
+// TestRunReadsGitHubWithTheRunsToken: refresh opens its client with
 // GITHUB_TOKEN, and generate an anonymous one whatever the environment holds.
-func TestRunOpensTheForgeWithTheRunsToken(t *testing.T) {
+func TestRunReadsGitHubWithTheRunsToken(t *testing.T) {
 	t.Setenv("GITHUB_TOKEN", "s3cret")
 	dir := t.TempDir()
 	for _, c := range []struct {
@@ -491,12 +489,12 @@ func TestRunOpensTheForgeWithTheRunsToken(t *testing.T) {
 	} {
 		t.Run(c.args[0], func(t *testing.T) {
 			var got []string
-			open := func(_ context.Context, token string) (*forgeapi.Client, error) {
+			open := func(token string) *gitHub {
 				got = append(got, token)
-				return nil, errors.New("no forge")
+				return newGitHub("http://api.invalid", token)
 			}
 			var stderr bytes.Buffer
-			if code := run(t.Context(), c.args, open, &bytes.Buffer{}, &stderr); code != 1 || !strings.Contains(stderr.String(), ": no forge") {
+			if code := run(t.Context(), c.args, open, &bytes.Buffer{}, &stderr); code != 1 || !strings.Contains(stderr.String(), path.Base(manifestFile)) {
 				t.Errorf("exit %d, stderr %q", code, stderr.String())
 			}
 			if !slices.Equal(got, []string{c.token}) {
@@ -692,9 +690,9 @@ func TestRunUsage(t *testing.T) {
 	} {
 		t.Run(strings.ReplaceAll(strings.Join(args, " "), dir, "dir"), func(t *testing.T) {
 			var stderr bytes.Buffer
-			open := func(context.Context, string) (*forgeapi.Client, error) {
-				t.Error("a usage error opened a forge client")
-				return nil, errors.New("opened")
+			open := func(token string) *gitHub {
+				t.Error("a usage error opened a GitHub client")
+				return newGitHub("http://api.invalid", token)
 			}
 			if code := run(t.Context(), args, open, &bytes.Buffer{}, &stderr); code != 2 || !strings.Contains(stderr.String(), "usage:") {
 				t.Errorf("exit %d, stderr %q", code, stderr.String())

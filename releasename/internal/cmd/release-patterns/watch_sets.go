@@ -12,8 +12,6 @@ import (
 	"path"
 	"slices"
 	"strings"
-
-	"github.com/cplieger/forgeapi/v3"
 )
 
 // setsDir holds the episode sets, one directory each: the donor files a
@@ -97,8 +95,8 @@ func (s *episodeSet) validate(m *manifest) error {
 	case len(s.Files) == 0:
 		return errors.New("manifest.json lists no donor file")
 	}
-	if err := forgeapi.ValidateRef(s.Branch); err != nil {
-		return fmt.Errorf("branch %q: %w", s.Branch, err)
+	if err := checkBranch(s.Branch); err != nil {
+		return fmt.Errorf("branch: %w", err)
 	}
 	for _, name := range slices.Sorted(maps.Keys(s.Files)) {
 		p := s.Files[name].Path
