@@ -41,9 +41,10 @@ func TestThirdPartyNotices(t *testing.T) {
 		t.Errorf("netregex's notices do not open with a Go section holding Go's LICENSE (sha256 %x)", sum)
 	}
 	licences := map[string]string{
-		"Sonarr":       "LICENSE",
-		"Radarr":       "LICENSE",
-		"TRaSH-Guides": "testdata/trash-guides/LICENSE",
+		"Sonarr":          "LICENSE",
+		"Radarr":          "LICENSE",
+		"TRaSH-Guides":    "testdata/trash-guides/LICENSE",
+		"Diacritical.Net": "episode/testdata/sonarr-v5/diacritical/LICENSE",
 	}
 	for name, file := range licences {
 		_, s, ok := strings.Cut(upstream, "## "+name+"\n")

@@ -15,6 +15,8 @@ import (
 	"testing"
 
 	"github.com/cplieger/arrapi/v4/releasename/internal/netregex"
+	"github.com/cplieger/forgeapi/v3"
+	"github.com/cplieger/forgeapi/v3/github/githubtest"
 )
 
 // repoRoot is the arrapi checkout's root, from this package's directory.
@@ -182,10 +184,11 @@ type fixture struct {
 	atHead   map[string]string
 	statuses map[string]int
 	heads    map[string]string // repo -> the commit its branch names
+	branches map[string]string // "<repo>@<branch>" -> its head over heads; "" is a branch that does not exist
 	manifest map[string]any
 	recorded map[string]string // repo -> the commit patterns_gen.go records
 	extra    string            // an override no entry names
-	hub      *fakeHub          // the fake GitHub of the last run
+	forge    *githubtest.Fake  // the fake GitHub of the last run
 	mu       sync.Mutex
 	rawAuth  []string
 }
@@ -206,6 +209,7 @@ func newFixture(t *testing.T) *fixture {
 		atHead:   map[string]string{},
 		statuses: map[string]int{},
 		heads:    map[string]string{fixtureRepo: fixtureHead, trashRepo: fixtureHead},
+		branches: map[string]string{},
 		manifest: fixtureManifest(),
 		recorded: map[string]string{fixtureRepo: fixtureRecorded, trashRepo: fixtureRecorded},
 	}
@@ -252,21 +256,28 @@ func (f *fixture) serve(t *testing.T) *httptest.Server {
 
 // github is a fake GitHub holding f's repositories: the recorded commit with
 // the base files, the head with the files at the head, and each of
-// fakeBranches at the repository's head; a head of "" has no branch.
-func (f *fixture) github(t *testing.T) *fakeHub {
+// fakeBranches at the commit branches names, else at the repository's head.
+// A branch named "" in branches, or every branch of a head of "", is absent.
+func (f *fixture) github(t *testing.T) *githubtest.Fake {
 	t.Helper()
 	commits := map[string][]fakeCommit{}
 	for repo, head := range f.heads {
 		at := map[string][]string{f.recorded[repo]: nil, fixtureHead: nil}
-		if head != "" {
-			at[head] = fakeBranches
+		for _, b := range fakeBranches {
+			sha, named := f.branches[repo+"@"+b]
+			if !named {
+				sha = head
+			}
+			if sha != "" {
+				at[sha] = append(at[sha], b)
+			}
 		}
 		for _, sha := range slices.Sorted(maps.Keys(at)) {
 			commits[repo] = append(commits[repo], fakeCommit{sha: sha, branches: at[sha], files: f.tree(repo, sha)})
 		}
 	}
-	f.hub = fakeGitHub(t, commits)
-	return f.hub
+	f.forge = fakeGitHub(t, commits)
+	return f.forge
 }
 
 // tree is repo's files at ref, as the raw server answers them.
@@ -327,7 +338,7 @@ func (f *fixture) generate(t *testing.T) (code int, stderr string) {
 	t.Helper()
 	srv := f.serve(t)
 	var out, errOut bytes.Buffer
-	code = run(t.Context(), []string{"generate", "-root", f.root, "-raw", srv.URL + "/raw"}, f.github(t).client, &out, &errOut)
+	code = run(t.Context(), []string{"generate", "-root", f.root, "-raw", srv.URL + "/raw"}, gitHubOn(f.github(t)), &out, &errOut)
 	return code, errOut.String()
 }
 
@@ -430,9 +441,9 @@ func TestImportRefusesDrift(t *testing.T) {
 			f.manifest["upstreams"].(map[string]any)["other"] = fixtureUpstream(fixtureRepo, "main")
 		}, "both name " + fixtureRepo},
 		{"no trash-guides upstream", func(f *fixture) { delete(f.manifest["upstreams"].(map[string]any), "trash-guides") }, "no trash-guides upstream"},
-		{"a repository with a dot-dot segment", func(f *fixture) { setUpstream(f, "../..", "develop") }, `repo: "../.." is not <owner>/<name>`},
-		{"a repository with a dot segment", func(f *fixture) { setUpstream(f, "a/.", "develop") }, `repo: "a/." is not <owner>/<name>`},
-		{"a branch with a dot-dot segment", func(f *fixture) { setUpstream(f, fixtureRepo, "../x") }, `branch: path "../x" is not a clean slash path`},
+		{"a repository with a dot-dot segment", func(f *fixture) { setUpstream(f, "../..", "develop") }, `repo "../..": ` + forgeapi.CodeRepoRefInvalid},
+		{"a repository with a dot segment", func(f *fixture) { setUpstream(f, "a/.", "develop") }, `repo "a/.": ` + forgeapi.CodeRepoRefInvalid},
+		{"a branch with a dot-dot segment", func(f *fixture) { setUpstream(f, fixtureRepo, "../x") }, `branch "../x": ` + forgeapi.CodeRefInvalid},
 		{"an upstream with no licence", func(f *fixture) { delete(sonarr(f), "license") }, "upstream sonarr: needs a license path and its 64-hex sha256"},
 		{"a licence sha256 that is not 64 hex", func(f *fixture) {
 			sonarr(f)["license"] = map[string]any{"path": licensePath, "sha256": "abc"}

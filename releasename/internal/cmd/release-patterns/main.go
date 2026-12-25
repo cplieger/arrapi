@@ -31,6 +31,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/cplieger/forgeapi/v3"
 	"github.com/cplieger/go/filesafe"
 )
 
@@ -50,13 +51,13 @@ const (
 func rootPath(root, name string) string { return filepath.Join(root, filepath.FromSlash(name)) }
 
 func main() {
-	os.Exit(run(context.Background(), os.Args[1:], publicGitHub, os.Stdout, os.Stderr))
+	os.Exit(run(context.Background(), os.Args[1:], gitHub(), os.Stdout, os.Stderr))
 }
 
 const usage = `usage: release-patterns generate -root dir
        release-patterns refresh -root dir -out dir`
 
-func run(ctx context.Context, args []string, open openGitHub, stdout, stderr io.Writer) int {
+func run(ctx context.Context, args []string, open openForge, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
 		switch args[0] {
 		case "generate":
@@ -69,7 +70,7 @@ func run(ctx context.Context, args []string, open openGitHub, stdout, stderr io.
 	return 2
 }
 
-func runGenerate(ctx context.Context, args []string, open openGitHub, stdout, stderr io.Writer) int {
+func runGenerate(ctx context.Context, args []string, open openForge, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("generate", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	root := flags.String("root", "", "the arrapi checkout's root")
@@ -81,7 +82,12 @@ func runGenerate(ctx context.Context, args []string, open openGitHub, stdout, st
 		fmt.Fprintln(stderr, usage)
 		return 2
 	}
-	if err := generate(ctx, *root, newUpstream(*raw, open("")), stdout); err != nil {
+	forge, err := open(ctx, "")
+	if err == nil {
+		defer forge.Close()
+		err = generate(ctx, *root, newUpstream(*raw, forge), stdout)
+	}
+	if err != nil {
 		fmt.Fprintln(stderr, "release-patterns:", err)
 		return 1
 	}
@@ -321,11 +327,11 @@ func (m *manifest) validateUpstreams() error {
 		if !watchKeyRE.MatchString(name) {
 			return fmt.Errorf("upstream %q: a name is of [a-z0-9-]", name)
 		}
-		if err := checkRepo(u.Repo); err != nil {
-			return fmt.Errorf("upstream %s: repo: %w", name, err)
+		if err := forgeapi.ValidateSelector(forgeapi.FamilyGitHub, u.Repo); err != nil {
+			return fmt.Errorf("upstream %s: repo %q: %w", name, u.Repo, err)
 		}
-		if err := checkBranch(u.Branch); err != nil {
-			return fmt.Errorf("upstream %s: branch: %w", name, err)
+		if err := forgeapi.ValidateRef(u.Branch); err != nil {
+			return fmt.Errorf("upstream %s: branch %q: %w", name, u.Branch, err)
 		}
 		if u.License.Path == "" || !sha256Hex.MatchString(u.License.SHA256) {
 			return fmt.Errorf("upstream %s: needs a license path and its 64-hex sha256", name)

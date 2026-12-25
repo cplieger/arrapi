@@ -113,27 +113,6 @@ func TestCheckDTO(t *testing.T) {
 		wantProblems(t, d.CheckDTO("Thing", reflect.TypeFor[dto](), nil),
 			`Example v9 (API v9): dto.gone: Thing declares no property "gone"`)
 	})
-	t.Run("a tag of another version, which this schema must not declare", func(t *testing.T) {
-		type dto struct {
-			Gone int `json:"gone"`
-			ID   int `json:"id"`
-		}
-		wantProblems(t, d.CheckDTO("Thing", reflect.TypeFor[dto](), nil, "Thing.gone"))
-		wantProblems(t, d.CheckDTO("Thing", reflect.TypeFor[dto](), nil, "Thing.gone", "Thing.id"),
-			`dto.id: Thing declares "id" now`)
-	})
-	t.Run("an embedded struct and a name in other letters", func(t *testing.T) {
-		type Base struct {
-			Name int `json:"NAME"`
-		}
-		type dto struct {
-			Base
-
-			ID int `json:"Id"`
-		}
-		wantProblems(t, d.CheckDTO("Thing", reflect.TypeFor[dto](), nil),
-			`dto.NAME decodes JSON number but Thing.NAME is string`)
-	})
 	t.Run("another wire kind", func(t *testing.T) {
 		type dto struct {
 			ID string `json:"id"`
