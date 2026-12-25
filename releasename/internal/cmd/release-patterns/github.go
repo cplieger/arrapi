@@ -88,8 +88,8 @@ func (g *gitHub) files(ctx context.Context, repo, ref, dir string) ([]repoFile, 
 	return files, nil
 }
 
-// branch returns the commit branch is at, or errNotFound when the repository
-// is there and the branch is not. A tag of the branch's name is no branch.
+// branch returns the commit branch is at; a tag of the branch's name is no
+// branch.
 func (g *gitHub) branch(ctx context.Context, repo, branch string) (string, error) {
 	var ref struct {
 		Object struct {
@@ -97,13 +97,6 @@ func (g *gitHub) branch(ctx context.Context, repo, branch string) (string, error
 		} `json:"object"`
 	}
 	err := g.read(ctx, repo, "/git/ref/heads/"+escapePath(branch), &ref)
-	if errors.Is(err, errNotFound) {
-		// GitHub answers the same for a repository it does not show.
-		if repoErr := g.read(ctx, repo, "", &struct{}{}); repoErr != nil {
-			return "", fmt.Errorf("the repository does not answer: %v", repoErr)
-		}
-		return "", errNotFound
-	}
 	return ref.Object.SHA, err
 }
 

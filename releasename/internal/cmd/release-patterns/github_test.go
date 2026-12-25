@@ -15,7 +15,7 @@ import (
 	"testing"
 )
 
-// fakeBranches are the branches the tests' manifests and episode sets name.
+// fakeBranches are the branches the tests' manifests name.
 var fakeBranches = []string{"develop", "main", "master"}
 
 // fakeCommit is one commit a fake GitHub serves: its id, the branches at it
@@ -40,7 +40,6 @@ func fakeGitHub(t *testing.T, commits map[string][]fakeCommit) *fakeHub {
 	t.Helper()
 	h := &fakeHub{commits: commits}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /repos/{owner}/{repo}", h.answer(func([]fakeCommit, *http.Request) any { return map[string]any{} }))
 	mux.HandleFunc("GET /repos/{owner}/{repo}/git/ref/heads/{branch...}", h.answer(readBranch))
 	mux.HandleFunc("GET /repos/{owner}/{repo}/contents/{dir...}", h.answer(listFiles))
 	srv := httptest.NewServer(mux)
@@ -192,22 +191,37 @@ func TestTokenStaysOnTheAPI(t *testing.T) {
 	}
 }
 
-func TestHeadIsGoneOnlyWhenTheBranchIs(t *testing.T) {
+func TestHeadResolvesOncePerRun(t *testing.T) {
+	hub := fakeGitHub(t, map[string][]fakeCommit{sonarrRp: {
+		{sha: commitH, branches: []string{"develop"}},
+		{sha: recordedP, branches: []string{"main"}},
+	}})
+	up := newUpstream("http://raw.invalid", hub.client(""))
+	first, err := up.head(t.Context(), sonarrRp, "develop")
+	if err != nil || first != commitH {
+		t.Fatalf("first read %s, %v; want %s", first, err, commitH)
+	}
+	const movedTo = "2222222222222222222222222222222222222222"
+	hub.mu.Lock()
+	hub.commits[sonarrRp] = []fakeCommit{{sha: movedTo, branches: []string{"develop"}}, {sha: recordedP, branches: []string{"main"}}}
+	hub.mu.Unlock()
+	sent := len(hub.sent())
+	again, err := up.head(t.Context(), sonarrRp, "develop")
+	if err != nil || again != first || len(hub.sent()) != sent {
+		t.Errorf("second read after a push %s, %v, %d requests; want %s and none", again, err, len(hub.sent())-sent, first)
+	}
+	if other, err := up.head(t.Context(), sonarrRp, "main"); err != nil || other != recordedP {
+		t.Errorf("another branch %s, %v; want %s", other, err, recordedP)
+	}
+}
+
+func TestHeadReadsOneBranch(t *testing.T) {
 	hub := fakeGitHub(t, map[string][]fakeCommit{sonarrRp: {{sha: commitH, branches: []string{"develop", "feat/v5"}}}})
 	up := newUpstream("http://raw.invalid", hub.client(""))
-	for _, tc := range []struct {
-		name, repo, branch string
-		gone               bool
-	}{
-		{"the repository lacks the branch", sonarrRp, "main", true},
-		{"a branch begins with the name", sonarrRp, "feat", true},
-		{"GitHub shows no such repository", radarrRp, "develop", false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if head, err := up.head(t.Context(), tc.repo, tc.branch); err == nil || errors.Is(err, errNotFound) != tc.gone {
-				t.Errorf("got %s, %v; want an error, errNotFound %t", head, err, tc.gone)
-			}
-		})
+	for _, branch := range []string{"main", "feat"} {
+		if head, err := up.head(t.Context(), sonarrRp, branch); !errors.Is(err, errNotFound) {
+			t.Errorf("a branch the repository lacks, %s: %s, %v; want not found", branch, head, err)
+		}
 	}
 	if head, err := up.head(t.Context(), sonarrRp, "feat/v5"); err != nil || head != commitH {
 		t.Errorf("a branch with a slash: %s, %v; want %s", head, err, commitH)

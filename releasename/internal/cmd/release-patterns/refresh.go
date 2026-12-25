@@ -66,10 +66,6 @@ func (r *refreshRun) run(ctx context.Context, log io.Writer) error {
 	if err != nil {
 		return err
 	}
-	sets, err := readSets(r.root, m)
-	if err != nil {
-		return err
-	}
 	from, date, err := readRecorded(rootPath(r.root, generated), m)
 	if err != nil {
 		return err
@@ -93,11 +89,7 @@ func (r *refreshRun) run(ctx context.Context, log io.Writer) error {
 	if err != nil {
 		return err
 	}
-	setN, err := setNotices(ctx, r.up, r.root, sets)
-	if err != nil {
-		return err
-	}
-	notices, err := w.notices(ctx, setN)
+	notices, err := w.notices(ctx)
 	if err != nil {
 		return err
 	}
@@ -274,7 +266,7 @@ func compare(root string, regenerated []namedFile) ([]changedFile, error) {
 func propose(m *manifest, from, to map[string]string, share string, changed []changedFile, notices []notice) *proposal {
 	p := &proposal{notices: notices}
 	moved := slices.ContainsFunc(changed, func(f changedFile) bool { return f.moved })
-	if len(changed) == 0 || !moved && !slices.ContainsFunc(notices, func(n notice) bool { return !n.regenerate }) {
+	if len(changed) == 0 || !moved && len(notices) == 0 {
 		return p
 	}
 	for _, f := range changed {
@@ -313,23 +305,11 @@ func prBody(m *manifest, from, to map[string]string, share string, changed []nam
 		names[i] = "`" + path.Base(f.name) + "`"
 	}
 	fmt.Fprintf(&b, "\nChanged: %s. %s.\n", strings.Join(names, ", "), strings.TrimPrefix(share, "release-patterns: "))
-	sets := 0
-	for i := range notices {
-		if notices[i].regenerate {
-			sets++
-		}
-	}
-	switch retired := len(notices) - sets; {
-	case retired == 1:
+	switch n := len(notices); {
+	case n == 1:
 		b.WriteString("\n1 notice lists an upstream change outside the import, as a `community-data` issue. Merging records the commits above, which closes that issue, so review it first.\n")
-	case retired > 1:
-		fmt.Fprintf(&b, "\n%d notices list upstream changes outside the import, one `community-data` issue each. Merging records the commits above, which closes those issues, so review them first.\n", retired)
-	}
-	switch {
-	case sets == 1:
-		b.WriteString("\n1 notice names an episode set to update. Merging this does not close it: updating the set does.\n")
-	case sets > 1:
-		fmt.Fprintf(&b, "\n%d notices name episode sets to update. Merging this does not close them: updating the sets does.\n", sets)
+	case n > 1:
+		fmt.Fprintf(&b, "\n%d notices list upstream changes outside the import, one `community-data` issue each. Merging records the commits above, which closes those issues, so review them first.\n", n)
 	}
 	return b.String()
 }
