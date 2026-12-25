@@ -51,6 +51,14 @@ func start(t *testing.T, v version) (*Client, *arrtest.Server) {
 	return c, s
 }
 
+// asked are the requests that find out which version answers.
+func (v version) asked(then ...string) []string {
+	if v == four {
+		then = append([]string{"GET /api/v3/system/status"}, then...)
+	}
+	return append([]string{"GET /api/v5/system/status"}, then...)
+}
+
 func serve(t *testing.T, s *arrtest.Server, v version) {
 	t.Helper()
 	s.On("GET /api/v5/system/status", arrtest.NotFound(t, "sonarr/v4-api-v3/v5-system-status-404"))
@@ -253,9 +261,9 @@ func TestOrders(t *testing.T) {
 // Job", aired first, is S01E02.
 func TestTheNumbersAreThoseOfTheOrder(t *testing.T) {
 	c, s := start(t, five)
-	s.On("GET /api/v5/episode?seriesId=2", arrtest.File(t, five.dir+"episodes-firefly.json"))
+	s.On("GET /api/v5/episode?seriesId=5", arrtest.File(t, five.dir+"episodes-firefly.json"))
 	s.On("GET /api/v5/episodefile?seriesId=2", arrtest.File(t, five.dir+"episodefiles-firefly.json"))
-	episodes, err := c.Episodes(t.Context(), 2)
+	episodes, err := c.Episodes(t.Context(), 5)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -301,7 +309,7 @@ func TestSonarr5OverTheOldAPI(t *testing.T) {
 // read here.
 func TestEveryField(t *testing.T) {
 	series := Series{
-		Title: "Example Show", OriginalLanguage: "Japanese", TitleSlug: "example-show", Order: Order{Type: "official", Official: true},
+		Title: "Example Show", OriginalLanguage: "Japanese", TitleSlug: "example-show", Folder: "/tv/example-show", Order: Order{Type: "official", Official: true},
 		AlternateTitles: []string{"Example Alt", "Second Alt"}, Tags: []int{3, 1},
 		IDs: ExternalIDs{IMDb: "tt0000004", TVDB: 900001, TMDB: 800003}, ID: 41, Year: 2011, FileCount: 12,
 	}
@@ -630,7 +638,7 @@ func TestReleases(t *testing.T) {
 		if _, err := c.EpisodeReleases(t.Context(), 7); !isStatus(err, 500) {
 			t.Errorf("err = %v, want the 500", err)
 		}
-		wantSent(t, s, episode) // once: each search counts at the indexers
+		wantSent(t, s, v.asked(episode)...) // once: each search counts at the indexers
 	})
 }
 
@@ -660,7 +668,8 @@ func TestPosterRescanAndGrabGoToTheRightAPI(t *testing.T) {
 		if err := c.Grab(t.Context(), "g-1", 3); err != nil {
 			t.Error(err)
 		}
-		wantSent(t, s, "GET "+v.prefix+"/mediacover/41/poster.jpg", "POST "+v.prefix+"/command", "POST "+v.prefix+"/release")
+		want := []string{"GET " + v.prefix + "/mediacover/41/poster.jpg", "POST " + v.prefix + "/command"}
+		wantSent(t, s, append(want, v.asked("POST "+v.prefix+"/release")...)...)
 	})
 }
 
@@ -706,4 +715,26 @@ func TestNew(t *testing.T) {
 	if got := (&Series{TitleSlug: "the-show"}).WebURL("https://s.example/sonarr/"); got != "https://s.example/sonarr/series/the-show" {
 		t.Errorf("WebURL = %q", got)
 	}
+}
+
+// TestAnswersForAnotherSeries: a path of the wrong series would put a subtitle beside
+// the wrong video.
+func TestAnswersForAnotherSeries(t *testing.T) {
+	both(t, func(t *testing.T, v version) {
+		c, s := start(t, v)
+		s.On("GET "+v.prefix+"/episode?seriesId=41", arrtest.OK(`[{"id":1,"seriesId":42}]`))
+		_, err := c.Episodes(t.Context(), 41)
+		wantField(t, err, "/[]/seriesId")
+		s.On("GET "+v.prefix+"/episode?seriesId=41&"+v.files, arrtest.OK(`[{"id":1,"seriesId":41,"episodeFileId":5,"episodeFile":{"id":6,"path":"/tv/x.mkv"}}]`))
+		_, err = c.EpisodesWithFiles(t.Context(), 41)
+		wantField(t, err, "/[]/episodeFile/id")
+	})
+}
+
+// TestAVersionThatDoesNotFitItsAPI: a proxy that changes the path.
+func TestAVersionThatDoesNotFitItsAPI(t *testing.T) {
+	s := arrtest.New(t)
+	s.On("GET /api/v5/system/status", arrtest.OK(`{"appName":"Sonarr","version":"4.0.20.3014"}`))
+	_, err := client(t, s.URL).Info(t.Context())
+	wantField(t, err, "/version")
 }

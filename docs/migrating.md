@@ -12,7 +12,8 @@ Making a client:
 - `WithProxy(fn)` becomes a setting of that client: `httpclient.New(30*time.Second, httpclient.WithProxy(fn))`. `WithHTTPClient(c)` is that argument.
 - `WithMaxAttempts`, `WithBaseDelay`, `WithLogger` and `WithObserver` come from `httpclient` and are passed to `New` as before.
 - `WithTimeout` is gone. The client's own `Timeout` bounds one try, and the context the whole call. A search for releases can take minutes: give it a client with a longer `Timeout`.
-- `WithLoggedErrorText` is gone: no error holds the server's text.
+- `WithLoggedErrorText` is gone: the text of no error holds what the server wrote. A refusal keeps it for `(*rest.RefusedError).Said`; never log that.
+- A `CheckRedirect` of your `http.Client` is not used. A read follows a redirect only below the address you gave, and everything else none.
 - `New` takes a key with any printable character but a space.
 - `Close` is gone. The connections are those of your `http.Client`.
 - Ask `client.Unencrypted()` once and say it in your own log.
@@ -21,6 +22,7 @@ The version of the server:
 
 - `Info` is `arrapi.Info` for both packages. `InstanceName` is `Name`. `Started` and `DataFolder` are new. `Deprecated` is gone.
 - `Features` is gone: every flag was true from Sonarr 5 alone, so ask `info.API == arrapi.APIv5`.
+- What the client found out counts for a minute. `Grab` and the searches for releases ask in any case.
 - `Pin`, `Pinned` and `ServerChangedError` are gone. Call `Info` before and after a long reading, and read again if `Version`, `API` or `Started` differ. An update in between can also make a call fail like any other.
 - `Check` is gone: make a client and call `Info`. [Checking an address and a key](errors.md#checking-an-address-and-a-key) says what each error means.
 - The header `X-Application-Version` is not read any more, so a proxy may drop it.

@@ -87,7 +87,13 @@ func (c *Client) episodes(ctx context.Context, seriesID int, withFiles bool) ([]
 	default:
 		q.Set("includeEpisodeFile", "true")
 	}
-	return arr.List(ctx, t, rest.Request{Route: "/episode", Query: q}, (*episodeRow).episode)
+	return arr.List(ctx, t, rest.Request{Route: "/episode", Query: q}, func(w *episodeRow) (Episode, arr.Flaw) {
+		e, flaw := w.episode()
+		if flaw == (arr.Flaw{}) && e.SeriesID != seriesID {
+			flaw = arr.Flaw{Field: "seriesId", Text: "it is another series than asked for"}
+		}
+		return e, flaw
+	})
 }
 
 // EpisodeFiles reads every episode file of a series. A series Sonarr does not have is
@@ -180,7 +186,7 @@ func (c *Client) EpisodeReleases(ctx context.Context, episodeID int) ([]Release,
 }
 
 func (c *Client) releases(ctx context.Context, q url.Values) ([]Release, error) {
-	t := c.server.Ask(ctx)
+	t := c.server.AskAfresh(ctx)
 	r := rest.Request{Route: "/release", Query: q, Once: true}
 	if t.Speaks(arrapi.APIv5) {
 		return arr.List(ctx, t, r, (*releaseRowV5).release)

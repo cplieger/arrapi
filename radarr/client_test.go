@@ -110,7 +110,7 @@ func TestEveryField(t *testing.T) {
 			RelativePath: "Example Movie (2011).mkv", Path: "/movies/Example Movie (2011)/Example Movie (2011).mkv",
 			SceneName: "Example.Movie.2011.1080p.BluRay-GRP", ReleaseGroup: "GRP", ID: 55, Size: 7340032001,
 		},
-		Title: "Example Movie", OriginalLanguage: "Japanese", IDs: ExternalIDs{IMDb: "tt0000004", TMDB: 800003},
+		Title: "Example Movie", Folder: "/movies/Example Movie (2011)", OriginalLanguage: "Japanese", IDs: ExternalIDs{IMDb: "tt0000004", TMDB: 800003},
 		AlternateTitles: []string{"Example Alt", "Second Alt"}, Tags: []int{3, 1}, ID: 41, Year: 2011, HasFile: true,
 	})
 }
@@ -296,7 +296,8 @@ func TestReleases(t *testing.T) {
 	if _, err := c.MovieReleases(t.Context(), 41); !isStatus(err, 503) {
 		t.Errorf("err = %v, want the 503", err)
 	}
-	wantSent(t, s, search, search) // once each: every search counts at the indexers
+	const asked = "GET /api/v3/system/status"
+	wantSent(t, s, asked, search, asked, search) // once each: every search counts at the indexers
 }
 
 func TestPosterRescanAndGrab(t *testing.T) {
@@ -319,7 +320,8 @@ func TestPosterRescanAndGrab(t *testing.T) {
 	if got := s.Bodies()[0]; !strings.Contains(got, `"name":"RescanMovie"`) || !strings.Contains(got, `"movieId":41`) {
 		t.Errorf("the rescan's body = %s", got)
 	}
-	wantSent(t, s, "GET /api/v3/mediacover/41/poster.jpg", "POST /api/v3/command", "POST /api/v3/release", "POST /api/v3/release")
+	wantSent(t, s, "GET /api/v3/mediacover/41/poster.jpg", "POST /api/v3/command",
+		"GET /api/v3/system/status", "POST /api/v3/release", "GET /api/v3/system/status", "POST /api/v3/release")
 }
 
 // TestBadArgumentsAreNotSent: 0 is what an app has that does not know the id.

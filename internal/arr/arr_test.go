@@ -195,6 +195,25 @@ func TestTheVersionIsKept(t *testing.T) {
 	wantSent(t, s, tagsV3, statusV5, tagsV5, tagsV5)
 }
 
+// TestTheVersionIsAskedAgainAfterAWhile: an updated Sonarr 5 answers over the old API
+// too, so no call fails.
+func TestTheVersionIsAskedAgainAfterAWhile(t *testing.T) {
+	s := arrtest.New(t)
+	sonarr4(t, s)
+	c := sonarr(t, s)
+	c.Ask(t.Context())
+	sonarr5(t, s)
+	if !c.Ask(t.Context()).Speaks(arrapi.APIv3) {
+		t.Error("asked again at once")
+	}
+	old := *c.kept.Load()
+	old.at = old.at.Add(-keepFor)
+	c.kept.Store(&old)
+	if !c.Ask(t.Context()).Speaks(arrapi.APIv5) {
+		t.Error("the update was not noticed after a while")
+	}
+}
+
 // TestInfoIsWhatTheOtherCallsGoBy: asking afresh notices an update no call failed at.
 func TestInfoIsWhatTheOtherCallsGoBy(t *testing.T) {
 	s := arrtest.New(t)
@@ -408,6 +427,7 @@ func TestGrab(t *testing.T) {
 		"a break":                 {answer: arrtest.Answer{Break: true}, want: open},
 		"a page":                  {answer: arrtest.OK("<html>"), want: open},
 		"another answer":          {answer: arrtest.OK("{}"), want: open},
+		"another release":         {answer: arrtest.OK(`{"guid":"g-2","indexerId":3}`), want: open},
 		"nobody knows the server": {status: arrtest.Status(503), want: notSent},
 	} {
 		t.Run(name, func(t *testing.T) {

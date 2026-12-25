@@ -136,7 +136,7 @@ func Grab(ctx context.Context, s *Server, guid string, indexerID int) error {
 	if err := CheckID("indexer id", indexerID); err != nil {
 		return err
 	}
-	t := s.Ask(ctx)
+	t := s.AskAfresh(ctx)
 	r := rest.Request{Method: http.MethodPost, Route: "/release", Body: GrabRow{GUID: guid, IndexerID: indexerID}}
 	var w *GrabRow
 	if err := t.do(ctx, &r, &w); err != nil {
@@ -145,8 +145,8 @@ func Grab(ctx context.Context, s *Server, guid string, indexerID int) error {
 		}
 		return err
 	}
-	if w == nil || w.GUID == "" {
-		return t.unusable(r, Missing("/guid"))
+	if w == nil || w.GUID != guid || w.IndexerID != indexerID {
+		return t.unusable(r, Flaw{"/guid", "it is not the release asked for"})
 	}
 	return nil
 }

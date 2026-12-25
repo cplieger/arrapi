@@ -17,6 +17,7 @@ type seriesRow struct {
 	Title            string                 `json:"title"`
 	OriginalTitle    string                 `json:"originalTitle"`
 	TitleSlug        string                 `json:"titleSlug"`
+	Path             string                 `json:"path"`
 	IMDbID           string                 `json:"imdbId"`
 	SeasonType       string                 `json:"seasonType"`
 	OriginalLanguage arr.Named              `json:"originalLanguage"`
@@ -67,7 +68,7 @@ func seriesOf(t arr.Talk) func(*seriesRow) (Series, arr.Flaw) {
 		}
 		return Series{
 			Title: w.Title, OriginalTitle: w.OriginalTitle, Language: w.Language.Name, OriginalLanguage: w.OriginalLanguage.Name,
-			TitleSlug: w.TitleSlug, Order: order, Translations: translations, AlternateTitles: arr.Titles(w.AlternateTitles),
+			TitleSlug: w.TitleSlug, Folder: w.Path, Order: order, Translations: translations, AlternateTitles: arr.Titles(w.AlternateTitles),
 			Tags: w.Tags, IDs: ExternalIDs{IMDb: w.IMDbID, AniList: w.AniListIDs, TVDB: w.TVDBID, TMDB: w.TMDBID},
 			ID: w.ID, Year: w.Year, FileCount: w.Statistics.EpisodeFileCount,
 		}, arr.Flaw{}
@@ -113,6 +114,9 @@ func (w *episodeRow) episode() (Episode, arr.Flaw) {
 		file, flaw := w.EpisodeFile.file()
 		if flaw != (arr.Flaw{}) {
 			return Episode{}, arr.Flaw{Field: "episodeFile/" + flaw.Field, Text: flaw.Text}
+		}
+		if file.ID != w.EpisodeFileID {
+			return Episode{}, arr.Flaw{Field: "episodeFile/id", Text: "it is another file than episodeFileId says"}
 		}
 		e.File = &file
 	}

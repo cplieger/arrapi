@@ -117,7 +117,7 @@ func (c *Client) MovieReleases(ctx context.Context, movieID int) ([]Release, err
 		return nil, err
 	}
 	r := rest.Request{Route: "/release", Query: ofMovie(movieID), Once: true}
-	return arr.List(ctx, c.server.Ask(ctx), r, (*releaseRow).release)
+	return arr.List(ctx, c.server.AskAfresh(ctx), r, (*releaseRow).release)
 }
 
 // Grab asks Radarr to download a release of a search it ran in the last 30 minutes,

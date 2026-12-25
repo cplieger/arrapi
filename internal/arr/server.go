@@ -31,10 +31,20 @@ const (
 // Server is one Sonarr or Radarr.
 type Server struct {
 	rest *rest.Service
-	kept atomic.Pointer[arrapi.Info] // nil until a server answered, and after every failed call
+	kept atomic.Pointer[known] // nil until a server answered, and after every failed call
 	app  string
 	apis []arrapi.API
 }
+
+// known is what a server said of itself, and when.
+type known struct {
+	at time.Time
+	arrapi.Info
+}
+
+// keepFor is how long that counts. An updated Sonarr 5 goes on answering over the API
+// of Sonarr 4 with other episode numbers, and not every call can notice it.
+const keepFor = time.Minute
 
 // Connect is app's server at address. apis are the versions to look for, the newest
 // first.
@@ -80,10 +90,10 @@ func (s *Server) Info(ctx context.Context) (arrapi.Info, error) {
 	if err != nil {
 		return arrapi.Info{}, err
 	}
-	return *info, nil
+	return info.Info, nil
 }
 
-func (s *Server) find(ctx context.Context) (*arrapi.Info, error) {
+func (s *Server) find(ctx context.Context) (*known, error) {
 	info, err := s.status(ctx, s.apis[0])
 	for _, api := range s.apis[1:] {
 		if statusOf(err) == http.StatusNotFound {
@@ -94,7 +104,7 @@ func (s *Server) find(ctx context.Context) (*arrapi.Info, error) {
 	return info, err
 }
 
-func (s *Server) status(ctx context.Context, api arrapi.API) (*arrapi.Info, error) {
+func (s *Server) status(ctx context.Context, api arrapi.API) (*known, error) {
 	r := rest.Request{Route: "/api/" + string(api) + "/system/status"}
 	var w *Status
 	if err := s.rest.Do(ctx, r, &w); err != nil {
@@ -103,8 +113,11 @@ func (s *Server) status(ctx context.Context, api arrapi.API) (*arrapi.Info, erro
 	if flaw := s.judge(api, w); flaw != (Flaw{}) {
 		return nil, unusable(r, flaw)
 	}
-	return &arrapi.Info{Version: w.Version, API: api, Name: w.InstanceName, Started: w.StartTime, DataFolder: w.AppData}, nil
+	info := arrapi.Info{Version: w.Version, API: api, Name: w.InstanceName, Started: w.StartTime, DataFolder: w.AppData}
+	return &known{at: time.Now(), Info: info}, nil
 }
+
+const version = "/version"
 
 // judge says why w is no answer of a server that is read over api.
 func (s *Server) judge(api arrapi.API, w *Status) Flaw {
@@ -114,11 +127,13 @@ func (s *Server) judge(api arrapi.API, w *Status) Flaw {
 	case !strings.EqualFold(w.AppName, s.app):
 		return Flaw{"/appName", "it is another app than " + s.app}
 	case w.Version == "":
-		return Flaw{"/version", "it is missing"}
+		return Flaw{version, "it is missing"}
+	case s.app == Sonarr && api == arrapi.APIv5 && strings.HasPrefix(w.Version, "4."):
+		return Flaw{version, "it is Sonarr 4, which has no /api/v5; does a proxy change the path?"}
 	case s.app == Sonarr && api == arrapi.APIv3 && !strings.HasPrefix(w.Version, "4."):
 		// Over its API v3, Sonarr 5 sends the numbers of any episode order as if
 		// they were the aired ones.
-		return Flaw{"/version", "it is not Sonarr 4, and /api/v5 answers 404; does a proxy hide it?"}
+		return Flaw{version, "it is not Sonarr 4, and /api/v5 answers 404; does a proxy hide it?"}
 	}
 	return Flaw{}
 }
@@ -126,17 +141,22 @@ func (s *Server) judge(api arrapi.API, w *Status) Flaw {
 // Talk is one call's view of the server.
 type Talk struct {
 	server *Server
-	info   *arrapi.Info
+	info   *known
 	err    error // why it is not known who answers; info is nil then
 }
 
-// Ask gives what is known of the server and asks it if nothing is. An error comes
-// out of the call the Talk is used for.
+// Ask gives what is known of the server and asks it if nothing is, or not lately. An
+// error comes out of the call the Talk is used for.
 func (s *Server) Ask(ctx context.Context) Talk {
-	info, err := s.kept.Load(), error(nil)
-	if info == nil {
-		info, err = s.find(ctx)
+	if info := s.kept.Load(); info != nil && time.Since(info.at) < keepFor {
+		return Talk{server: s, info: info}
 	}
+	return s.AskAfresh(ctx)
+}
+
+// AskAfresh asks in any case, for a call that costs something.
+func (s *Server) AskAfresh(ctx context.Context) Talk {
+	info, err := s.find(ctx)
 	return Talk{server: s, info: info, err: err}
 }
 

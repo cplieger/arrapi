@@ -16,6 +16,7 @@ type Series struct {
 	Language         string // Sonarr 5: the language of its data, as Sonarr names it, such as "English"
 	OriginalLanguage string // as Sonarr names it, "" if it does not know
 	TitleSlug        string
+	Folder           string // as Sonarr sees it
 	Order            Order
 	Translations     []Translation // Sonarr 5
 	AlternateTitles  []string

@@ -10,6 +10,7 @@ type movieRow struct {
 	MovieFile        *arr.FileRow           `json:"movieFile"`
 	Title            string                 `json:"title"`
 	IMDbID           string                 `json:"imdbId"`
+	Path             string                 `json:"path"`
 	OriginalLanguage arr.Named              `json:"originalLanguage"`
 	AlternateTitles  arr.Rows[arr.TitleRow] `json:"alternateTitles"`
 	Tags             arr.Rows[int]          `json:"tags"`
@@ -24,7 +25,7 @@ func (w *movieRow) movie() (Movie, arr.Flaw) {
 		return Movie{}, arr.Missing("id")
 	}
 	m := Movie{
-		Title: w.Title, OriginalLanguage: w.OriginalLanguage.Name, IDs: ExternalIDs{IMDb: w.IMDbID, TMDB: w.TMDBID},
+		Title: w.Title, Folder: w.Path, OriginalLanguage: w.OriginalLanguage.Name, IDs: ExternalIDs{IMDb: w.IMDbID, TMDB: w.TMDBID},
 		AlternateTitles: arr.Titles(w.AlternateTitles), Tags: w.Tags, ID: w.ID, Year: w.Year, HasFile: w.HasFile,
 	}
 	if f := w.MovieFile; f != nil {

@@ -13,6 +13,7 @@ import (
 type Movie struct {
 	File             *MovieFile // nil if it has none
 	Title            string
+	Folder           string // as Radarr sees it; the movie has it before it has a file
 	OriginalLanguage string // as Radarr names it, such as "English"; "" if it does not know
 	IDs              ExternalIDs
 	AlternateTitles  []string
