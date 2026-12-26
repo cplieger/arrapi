@@ -26,6 +26,7 @@ const (
 type frameServer struct {
 	srv     *httptest.Server
 	first   atomic.Pointer[func(conn io.WriteCloser, stream uint32)]
+	conns   atomic.Int32
 	streams atomic.Int32
 	bodies  atomic.Int32 // requests whose headers left a body open, and DATA frames
 }
@@ -44,6 +45,7 @@ func newFrameServer(t *testing.T) *frameServer {
 
 func (s *frameServer) serve(conn *tls.Conn) {
 	defer conn.Close()
+	s.conns.Add(1)
 	if _, err := io.CopyN(io.Discard, conn, int64(len("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"))); err != nil {
 		return
 	}
@@ -109,6 +111,7 @@ func TestGetOnceOverHTTP2(t *testing.T) {
 			c := newClient(t, s.srv.URL, transport.Config{HTTPClient: s.srv.Client()})
 			d := detect(t, c, &fake{}, v4)
 			s.streams.Store(0)
+			s.conns.Store(0)
 			if tc.first != nil {
 				s.first.Store(&tc.first)
 			}
@@ -116,6 +119,9 @@ func TestGetOnceOverHTTP2(t *testing.T) {
 			res := c.GetOnce(t.Context(), d, "/api/v3/release?movieId=7", transport.MaxListBytes, &out)
 			if res.Accepted() == tc.fails || (out.ID == 7) == tc.fails {
 				t.Errorf("GetOnce = (%+v, verdict %v, err %v), want failure %v", out, res.Verdict, res.Err, tc.fails)
+			}
+			if s.conns.Load() == 0 {
+				t.Error("the search went out on the probe's connection, want a new one")
 			}
 			if n := s.streams.Load(); n != tc.streams {
 				t.Errorf("server saw the search on %d streams, want %d", n, tc.streams)

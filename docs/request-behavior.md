@@ -167,7 +167,7 @@ A `*GrabError` wraps the refusal's `*arrapi.StatusError`, so `errors.As` reaches
 
 ## Release searches
 
-`SeasonReleases` and `EpisodeReleases` on `sonarr.Client`, and `MovieReleases` on `radarr.Client`, run the server's interactive search, which queries every indexer the server has enabled. Each runs a fresh detection, then sends the search once. Each search opens a new connection, so Go's own HTTP client does not send it again either when the connection breaks before the answer. Only an HTTP/2 server that refuses the request unprocessed gets it a second time. No answer is retried, and an answer from another server version is an `*arrapi.ServerChangedError`, not a search sent again there. Call again to search again.
+`SeasonReleases` and `EpisodeReleases` on `sonarr.Client`, and `MovieReleases` on `radarr.Client`, run the server's interactive search, which queries every indexer the server has enabled. Each runs a fresh detection, then sends the search once. Each search opens a new connection, so Go's own HTTP client does not send it again either when the connection breaks before the answer. Only an HTTP/2 server that refuses the request unprocessed gets it a second time, and a redirect to the same origin is followed ([Redirects](#redirects)). No answer is retried, and an answer from another server version is an `*arrapi.ServerChangedError`, not a search sent again there. Call again to search again.
 
 - A search can take minutes. Each attempt ends at your context's deadline, else at `WithTimeout` (default 120s), so pass a deadline when the server's indexers are slow.
 - The answer is read up to the list cap ([Size limits](#size-limits)).
