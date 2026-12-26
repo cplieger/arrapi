@@ -28,6 +28,8 @@ type Client struct {
 	state atomic.Pointer[State]
 	data  *http.Client // probes and reads: the exact-origin policy, then the caller's CheckRedirect
 	cmd   *http.Client // commands: no redirect is ever followed
+	// search is data for a CallSearch, over freshConns.
+	search *http.Client
 	// afterCompare, set only by internal tests while no call runs, runs after each
 	// version comparison in observeVersion and each matching epoch check in
 	// MarkUnknown, before any store or anchor.
@@ -73,11 +75,13 @@ func New(baseURL string, key masked.Secret, cfg Config) (*Client, error) {
 	data, cmd := *base, *base
 	data.Transport, cmd.Transport = obs, obs
 	data.CheckRedirect = readRedirectPolicy(base.CheckRedirect)
+	search := data
+	search.Transport = &observer{next: freshConns(next), c: c}
 	// Commands follow no redirect: net/http rewrites a POST answered 301, 302 or 303
 	// into a GET (net/http/client.go redirectBehavior), whose 2xx would read as the
 	// command's success.
 	cmd.CheckRedirect = httpclient.RefuseAllRedirects
-	c.data, c.cmd = &data, &cmd
+	c.data, c.cmd, c.search = &data, &cmd, &search
 	return c, nil
 }
 
@@ -93,6 +97,21 @@ func pooledTransport(proxy func(*http.Request) (*url.URL, error)) *http.Transpor
 	t.MaxIdleConns, t.MaxIdleConnsPerHost = 20, 5
 	t.IdleConnTimeout, t.TLSHandshakeTimeout = 90*time.Second, 10*time.Second
 	return t
+}
+
+// freshConns is next with a connection of its own for every request. net/http sends a
+// GET again when a kept HTTP/1.1 connection breaks before the answer, never when a new
+// one does (net/http/transport.go shouldRetryRequest); over HTTP/2 it repeats only what
+// the server refused to process. A RoundTripper that is not an *http.Transport has no
+// such setting and is returned as it is.
+func freshConns(next http.RoundTripper) http.RoundTripper {
+	t, ok := next.(*http.Transport)
+	if !ok {
+		return next
+	}
+	fresh := t.Clone()
+	fresh.DisableKeepAlives = true
+	return fresh
 }
 
 // BaseURL returns the configured base URL without a trailing slash.

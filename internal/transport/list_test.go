@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/cplieger/arrapi/v4"
@@ -339,6 +341,58 @@ func TestGetOnceEndsEveryOutcome(t *testing.T) {
 			t.Errorf("GetJSON = (verdict %v, next %v), want the read's transient (VerdictTransport, NextRetry)", res.Verdict, res.Next)
 		}
 	})
+}
+
+// net/http sends a GET again by itself when a kept connection breaks before its answer.
+func TestGetOnceIsNotSentAgainOnABrokenConnection(t *testing.T) {
+	clients := map[string]*http.Client{
+		"the default client":                    nil,
+		"a caller's client":                     {Transport: &http.Transport{}},
+		"a caller's client without a transport": {},
+	}
+	for name, hc := range clients {
+		t.Run(name, func(t *testing.T) {
+			f := newFake(t, nil)
+			c := newClient(t, f.srv.URL, transport.Config{HTTPClient: hc})
+			d := detect(t, c, f, v4)
+			// The probe and this search both end on a connection that could be kept.
+			f.set(reply(200, v4, `{"id":7}`))
+			if res := c.GetOnce(t.Context(), d, "/api/v3/release?movieId=7", transport.MaxListBytes, &wireItem{}); !res.Accepted() {
+				t.Fatalf("first search: %v", res.Err)
+			}
+			f.reset()
+			f.set(hijackAndClose)
+			res := c.GetOnce(t.Context(), d, "/api/v3/release?movieId=7", transport.MaxListBytes, &wireItem{})
+			if res.Verdict != transport.VerdictTransport || res.Next != transport.NextDone || res.Err == nil {
+				t.Errorf("GetOnce = (verdict %v, next %v, err %v), want (VerdictTransport, done, an error)", res.Verdict, res.Next, res.Err)
+			}
+			if got := f.requests(); len(got) != 1 {
+				t.Errorf("server saw %q, want the request once", got)
+			}
+		})
+	}
+}
+
+func TestGetOnceFollowsARedirect(t *testing.T) {
+	for _, code := range []int{http.StatusFound, http.StatusTemporaryRedirect} {
+		t.Run(strconv.Itoa(code), func(t *testing.T) {
+			f := newFake(t, nil)
+			c := newClient(t, f.srv.URL, transport.Config{})
+			d := detect(t, c, f, v4)
+			f.set(func(w http.ResponseWriter, r *http.Request) {
+				if !strings.HasPrefix(r.URL.Path, "/sonarr/") {
+					http.Redirect(w, r, "/sonarr"+r.URL.RequestURI(), code)
+					return
+				}
+				reply(200, v4, `{"id":7}`)(w, r)
+			})
+			var out wireItem
+			res := c.GetOnce(t.Context(), d, "/api/v3/release?movieId=7", transport.MaxListBytes, &out)
+			if !res.Accepted() || out.ID != 7 {
+				t.Errorf("GetOnce = (%+v, verdict %v, err %v), want id 7 from the redirect's target", out, res.Verdict, res.Err)
+			}
+		})
+	}
 }
 
 func TestGetListOnce(t *testing.T) {

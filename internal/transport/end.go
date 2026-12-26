@@ -153,6 +153,17 @@ func attributed(verdict Verdict, call Call) bool {
 	return verdict == VerdictStatus && call != CallProbe
 }
 
+func (c *Client) clientFor(call Call) *http.Client {
+	switch call {
+	case CallMutation:
+		return c.cmd
+	case CallSearch:
+		return c.search
+	default:
+		return c.data
+	}
+}
+
 func (c *Client) send(ctx context.Context, a *attempt) (Meta, Result) {
 	t := newTag(a.shown, a.det, a.run)
 	actx, cancel := httpclient.ContextWithDefaultTimeout(ctx, c.cfg.Timeout)
@@ -170,13 +181,11 @@ func (c *Client) send(ctx context.Context, a *attempt) (Meta, Result) {
 	}
 	req.Header.Set(headerAPIKey, c.key.Reveal())
 	req.Header.Set("User-Agent", userAgent)
-	client := c.data
 	if a.call == CallMutation {
 		req.Header.Set("Content-Type", "application/json")
-		client = c.cmd
 	}
 
-	resp, doErr := client.Do(req) //nolint:bodyclose // every verdict arm below reads, captures or discards it
+	resp, doErr := c.clientFor(a.call).Do(req) //nolint:bodyclose // every verdict arm below reads, captures or discards it
 	end, resp, f := c.endAttempt(ctx, actx, t, resp, doErr)
 	var meta Meta
 	if end.Kind == EndAnswer {
