@@ -167,7 +167,7 @@ A `*GrabError` wraps the refusal's `*arrapi.StatusError`, so `errors.As` reaches
 
 ## Release searches
 
-`SeasonReleases` and `EpisodeReleases` on `sonarr.Client`, and `MovieReleases` on `radarr.Client`, run the server's interactive search, which queries every indexer the server has enabled. Each runs a fresh detection, then sends the search once. No answer is retried, and an answer from another server version is an `*arrapi.ServerChangedError`, not a search sent again there. Call again to search again.
+`SeasonReleases` and `EpisodeReleases` on `sonarr.Client`, and `MovieReleases` on `radarr.Client`, run the server's interactive search, which queries every indexer the server has enabled. Each runs a fresh detection, then sends the search once. Each search opens a new connection, so Go's own HTTP client does not send it again either when the connection breaks before the answer. Only an HTTP/2 server that refuses the request unprocessed gets it a second time. No answer is retried, and an answer from another server version is an `*arrapi.ServerChangedError`, not a search sent again there. Call again to search again.
 
 - A search can take minutes. Each attempt ends at your context's deadline, else at `WithTimeout` (default 120s), so pass a deadline when the server's indexers are slow.
 - The answer is read up to the list cap ([Size limits](#size-limits)).
@@ -178,6 +178,7 @@ A `*GrabError` wraps the refusal's `*arrapi.StatusError`, so `errors.As` reaches
 
 `WithHTTPClient(c)` sends every request, detection included, through copies of `c` whose `Transport` wraps the one in `c`, so arrapi sees every answer and every redirect. Your client keeps its connection pool, `Jar` and `Timeout`.
 
+- A [release search](#release-searches) goes out on a new connection, through a copy of your `*http.Transport` with keep-alives off. A `c.Transport` of another type is used as it is, so it decides whether a search is sent again when its connection breaks.
 - Reads keep the [redirect rules](#redirects) of the default client whatever `c.CheckRedirect` allows, so the key never follows a redirect to another origin. `c.CheckRedirect`, when set, runs after them and can refuse more. Commands follow none.
 - `c.Transport` must not follow redirects itself, as the `http.RoundTripper` contract requires. A transport that does hides a redirect from arrapi and can turn a command into a `GET` that reads as success.
 - arrapi's `WithTimeout` still bounds each attempt when your context has no deadline.
