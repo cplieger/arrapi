@@ -15,3 +15,6 @@ require (
 	github.com/cplieger/go/proxyrule v1.0.0-dev.1 // indirect
 	golang.org/x/net v0.65.0 // indirect
 )
+
+// A rewrite that was taken back the same day, 25 December 2026. Use v4.0.0-dev.77 or later.
+retract [v4.0.0-dev.73, v4.0.0-dev.76]
