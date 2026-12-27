@@ -101,19 +101,19 @@ func TestPostCommandUnreadableAnswerIsAcceptedWithIDZero(t *testing.T) {
 		_, _ = w.Write([]byte(`{"id":77`))
 	}
 	for name, tc := range map[string]struct {
-		h     http.HandlerFunc
-		class string
+		h    http.HandlerFunc
+		kind string
 	}{
-		"not JSON":          {reply(201, v4, "not a command resource"), "decode"},
-		"empty":             {reply(201, v4, ""), "decode"},
-		"null":              {reply(201, v4, "null"), "decode"},
-		"a string id":       {reply(201, v4, `{"id":"77"}`), "decode"},
-		"id 0":              {reply(201, v4, `{"id":0}`), "no_id"},
-		"a negative id":     {reply(201, v4, `{"id":-3}`), "no_id"},
-		"no id":             {reply(201, v4, `{"name":"SeriesSearch"}`), "no_id"},
-		"partial JSON":      {reply(201, v4, `{"id":77,`), "decode"},
-		"over the cap":      {reply(201, v4, `{"id":77,"x":"`+strings.Repeat("a", transport.MaxObjectBytes)+`"}`), "too_large"},
-		"cut by the server": {cut, "transport"},
+		"not JSON":          {reply(201, v4, "not a command resource"), "bad_answer"},
+		"empty":             {reply(201, v4, ""), "bad_answer"},
+		"null":              {reply(201, v4, "null"), "bad_answer"},
+		"a string id":       {reply(201, v4, `{"id":"77"}`), "bad_answer"},
+		"id 0":              {reply(201, v4, `{"id":0}`), "bad_answer"},
+		"a negative id":     {reply(201, v4, `{"id":-3}`), "bad_answer"},
+		"no id":             {reply(201, v4, `{"name":"SeriesSearch"}`), "bad_answer"},
+		"partial JSON":      {reply(201, v4, `{"id":77,`), "bad_answer"},
+		"over the cap":      {reply(201, v4, `{"id":77,"x":"`+strings.Repeat("a", transport.MaxObjectBytes)+`"}`), "bad_answer"},
+		"cut by the server": {cut, "no_answer"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			id, res, rec := postCommand(t, tc.h)
@@ -124,8 +124,8 @@ func TestPostCommandUnreadableAnswerIsAcceptedWithIDZero(t *testing.T) {
 			if len(got) != 1 {
 				t.Fatalf("logged %d unread-answer records, want 1", len(got))
 			}
-			if got[0]["path"] != "/api/v3/command" || got[0]["level"] != "WARN" || got[0]["error"] != tc.class {
-				t.Errorf("record = %v, want a WARN naming /api/v3/command and the class %q", got[0], tc.class)
+			if got[0]["path"] != "/api/v3/command" || got[0]["level"] != "WARN" || got[0]["error"] != tc.kind {
+				t.Errorf("record = %v, want a WARN naming /api/v3/command and the kind %q", got[0], tc.kind)
 			}
 		})
 	}

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/go/masked"
 	"github.com/cplieger/go/textsafe"
 )
 
@@ -22,7 +23,7 @@ func FuzzRedactionLeavesNoKey(f *testing.F) {
 	f.Add("k.y", "k.\xffk.y.y", 4)
 	f.Fuzz(func(t *testing.T, rawKey, text string, at int) {
 		key := strings.Map(func(r rune) rune {
-			if strings.ContainsRune(keyAlphabet, r) {
+			if arrapi.ValidKey(masked.NewSecret(string(r))) {
 				return r
 			}
 			return -1
@@ -66,7 +67,7 @@ func FuzzDecodeErrorLeavesNoKey(f *testing.F) {
 	f.Add("ab", `[{"ids":[`, "Text/", 0)
 	f.Fuzz(func(t *testing.T, rawKey, body, contentType string, at int) {
 		key := strings.Map(func(r rune) rune {
-			if strings.ContainsRune(keyAlphabet, r) {
+			if arrapi.ValidKey(masked.NewSecret(string(r))) {
 				return r
 			}
 			return -1

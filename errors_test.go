@@ -306,8 +306,8 @@ func TestServerChangedErrorError(t *testing.T) {
 		origin  = "http://sonarr.example:8989"
 		keyPath = "/api/v3/series/0123456789abcdef0123456789abcdef?apikey=0123456789abcdef" // gitleaks:allow: a key-shaped placeholder Error must never render
 	)
-	changed := "arrapi: http://sonarr.example:8989 answered with version 5.0.0.2635, but version 4.0.20.3014 also answered this client: the server behind the URL changed"
-	unconfirmed := "arrapi: http://sonarr.example:8989: version 4.0.20.3014 is no longer confirmed (an answer without X-Application-Version, a detection that failed, or another answer since): a later call uses a current detection or detects again"
+	changed := "arrapi: http://sonarr.example:8989 answered with another version than this client relied on: the server behind the URL changed"
+	unconfirmed := "arrapi: http://sonarr.example:8989: its version is no longer confirmed, so a later call checks it again"
 	tests := []struct {
 		name string
 		err  *arrapi.ServerChangedError
@@ -315,11 +315,7 @@ func TestServerChangedErrorError(t *testing.T) {
 	}{
 		{"another version answered", &arrapi.ServerChangedError{Origin: origin, Path: keyPath, From: "4.0.20.3014", To: "5.0.0.2635"}, changed},
 		{"no version answered", &arrapi.ServerChangedError{Origin: origin, Path: keyPath, From: "4.0.20.3014"}, unconfirmed},
-		{
-			"two versions the key presents alike",
-			&arrapi.ServerChangedError{Origin: origin, Path: keyPath, From: "4.[redacted].0.1", To: "4.[redacted].0.1"},
-			"arrapi: http://sonarr.example:8989 answered with version 4.[redacted].0.1, but version 4.[redacted].0.1 also answered this client: the server behind the URL changed",
-		},
+		{"two versions the key presents alike", &arrapi.ServerChangedError{Origin: origin, Path: keyPath, From: "4.[redacted].0.1", To: "4.[redacted].0.1"}, changed},
 		{
 			"with the answer that failed",
 			&arrapi.ServerChangedError{Status: &arrapi.StatusError{Code: 503, Path: keyPath}, Origin: origin, Path: keyPath, From: "4.0.20.3014", To: "5.0.0.2635"},
@@ -333,7 +329,7 @@ func TestServerChangedErrorError(t *testing.T) {
 				t.Errorf("Error() = %q, want %q", got, tc.want)
 			}
 			for _, rendered := range []string{got, fmt.Sprintf("%v", tc.err), fmt.Sprintf("%+v", tc.err)} {
-				for _, banned := range []string{"/api", "?", "0123456789abcdef", "Sonarr", "Radarr", "sent to", "before", "version ,", "  "} {
+				for _, banned := range []string{"/api", "?", "0123456789abcdef", "Sonarr", "Radarr", "sent to", "4.", "5.0", "  "} {
 					if strings.Contains(rendered, banned) {
 						t.Errorf("rendering %q contains %q", rendered, banned)
 					}
@@ -357,8 +353,8 @@ func TestServerChangedErrorRendersOneBoundedLine(t *testing.T) {
 			e := &arrapi.ServerChangedError{Origin: hostileOrigin, From: hostile, To: tc.to}
 			got := e.Error()
 			assertOneLine(t, got)
-			if strings.Contains(got, strings.Repeat("x", 65)) {
-				t.Errorf("Error() renders a version over 64 bytes")
+			if strings.Contains(got, "x") {
+				t.Errorf("Error() = %.80q renders a version", got)
 			}
 			if strings.Contains(got, strings.Repeat("o", 256)) {
 				t.Errorf("Error() renders an origin over 255 bytes")
@@ -368,31 +364,27 @@ func TestServerChangedErrorRendersOneBoundedLine(t *testing.T) {
 }
 
 func TestRedirectRefusedErrorRendersOneBoundedLine(t *testing.T) {
-	hostileOrigin := "http://a\r\nforged\u202e" + strings.Repeat("o", 1<<20)
-	hostileURL := "http://a\r\nforged\u202e" + strings.Repeat("u", 1<<20)
+	const origin, url = "http://portal.example", "http://portal.example/sonarr"
 	tests := []struct {
 		name   string
 		reason arrapi.RedirectReason
 		holds  string
 	}{
-		{"the zero reason", 0, "redirect to"},
-		{"another origin", arrapi.RedirectOtherOrigin, "redirect to"},
-		{"an https upgrade", arrapi.RedirectHTTPSUpgrade, "change the url to"},
+		{"the zero reason", 0, "redirect to another address refused"},
+		{"another origin", arrapi.RedirectOtherOrigin, "redirect to another address refused"},
+		{"an https upgrade", arrapi.RedirectHTTPSUpgrade, "change the url to https"},
 		{"the hop cap", arrapi.RedirectTooMany, "stopped after 5 redirects"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			e := &arrapi.RedirectRefusedError{Path: hostile, Origin: hostileOrigin, URL: hostileURL, Followed: 5, Reason: tc.reason}
+			e := &arrapi.RedirectRefusedError{Path: hostile, Origin: origin, URL: url, Followed: 5, Reason: tc.reason}
 			got := e.Error()
 			assertOneLine(t, got)
 			if !strings.Contains(got, tc.holds) {
 				t.Errorf("Error() = %.80q, want it to name %q", got, tc.holds)
 			}
-			if strings.Contains(got, strings.Repeat("o", 256)) {
-				t.Errorf("Error() renders an origin over 255 bytes")
-			}
-			if strings.Contains(got, strings.Repeat("u", 256)) {
-				t.Errorf("Error() renders a URL over 255 bytes")
+			if strings.Contains(got, "portal") {
+				t.Errorf("Error() = %.80q names the address the server chose", got)
 			}
 		})
 	}
@@ -426,7 +418,7 @@ func TestErrCommandOutcomeUnknownWrapsItsCause(t *testing.T) {
 	if got, ok := errors.AsType[*arrapi.ServerChangedError](err); !ok || got != changed {
 		t.Errorf("errors.As(*ServerChangedError) = %v, %v; want the cause", got, ok)
 	}
-	want := "arrapi: the command's outcome is unknown and it was not re-sent: arrapi: http://sonarr:8989 answered with version 5.0.0.2635"
+	want := "arrapi: the command's outcome is unknown and it was not re-sent: arrapi: http://sonarr:8989 answered with another version"
 	if got := err.Error(); !strings.HasPrefix(got, want) {
 		t.Errorf("Error() = %q, want prefix %q", got, want)
 	}

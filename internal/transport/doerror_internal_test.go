@@ -215,6 +215,18 @@ type counted struct{ reads *int }
 
 func (e counted) Error() string { *e.reads++; return "connection refused" }
 
+// TestFailedRequestIsNoAnswer: a request without an answer is KindNoAnswer, also when
+// its error is a copy without the key.
+func TestFailedRequestIsNoAnswer(t *testing.T) {
+	refused := &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}
+	for _, key := range []string{"test-key-7f3a", "refused"} {
+		err := internalClient(t, key).safeDoError("/api/v3/series", refused)
+		if got := arrapi.KindOf(err); got != arrapi.KindNoAnswer {
+			t.Errorf("with the key %q, KindOf(%v) = %v, want %v", key, err, got, arrapi.KindNoAnswer)
+		}
+	}
+}
+
 // quiet renders a fixed text over an inner error that holds more.
 type quiet struct{ inner error }
 

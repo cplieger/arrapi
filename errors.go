@@ -142,12 +142,12 @@ const (
 )
 
 // RedirectRefusedError is a redirect arrapi did not follow, so the X-Api-Key net/http
-// forwards across a redirect never reached the target. Origin and URL carry no path or
-// query of the target, and both are text to show rather than values to parse: an API
-// key the target's origin held reads [redacted], an origin over 255 bytes is cut with a
-// trailing marker, and URL is that origin with the base URL's path appended, which reads
-// [redacted] whole when it holds the key. Error cuts each of the two at 255 bytes as it
-// renders it, so a value a caller set is bounded too.
+// forwards across a redirect never reached the target. Origin and URL are the server's
+// choice, so Error leaves them to the caller to show. They carry no path or query of the
+// target, and both are text rather than values to parse: an API key the target's origin
+// held reads [redacted], an origin over 255 bytes is cut with a trailing marker, and URL
+// is that origin with the base URL's path appended, which reads [redacted] whole when it
+// holds the key.
 type RedirectRefusedError struct {
 	Path     string // the request path arrapi built for the call, relative to the base URL, never a redirect target's
 	Origin   string // scheme://host[:port] of the refused target
@@ -156,17 +156,16 @@ type RedirectRefusedError struct {
 	Reason   RedirectReason
 }
 
-// Error names the path and the fix: the hop cap, the URL to configure for an upgrade to
-// https, or the refused origin.
+// Error names the path arrapi asked for and what the redirect is.
 func (e *RedirectRefusedError) Error() string {
 	path := textsafe.SanitizeSingleLine(e.Path)
 	switch e.Reason {
 	case RedirectTooMany:
 		return fmt.Sprintf("arrapi: %s stopped after %d redirects", path, e.Followed)
 	case RedirectHTTPSUpgrade:
-		return fmt.Sprintf("arrapi: %s redirects to %s: change the url to %s", path, originText(e.Origin), originText(e.URL))
+		return fmt.Sprintf("arrapi: %s redirects to https on the same host: change the url to https, and check its port", path)
 	default:
-		return fmt.Sprintf("arrapi: %s redirect to %s refused", path, originText(e.Origin))
+		return fmt.Sprintf("arrapi: %s redirect to another address refused", path)
 	}
 }
 
@@ -328,15 +327,14 @@ type ServerChangedError struct {
 	To     string       // the version the evidence behind the error names, set only when it differs from From before presentation, so the presented strings can still read alike; "" when that evidence names no other version
 }
 
-// Error names Origin and the versions, never Path: a server change when To is set,
-// else that From is no longer confirmed.
+// Error names Origin, never Path, From or To: a server change when To is set, else that
+// the version is no longer confirmed.
 func (e *ServerChangedError) Error() string {
 	origin := originText(e.Origin)
-	from := serverText(e.From)
 	if e.To != "" {
-		return fmt.Sprintf("arrapi: %s answered with version %s, but version %s also answered this client: the server behind the URL changed", origin, serverText(e.To), from)
+		return fmt.Sprintf("arrapi: %s answered with another version than this client relied on: the server behind the URL changed", origin)
 	}
-	return fmt.Sprintf("arrapi: %s: version %s is no longer confirmed (an answer without X-Application-Version, a detection that failed, or another answer since): a later call uses a current detection or detects again", origin, from)
+	return fmt.Sprintf("arrapi: %s: its version is no longer confirmed, so a later call checks it again", origin)
 }
 
 // Unwrap returns Status, or nil when the answer was a success.
@@ -414,16 +412,7 @@ func (e *CheckError) Error() string {
 // Unwrap returns Err.
 func (e *CheckError) Unwrap() error { return e.Err }
 
-const (
-	// maxServerTextBytes matches the bound internal/transport owns (ServerTextBytes).
-	maxServerTextBytes = 64
-	maxOriginBytes     = 255
-)
-
-func serverText(s string) string {
-	text, _ := textsafe.SanitizeSingleLineCapped(s, maxServerTextBytes, "...")
-	return text
-}
+const maxOriginBytes = 255
 
 func originText(s string) string {
 	text, _ := textsafe.SanitizeSingleLineCapped(s, maxOriginBytes, "...")

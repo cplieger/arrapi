@@ -42,14 +42,14 @@ func onlyRecord(t *testing.T, out *bytes.Buffer, msg string) map[string]any {
 	return found[0]
 }
 
-// wantErrorAttr checks rec's error attribute: the class by default, and an error text
+// wantErrorAttr checks rec's error attribute: the kind by default, and an error text
 // holding want with WithLoggedErrorText(true).
-func wantErrorAttr(t *testing.T, rec map[string]any, class, want string, logged bool) {
+func wantErrorAttr(t *testing.T, rec map[string]any, kind, want string, logged bool) {
 	t.Helper()
 	got, _ := rec["error"].(string)
 	switch {
-	case !logged && got != class:
-		t.Errorf("%s: error = %q, want the class %q", rec["msg"], got, class)
+	case !logged && got != kind:
+		t.Errorf("%s: error = %q, want the kind %q", rec["msg"], got, kind)
 	case logged && !strings.Contains(got, want):
 		t.Errorf("%s: error = %q, want the error's text quoting %q", rec["msg"], got, want)
 	}
@@ -89,7 +89,7 @@ func TestReadRecordsCarryNoServerText(t *testing.T) {
 						t.Errorf("%s: app, path, status = %v, %v, %v; want Radarr, /api/v3/movie, 503",
 							msg, rec["app"], rec["path"], rec["status"])
 					}
-					wantErrorAttr(t, rec, "status", "arrapi: /api/v3/movie: HTTP 503", logged)
+					wantErrorAttr(t, rec, "transient", "arrapi: /api/v3/movie: HTTP 503", logged)
 				}
 				if strings.Contains(out.String(), serverMarker) {
 					t.Errorf("the log holds the server's text:\n%s", out)
@@ -135,7 +135,7 @@ func TestCommandRecordOfAnUnreadAnswerCarriesNoServerText(t *testing.T) {
 			if rec["app"] != "Radarr" || rec["path"] != "/api/v3/command" {
 				t.Errorf("app, path = %v, %v; want Radarr, /api/v3/command", rec["app"], rec["path"])
 			}
-			wantErrorAttr(t, rec, "transport", "arrapi: request /api/v3/command: transport failure", logged)
+			wantErrorAttr(t, rec, "no_answer", "arrapi: request /api/v3/command: transport failure", logged)
 			if strings.Contains(out.String(), serverMarker) {
 				t.Errorf("the log holds the server's text:\n%s", out)
 			}

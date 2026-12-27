@@ -1062,7 +1062,7 @@ func TestFailedDetectionAfterAnswerMarksUnknown(t *testing.T) {
 					if res.Verdict != transport.VerdictRefused || !ok {
 						t.Fatalf("a read on the old detection = (%v, %v), want refused", res.Verdict, res.Err)
 					}
-					if sce.To != arm.to || arm.to == "" && !strings.Contains(sce.Error(), base+": version "+v4+" is no longer confirmed") ||
+					if sce.To != arm.to || arm.to == "" && !strings.Contains(sce.Error(), base+": its version is no longer confirmed") ||
 						strings.Contains(sce.Error(), "/api") {
 						t.Errorf("refusal = %+v (%q), want To %q naming the origin and no path", sce, sce.Error(), arm.to)
 					}

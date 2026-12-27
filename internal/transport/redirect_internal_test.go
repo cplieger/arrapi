@@ -64,7 +64,7 @@ func TestRefusedUpgradeNamesTheHTTPSURL(t *testing.T) {
 			if res.Err == nil {
 				t.Fatal("the upgrade was followed")
 			}
-			want := "arrapi: /api/v3/series redirects to https://127.0.0.1:8443: change the url to " + tc.url
+			const want = "arrapi: /api/v3/series redirects to https on the same host: change the url to https, and check its port"
 			if res.Err.Error() != want {
 				t.Errorf("Error() = %q, want %q", res.Err.Error(), want)
 			}
@@ -104,12 +104,12 @@ func TestRefusalThatIsNotAnUpgradeNamesTheTarget(t *testing.T) {
 	epoch, _ := r.Anchor()
 	d := &Detection{Identity: Identity{App: "Sonarr", AppVersion: iv4}, Epoch: epoch}
 	res := c.GetJSON(t.Context(), d, "/api/v3/series", MaxListBytes, &out)
-	want := "arrapi: /api/v3/series redirect to " + srv.URL + " refused"
+	const want = "arrapi: /api/v3/series redirect to another address refused"
 	if res.Err == nil || res.Err.Error() != want {
 		t.Errorf("Err = %v, want %q", res.Err, want)
 	}
-	if refused, ok := errors.AsType[*arrapi.RedirectRefusedError](res.Err); !ok || refused.Reason != arrapi.RedirectOtherOrigin {
-		t.Errorf("Err = %v, want a *arrapi.RedirectRefusedError for %v", res.Err, arrapi.RedirectOtherOrigin)
+	if refused, ok := errors.AsType[*arrapi.RedirectRefusedError](res.Err); !ok || refused.Reason != arrapi.RedirectOtherOrigin || refused.Origin != srv.URL {
+		t.Errorf("Err = %#v, want a *arrapi.RedirectRefusedError for %v that names %s", refused, arrapi.RedirectOtherOrigin, srv.URL)
 	}
 }
 

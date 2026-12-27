@@ -6,7 +6,7 @@ This page sets out how arrapi detects the server's API, sends, retries, bounds a
 
 - `baseURL` must be an absolute `http` or `https` URL with a host and no query or fragment. A path is allowed, for a reverse proxy that serves the app under a sub-path. A trailing slash is removed.
 - `baseURL` must carry no user name or password. Sonarr and Radarr authenticate with the API key alone, so `sonarr.New`, `radarr.New`, `sonarr.Check` and `radarr.Check` refuse a base URL carrying user info; the error names the fault and the fix in words and renders no part of the URL, so a start-up log records no password. `Series.WebURL` and `Movie.WebURL` drop user info from the base URL you pass them.
-- The API key must not be empty or only whitespace, and may hold only letters, digits, `.`, `_` and `-`. A key Sonarr or Radarr generates is 32 hex digits and always passes. A key you set by hand (`Sonarr__Auth__ApiKey`, `Radarr__Auth__ApiKey` or `ApiKey` in `config.xml`), which the server accepts as written, must use only these characters, or `New` refuses it. `sonarr.New` and `radarr.New` return an error instead of a client when a check fails. The error names the rule, never the URL or the key.
+- The API key must not be empty or only whitespace, and may hold only letters, digits, `.`, `_` and `-`. A key Sonarr or Radarr generates is 32 hex digits and always passes. A key you set by hand (`Sonarr__Auth__ApiKey`, `Radarr__Auth__ApiKey` or `ApiKey` in `config.xml`), which the server accepts as written, must use only these characters, or `New` refuses it. `arrapi.ValidKey` answers the same question before you save a key. `sonarr.New` and `radarr.New` return an error instead of a client when a check fails. The error names the rule, never the URL or the key.
 - `New` sends no request and starts no goroutine. The first call detects the API.
 - The key is a `masked.Secret` (`github.com/cplieger/go/masked`), so a URL variable and a key variable cannot be swapped without a compile error. arrapi reveals it only to validate it, to set the `X-Api-Key` header and to match it for redaction. Every printer that reaches its methods renders `[redacted]`, or the empty string for the zero `Secret`, which `New` refuses as an empty key. `fmt` printing a struct's unexported field that holds one finds an address or masked bytes, never the key.
 - `WithObserver` is the one arrapi signature that takes or returns an httpclient type: it takes an `httpclient.Observer` from `github.com/cplieger/go/httpclient/v2` ([Observing calls](#observing-calls)). arrapi reports status, size, decode and redirect failures in its own types. An httpclient type can still be reachable inside an error arrapi returns: a proxy failure can hold an `*httpclient.ProxyConnectError` ([Outbound proxy](#outbound-proxy)), and an error your `CheckRedirect` or your transport returns can stay reachable ([Errors](#errors)). A client you do not observe, with no proxy and no redirect policy or transport of yours, needs no httpclient import.
@@ -103,16 +103,7 @@ arrapi writes these `slog` records, each labeled `arrapi`:
 
 Without `WithLogger`, the records go to `slog.Default()`. arrapi writes no other log lines. No record carries the key. `path` is the request path without its query, and `status` is the HTTP status of an error answer, absent when the failure had none. `version` is the answer's `X-Application-Version`, and `from` and `to` are the old and the new version: each is digits and dots, with the key redacted as in error text.
 
-By default no record carries free text the server sent: beyond the version header above, every attribute is arrapi's own. The `error` attribute is a fixed class, the first that the error matches:
-
-| Class | Error |
-| --- | --- |
-| `server_changed` | `*arrapi.ServerChangedError` |
-| `status` | `*arrapi.StatusError` |
-| `too_large` | `*arrapi.ResponseTooLargeError` |
-| `decode` | `*arrapi.DecodeError` |
-| `no_id` | a command answer with no id of 1 or more |
-| `transport` | any other error, such as a refused connection or a timeout |
+By default no record carries free text the server sent: beyond the version header above, every attribute is arrapi's own. The `error` attribute is the word of the error's kind, such as `transient` or `no_answer` ([Kinds of errors](#kinds-of-errors)).
 
 `WithLoggedErrorText(true)` makes `error` the error itself instead, and the handler decides how to render it. [`sonarr.WithLoggedErrorText`](https://pkg.go.dev/github.com/cplieger/arrapi/v4/sonarr#WithLoggedErrorText) says what that value can hold. The errors arrapi returns are the same with or without it.
 
@@ -207,8 +198,8 @@ When the proxy refuses that tunnel, the error holds httpclient's `*ProxyConnectE
 
 Every request carries the `X-Api-Key` header and a `User-Agent` that names arrapi. Go forwards `X-Api-Key` across a redirect, because `net/http` withholds only the headers it treats as sensitive, such as `Authorization` and `Cookie`. So every read, through the default client or your own, follows a redirect only to the same origin, the same scheme, host and port:
 
-- A redirect to another host or another port is refused, so the key never reaches another origin. The error reads `arrapi: <path> redirect to <origin> refused`.
-- A redirect from `http` to `https` on the same host is refused too. The error names the URL to configure, base path included, for example `change the url to https://sonarr.example:8989/sonarr`.
+- A redirect to another host or another port is refused, so the key never reaches another origin. The error reads `arrapi: <path> redirect to another address refused`, and the `Origin` of the [`*arrapi.RedirectRefusedError`](https://pkg.go.dev/github.com/cplieger/arrapi/v4#RedirectRefusedError) names that address. The text leaves it out, because the server chose it.
+- A redirect from `http` to `https` on the same host is refused too. The error says to change the URL to `https` and to check its port, and its `URL` field holds the URL to configure, base path included, for example `https://sonarr.example:8989/sonarr`.
 - A redirect from `https` to `http` is refused, so a redirect never moves the key off an encrypted connection. An `http` base URL sends it unencrypted from the first request.
 - At most 5 redirects are followed. The 6th fails with `arrapi: <path> stopped after 5 redirects`.
 
@@ -237,6 +228,37 @@ An accepted body over its cap returns an `*arrapi.ResponseTooLargeError` with th
 `MediaCover` accepts a file only when its `Content-Type` is the media type its extension names, parameters and ASCII case aside; a type holding any other byte, such as a dotted capital I, is refused. Sonarr and Radarr pick that type from the extension, so any other type, such as a proxy's HTML page, returns an `*arrapi.DecodeError` naming the type arrapi expected. An empty file is a `*arrapi.DecodeError` too. When a resized file such as `poster-250.jpg` is missing or empty, the server answers with the full-size `poster.jpg`, which can be larger than the limit you chose for the resized one.
 
 ## Errors
+
+### Kinds of errors
+
+`arrapi.KindOf(err)` sorts every error arrapi returns into one kind, for a caller that wants to know what to do next. Its `String()` is a word for a log field. When you need more than the kind, `errors.As` reaches the error's own type.
+
+| Kind | Word | The call failed because |
+| --- | --- | --- |
+| `KindOutcomeUnknown` | `outcome_unknown` | a command may have run, and its outcome is not known ([Commands](#commands)) |
+| `KindNotSent` | `not_sent` | a command certainly did not run |
+| `KindCanceled` | `canceled` | you canceled it |
+| `KindChanged` | `changed` | the server behind the URL changed, or its version is no longer confirmed. A later call checks it again. A `sonarr.Pinned` stays on its version, so take a new `Pin` for another one |
+| `KindNotAPI` | `not_api` | no Sonarr or Radarr answers at this address |
+| `KindUnsupported` | `unsupported` | the server answers, but this client cannot read it. The `Reason` of the `*arrapi.UnsupportedAPIError` says what to repair |
+| `KindRedirect` | `redirect` | the server redirects to another address, or too often ([Redirects](#redirects)) |
+| `KindRefused` | `refused` | the server refused a grab, or answered a status that no row below names |
+| `KindUnauthorized` | `unauthorized` | the server answered 401 |
+| `KindForbidden` | `forbidden` | the server answered 403 |
+| `KindNotFound` | `not_found` | the server answered 404 |
+| `KindRateLimited` | `rate_limited` | the server answered 429 |
+| `KindTransient` | `transient` | the server answered another status that a later call can get past, such as 503 |
+| `KindBadAnswer` | `bad_answer` | the answer does not decode, or it is over its [size limit](#size-limits) |
+| `KindNoAnswer` | `no_answer` | the server gave no whole answer: the connection failed or broke off, your proxy refused, or a deadline passed |
+| `KindUnknown` | `unknown` | of anything else, such as an argument arrapi refused |
+
+A status can come from a proxy in front of the server. So `KindNotFound` never says that an item is gone: `SeriesByID` and `MovieByID` say that with `false` and no error.
+
+An error can hold several of these. A command that may have run, for example, can also hold a changed server. Then the kind is the first in the table that fits.
+
+The reasons inside the error types have words too: `UnsupportedReason`, `CheckReason`, `GrabReason` and `RedirectReason` each have a `String()`, such as `wrong_app` or `base_path`.
+
+### What each error holds
 
 When arrapi reports a failure answer's HTTP status, the error holds an [`*arrapi.StatusError`](https://pkg.go.dev/github.com/cplieger/arrapi/v4#StatusError), alone or inside another arrapi error; its doc comments say what it renders and matches. Its [`IsTransient`](https://pkg.go.dev/github.com/cplieger/arrapi/v4#StatusError.IsTransient) reports false for a 429, which a read still retries ([Retries](#retries)).
 

@@ -181,11 +181,8 @@ func TestCheckURL(t *testing.T) {
 		t.Cleanup(srv.Close)
 		_, err := checkVia(t, nil, srv.URL, testKey)
 		wantCheck(t, err, arrapi.CheckURL)
-		if _, ok := errors.AsType[*arrapi.RedirectRefusedError](err); !ok {
-			t.Errorf("errors.As(*arrapi.RedirectRefusedError) = false: %v", err)
-		}
-		if !strings.Contains(err.Error(), portal.URL) {
-			t.Errorf("Error() = %q, want it to name %s", err.Error(), portal.URL)
+		if refused, ok := errors.AsType[*arrapi.RedirectRefusedError](err); !ok || refused.Origin != portal.URL {
+			t.Errorf("errors.As(*arrapi.RedirectRefusedError) = (%+v, %v), want the origin %s", refused, ok, portal.URL)
 		}
 	})
 	t.Run("a redirect from http to https", func(t *testing.T) {
@@ -197,8 +194,8 @@ func TestCheckURL(t *testing.T) {
 		t.Cleanup(srv.Close)
 		_, err := checkVia(t, nil, srv.URL, testKey)
 		wantCheck(t, err, arrapi.CheckURL)
-		if want := "change the url to " + secure.URL; !strings.Contains(err.Error(), want) {
-			t.Errorf("Error() = %q, want it to hold %q", err.Error(), want)
+		if refused, ok := errors.AsType[*arrapi.RedirectRefusedError](err); !ok || refused.URL != secure.URL {
+			t.Errorf("errors.As(*arrapi.RedirectRefusedError) = (%+v, %v), want the URL %s", refused, ok, secure.URL)
 		}
 	})
 	for name, base := range map[string]string{"another scheme": "ftp://x", "a query": "http://x/?q"} {
