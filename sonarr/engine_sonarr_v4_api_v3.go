@@ -2,6 +2,7 @@ package sonarr
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"time"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/cplieger/arrapi/v4/internal/arrenum"
 	"github.com/cplieger/arrapi/v4/internal/joinedmedia"
 	"github.com/cplieger/arrapi/v4/internal/transport"
+	"github.com/cplieger/arrapi/v4/internal/wirenum"
 )
 
 // sonarrV4APIv3 reads Sonarr 4.x over /api/v3. Its wire contract is Sonarr's v4-develop
@@ -373,7 +375,7 @@ func (w *sonarrV4Command) command() Command {
 		Ended:     w.Ended,
 		Name:      w.Name,
 		Message:   w.Message,
-		SeriesIDs: idsOf(w.Body.SeriesIDs, w.Body.SeriesID),
+		SeriesIDs: wirenum.IDs(w.Body.SeriesIDs, w.Body.SeriesID),
 		ID:        w.ID,
 		Status:    arrenum.CommandStatus(string(w.Status)),
 		NewSeries: w.Body.IsNewSeries,
@@ -391,7 +393,9 @@ func groupV4Queue(rows []*sonarrV4QueueItem) []QueueItem {
 	for _, w := range rows {
 		k := key{w.DownloadClient, w.DownloadID}
 		if i, ok := at[k]; ok {
-			out[i].EpisodeIDs = idsOf(out[i].EpisodeIDs, w.EpisodeID)
+			if item := &out[i]; w.EpisodeID >= 1 && !slices.Contains(item.EpisodeIDs, w.EpisodeID) {
+				item.EpisodeIDs = append(item.EpisodeIDs, w.EpisodeID)
+			}
 			continue
 		}
 		if w.DownloadID != "" {
@@ -416,10 +420,10 @@ func (w *sonarrV4QueueItem) item() QueueItem {
 		DownloadClient: w.DownloadClient,
 		State:          arrenum.DownloadState(string(w.TrackedDownloadState)),
 		Messages:       msgs,
-		EpisodeIDs:     idsOf(nil, w.EpisodeID),
+		EpisodeIDs:     wirenum.IDs(nil, w.EpisodeID),
 		SeriesID:       w.SeriesID,
-		Size:           queueBytes(w.Size),
-		SizeLeft:       queueBytes(w.SizeLeft),
+		Size:           wirenum.Bytes(w.Size),
+		SizeLeft:       wirenum.Bytes(w.SizeLeft),
 	}
 }
 

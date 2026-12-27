@@ -338,6 +338,23 @@ func TestSonarrV4APIv3FixtureDetectionBehindHiddenAPI(t *testing.T) {
 	}
 }
 
+// A long series in one download has a row for each of its episodes.
+func TestGroupV4QueueFoldsALongSeriesOnce(t *testing.T) {
+	const episodes = 1000
+	rows := make([]*sonarrV4QueueItem, episodes)
+	for i := range rows {
+		rows[i] = v4Row("SAB", "d1", i+1)
+	}
+	var got []QueueItem
+	allocs := testing.AllocsPerRun(1, func() { got = groupV4Queue(rows) })
+	if len(got) != 1 || len(got[0].EpisodeIDs) != episodes {
+		t.Fatalf("groupV4Queue gave %d items, want 1 with %d episodes", len(got), episodes)
+	}
+	if allocs > 100 {
+		t.Errorf("folding %d rows allocated %.0f times, want the list of episodes built once", episodes, allocs)
+	}
+}
+
 // v4Row is one Sonarr 4 queue row of a download at client, matched to episode.
 func v4Row(client, download string, episode int) *sonarrV4QueueItem {
 	return &sonarrV4QueueItem{Title: "Rel." + download, DownloadClient: client, DownloadID: download, EpisodeID: episode, SeriesID: 41}

@@ -223,27 +223,3 @@ func TestPinnedQueue(t *testing.T) {
 		t.Errorf("Pinned.Queue = %+v, want nothing", got)
 	}
 }
-
-func TestQueueBytes(t *testing.T) {
-	for _, tc := range []struct {
-		in   float64
-		want int64
-	}{
-		{math.NaN(), 0},
-		{math.Inf(-1), 0},
-		{-1, 0},
-		{0, 0},
-		{0.4, 0},
-		{0.5, 1},
-		{1.5e9, 1_500_000_000},
-		{1<<53 + 2, 1<<53 + 2},
-		{float64(math.MaxInt64), math.MaxInt64},
-		{1e20, math.MaxInt64},
-		{1e308, math.MaxInt64},
-		{math.Inf(1), math.MaxInt64},
-	} {
-		if got := queueBytes(tc.in); got != tc.want {
-			t.Errorf("queueBytes(%v) = %d, want %d", tc.in, got, tc.want)
-		}
-	}
-}
