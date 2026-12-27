@@ -393,8 +393,8 @@ func groupV4Queue(rows []*sonarrV4QueueItem) []QueueItem {
 	for _, w := range rows {
 		k := key{w.DownloadClient, w.DownloadID}
 		if i, ok := at[k]; ok {
-			if ids := out[i].EpisodeIDs; w.EpisodeID >= 1 && !slices.Contains(ids, w.EpisodeID) {
-				out[i].EpisodeIDs = append(ids, w.EpisodeID)
+			if item := &out[i]; w.EpisodeID >= 1 && !slices.Contains(item.EpisodeIDs, w.EpisodeID) {
+				item.EpisodeIDs = append(item.EpisodeIDs, w.EpisodeID)
 			}
 			continue
 		}
