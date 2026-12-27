@@ -8,7 +8,6 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-	"unicode"
 
 	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/go/masked"
@@ -66,6 +65,10 @@ func FuzzDecodeErrorTextIsArrapis(f *testing.F) {
 	})
 }
 
+// jpegType spells the letters out, since ASCII case is the only folding a media
+// type allows.
+var jpegType = regexp.MustCompile(`^[ \t]*[Ii][Mm][Aa][Gg][Ee]/[Jj][Pp][Ee][Gg][ \t]*$`)
+
 func FuzzGetFileContentType(f *testing.F) {
 	for _, seed := range []string{
 		"image/jpeg",
@@ -100,11 +103,12 @@ func FuzzGetFileContentType(f *testing.F) {
 		if readErr != nil {
 			t.Fatalf("readInto: read error %v", readErr)
 		}
-		// The raw type must be ASCII: mime.ParseMediaType folds U+0130 to "i".
-		mt, _, perr := mime.ParseMediaType(header)
+		// mime.ParseMediaType judges the parameters. The type before them is judged
+		// here, since that function folds U+0130 to "i" and trims a line break,
+		// where RFC 9110 section 5.6.3 allows a space or a tab alone.
+		_, _, perr := mime.ParseMediaType(header)
 		raw, _, _ := strings.Cut(header, ";")
-		ascii := !strings.ContainsFunc(raw, func(r rune) bool { return r > unicode.MaxASCII })
-		if want := perr == nil && mt == "image/jpeg" && ascii; (err == nil) != want {
+		if want := perr == nil && jpegType.MatchString(raw); (err == nil) != want {
 			t.Fatalf("Content-Type %q: accepted %v, want %v (err %v)", header, err == nil, want, err)
 		}
 		if err == nil {
