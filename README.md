@@ -142,6 +142,7 @@ arrapi reads a library, checks the connection, queues rescans and searches, and 
 
 - [Request behavior](docs/request-behavior.md) is for callers who tune retries and timeouts, bring their own HTTP client, send through an outbound proxy, run behind a reverse proxy or log errors.
 - [Data types](docs/data-model.md) is for callers who read episode orders, audio languages, history, file revisions or web links.
+- [Testing with arrtest](docs/testing.md) is for callers who test their code against a stand-in for Sonarr or Radarr.
 - [Upgrading](docs/migrating.md) is for callers moving from one version to a later one.
 
 ## Contributing

@@ -12,15 +12,15 @@ import (
 	"github.com/cplieger/go/masked"
 )
 
-// TestRecord records testdata/sonarr from ARRAPI_SONARR_V4_URL (the Sonarr 4.0) and
+// TestRecord records arrtest/recorded/sonarr from ARRAPI_SONARR_V4_URL (the Sonarr 4.0) and
 // ARRAPI_SONARR_V5_URL (the Sonarr 5.0), GET only, when ARRAPI_RECORD=1.
 func TestRecord(t *testing.T) {
 	if os.Getenv("ARRAPI_RECORD") != "1" {
-		t.Skip("set ARRAPI_RECORD=1 to record testdata/sonarr from the live servers")
+		t.Skip("set ARRAPI_RECORD=1 to record arrtest/recorded/sonarr from the live servers")
 	}
 	v4 := liveTarget(t, "ARRAPI_SONARR_V4")
 	v5 := liveTarget(t, "ARRAPI_SONARR_V5")
-	root := filepath.Join("..", "testdata")
+	root := filepath.Join("..", "arrtest", "recorded")
 	got, err := recordSonarr(t.Context(), root, v4, v5, time.Now().Add(-30*24*time.Hour))
 	if err != nil {
 		t.Fatalf("record: %v", err)

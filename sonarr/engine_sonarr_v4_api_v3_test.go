@@ -262,7 +262,7 @@ func TestSonarrV4APIv3Features(t *testing.T) {
 	assertFields(t, sonarrV4APIv3{}.features(), Features{})
 }
 
-// The tests below read the recorded Sonarr 4.0 answers of testdata/sonarr/v4-api-v3/
+// The tests below read the recorded Sonarr 4.0 answers of arrtest/recorded/sonarr/v4-api-v3/
 // through a client of an httptest server replaying them.
 
 func codeGeassSonarrV4APIv3() Series {
@@ -285,15 +285,15 @@ func codeGeassSonarrV4APIv3() Series {
 
 func TestSonarrV4APIv3Fixtures(t *testing.T) {
 	sh := sonarrV4APIv3Shape()
-	c, p := replay(t, sh, "series-codegeass.json")
+	c, srv := replay(t, sh, "series-codegeass.json")
 	t.Run("Info", func(t *testing.T) {
 		got, err := c.Info(t.Context())
 		if err != nil {
 			t.Fatal(err)
 		}
 		assertFields(t, got, Info{Version: "4.0.20.3014", API: arrapi.APIv3, Features: Features{}})
-		if want := detectV4; !slices.Equal(p.Requests(), want) {
-			t.Errorf("requests = %q, want %q", p.Requests(), want)
+		if want := detectV4; !slices.Equal(asked(srv), want) {
+			t.Errorf("requests = %q, want %q", asked(srv), want)
 		}
 	})
 	t.Run("Series", func(t *testing.T) {
@@ -327,14 +327,15 @@ func TestSonarrV4APIv3Fixtures(t *testing.T) {
 // recorded answers of the fallback probes: Sonarr 4.0's 404 to /api/v5/system/status,
 // then its /api/v3/system/status.
 func TestSonarrV4APIv3FixtureDetectionBehindHiddenAPI(t *testing.T) {
-	c, p := replayDir(t, fixtureDir(dirSonarrV4APIv3), sonarrRoutes(t, sonarrV4APIv3Shape(), "series-codegeass.json"), hideAPI)
+	c, srv := replay(t, sonarrV4APIv3Shape(), "series-codegeass.json")
+	hideAPI(srv)
 	got, err := c.Info(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	assertFields(t, got, Info{Version: "4.0.20.3014", API: arrapi.APIv3, Features: Features{}})
-	if want := []string{"GET /api/v5/system/status", "GET /api/v3/system/status"}; !slices.Equal(p.Requests(), want) {
-		t.Errorf("replayed requests = %q, want %q", p.Requests(), want)
+	if want := []string{"GET /api", "GET /api/v5/system/status", "GET /api/v3/system/status"}; !slices.Equal(asked(srv), want) {
+		t.Errorf("requests = %q, want %q", asked(srv), want)
 	}
 }
 

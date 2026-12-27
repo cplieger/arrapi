@@ -739,7 +739,7 @@ func TestHistorySinceDecodeErrorNamesTheField(t *testing.T) {
 // the wrong kind makes Movies return the *arrapi.DecodeError itself, after one movie
 // request.
 func TestMoviesDecodeErrorIsTyped(t *testing.T) {
-	recorded, err := os.ReadFile(filepath.Join("..", "testdata", "radarr", "api-v3", "movies.json"))
+	recorded, err := os.ReadFile(filepath.Join("..", "arrtest", "recorded", "radarr", "api-v3", "movies.json"))
 	if err != nil {
 		t.Fatalf("%v; %s", err, reRecord)
 	}

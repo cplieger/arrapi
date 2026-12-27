@@ -375,7 +375,7 @@ func TestIntegrationEngineEquivalenceCodeGeass(t *testing.T) {
 }
 
 // TestIntegrationSonarrV5Orders reads the five order series live; each value is the
-// one recorded in testdata/sonarr/v5-api-v5 and pinned by order_test.go.
+// one recorded in arrtest/recorded/sonarr/v5-api-v5 and pinned by order_test.go.
 func TestIntegrationSonarrV5Orders(t *testing.T) {
 	l := sonarrLive(t, "ARRAPI_SONARR_V5")
 	l.wantShape(t, "ARRAPI_SONARR_V5_URL", arrapi.APIv5, 5, "Sonarr v5 (API v5)")

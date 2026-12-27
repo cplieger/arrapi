@@ -30,11 +30,15 @@ var historyDataMembers = map[string]bool{
 	"guid": true, "indexer": true, "nzbInfoUrl": true, "releaseSource": true, "message": true, unknownField: true,
 }
 
-// CheckTree runs Check over every file under root.
+// answersFile maps arrtest's requests to a folder's recorded files. It is written by
+// hand and holds nothing of a server.
+const answersFile = "answers.json"
+
+// CheckTree runs Check over every recorded file under root.
 func CheckTree(root string) error {
 	files := map[string][]byte{}
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
+		if err != nil || d.IsDir() || d.Name() == answersFile {
 			return err
 		}
 		b, err := os.ReadFile(p) //nolint:gosec // G304: walking the fixture tree is the job

@@ -196,7 +196,7 @@ func staleUnder(root, dir string, rendered map[string][]byte) ([]string, error) 
 			return nil
 		case err != nil:
 			return err
-		case d.IsDir():
+		case d.IsDir(), d.Name() == answersFile:
 			return nil
 		default:
 		}

@@ -1,0 +1,19 @@
+[
+ {"path": "/api", "file": "api.json"},
+ {"path": "/api/v5/system/status", "file": "system-status.json"},
+ {"path": "/api/v3/system/status", "file": "system-status.json"},
+ {"path": "/api/v5/series", "file": "series-codegeass.json"},
+ {"path": "/api/v5/series/1", "file": "series-by-id-codegeass.json"},
+ {"path": "/api/v5/series/99999999", "status": 404},
+ {"path": "/api/v5/episode", "query": "seriesId=1", "file": "episodes-codegeass.json"},
+ {"path": "/api/v5/episode", "query": "seriesId=1&includeSubresources=episodeFile", "file": "episodes-codegeass-files.json"},
+ {"path": "/api/v5/episodefile", "query": "seriesId=1", "file": "episodefiles-codegeass.json"},
+ {"path": "/api/v5/history/since", "query": "date=*", "file": "history-since.json"},
+ {"path": "/api/v5/tag", "file": "tags.json"},
+ {"path": "/api/v5/rootfolder", "file": "rootfolders.json"},
+ {"path": "/api/v5/command", "file": "commands.json"},
+ {"path": "/api/v5/queue/details", "file": "queue.json"},
+ {"path": "/api/v5/episode", "query": "seriesId=5", "file": "episodes-firefly.json"},
+ {"path": "/api/v5/episodefile", "query": "seriesId=5", "file": "episodefiles-firefly.json"},
+ {"path": "/api/v5/episodefile", "query": "seriesId=99999999", "file": "episodefile-missing-parent.json", "status": 404}
+]
