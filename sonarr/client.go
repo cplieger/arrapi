@@ -7,6 +7,7 @@ import (
 
 	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/arrapi/v4/internal/detect"
+	"github.com/cplieger/arrapi/v4/internal/sincedate"
 	"github.com/cplieger/arrapi/v4/internal/transport"
 	"github.com/cplieger/go/masked"
 )
@@ -94,11 +95,12 @@ func (c *Client) EpisodeFiles(ctx context.Context, seriesID int) ([]EpisodeFile,
 	return readEpisodeFiles(ctx, c.s.Read, seriesID)
 }
 
-// HistorySince returns, in one request, every history record dated at or after since
-// (sent at second precision), oldest first, keeping only the listed types when any are
-// given; EventType(0) matches nothing. Sonarr inner-joins each record with its series
-// and its episode, so a deleted series' or episode's records are not returned: they
-// vanish with it, and a later call never brings them back.
+// HistorySince returns, in one request, every history record dated in the second of
+// since or later, oldest first, keeping only the listed types when any are given;
+// EventType(0) matches nothing. To continue from the last record's Date, skip the
+// records already known by ID: those of that second come again. Sonarr inner-joins each
+// record with its series and its episode, so a deleted series' or episode's records are
+// not returned: they vanish with it, and a later call never brings them back.
 func (c *Client) HistorySince(ctx context.Context, since time.Time, types ...EventType) ([]HistoryRecord, error) {
 	return readHistorySince(ctx, c.s.Read, since, types)
 }
@@ -170,6 +172,8 @@ func readHistorySince(ctx context.Context, v via, since time.Time, types []Event
 	recs, err := read(ctx, v, func(ctx context.Context, d *transport.Detection, e engine) ([]HistoryRecord, transport.Result) {
 		return e.historySince(ctx, d, since)
 	})
+	start := sincedate.Start(since)
+	recs = slices.DeleteFunc(recs, func(r HistoryRecord) bool { return r.Date.Before(start) })
 	return keepTypes(recs, err, types)
 }
 

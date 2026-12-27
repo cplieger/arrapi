@@ -636,7 +636,7 @@ func TestEngineRequests(t *testing.T) {
 		if err != nil || len(got) != 1 || got[0].EventType != EventGrabbed || got[0].MovieID != 41 {
 			t.Fatalf("HistorySince = (%+v, %v), want the one record", got, err)
 		}
-		wantURIs(t, f, "GET /api/v3/history/since?date=2001-02-03T04:05:06Z&includeMovie=false")
+		wantURIs(t, f, "GET /api/v3/history/since?date=2001-02-03T04:05:05Z&includeMovie=false")
 	})
 	t.Run("HistoryForMovie", func(t *testing.T) {
 		c, f := setup(t)

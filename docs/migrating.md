@@ -2,6 +2,12 @@
 
 This page lists, newest first, what each major version and each dev release asks of a caller. It is not a history of the lane: a dev release that asks nothing of a caller has no section here. Pin one exact dev tag of `github.com/cplieger/arrapi/v4`, and read every section above your current pin before you move it.
 
+## The history of a second comes whole
+
+`HistorySince` left out most records of the very second you asked for. It now returns them all.
+
+- **If you continue from the last record's `Date`**, skip the records you already know by `ID`. The records of that second now come again with every call, until a newer one arrives.
+
 ## Upgrading from v4.0.0-dev.62
 
 ### arrapi requires httpclient v2.0.0-dev.24

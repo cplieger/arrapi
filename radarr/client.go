@@ -7,6 +7,7 @@ import (
 
 	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/arrapi/v4/internal/detect"
+	"github.com/cplieger/arrapi/v4/internal/sincedate"
 	"github.com/cplieger/arrapi/v4/internal/transport"
 	"github.com/cplieger/go/masked"
 )
@@ -76,15 +77,18 @@ func (c *Client) MovieByID(ctx context.Context, id int) (Movie, bool, error) {
 	return f.m, f.ok, err
 }
 
-// HistorySince returns, in one request, every history record dated at or after since
-// (sent at second precision), oldest first, keeping only the listed types when any are
-// given; EventType(0) matches nothing. Radarr inner-joins each record with its movie,
-// so a deleted movie's records are not returned: they vanish with it, and a later call
-// never brings them back.
+// HistorySince returns, in one request, every history record dated in the second of
+// since or later, oldest first, keeping only the listed types when any are given;
+// EventType(0) matches nothing. To continue from the last record's Date, skip the
+// records already known by ID: those of that second come again. Radarr inner-joins each
+// record with its movie, so a deleted movie's records are not returned: they vanish with
+// it, and a later call never brings them back.
 func (c *Client) HistorySince(ctx context.Context, since time.Time, types ...EventType) ([]HistoryRecord, error) {
 	recs, err := read(ctx, c, func(ctx context.Context, d *transport.Detection, e radarrAPIv3) ([]HistoryRecord, transport.Result) {
 		return e.historySince(ctx, d, since)
 	})
+	start := sincedate.Start(since)
+	recs = slices.DeleteFunc(recs, func(r HistoryRecord) bool { return r.Date.Before(start) })
 	return keepTypes(recs, err, types)
 }
 

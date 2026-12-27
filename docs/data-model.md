@@ -49,7 +49,7 @@ A file that holds several episodes appears on each of them with the same `FileID
 
 ## History
 
-`HistorySince(ctx, since, types...)` returns, in one request, every history record dated at or after `since`, oldest first. `since` is sent at second precision. Pass one or more `EventType` values to keep only those types, or none for every type. The filter runs in arrapi after the answer arrives, because `/history/since` takes only one event type. A zero `EventType` matches nothing. `/history/since` has no page size, so a wide window can return a large answer, up to the 64 MiB list cap.
+`HistorySince(ctx, since, types...)` returns, in one request, every history record dated in the second of `since` or later, oldest first. The servers give a record's time in whole seconds, so records of that second cannot be told apart by time: to continue from the last record you have, ask with its `Date` and skip the records you know by `ID`. Pass one or more `EventType` values to keep only those types, or none for every type. The filter runs in arrapi after the answer arrives, because `/history/since` takes only one event type. A zero `EventType` matches nothing. `/history/since` has no page size, so a wide window can return a large answer, up to the 64 MiB list cap.
 
 Sonarr joins each record with its series and its episode, and Radarr with its movie. A deleted item's records are not returned, and a later call never brings them back.
 

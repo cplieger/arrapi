@@ -122,7 +122,7 @@ func TestEngineRequests(t *testing.T) {
 				if err != nil || len(got) != 1 || got[0].EventType != EventGrabbed || got[0].SeriesID != 41 {
 					t.Fatalf("HistorySince = (%+v, %v), want the one record", got, err)
 				}
-				wantURIs(t, f, "GET "+ec.prefix+"/history/since?date=2001-02-03T04:05:06Z")
+				wantURIs(t, f, "GET "+ec.prefix+"/history/since?date=2001-02-03T04:05:05Z")
 			})
 			t.Run("HistoryForSeries", func(t *testing.T) {
 				c, f := engineClient(t, ec)

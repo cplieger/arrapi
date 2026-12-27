@@ -8,6 +8,7 @@ import (
 
 	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/arrapi/v4/internal/coverfile"
+	"github.com/cplieger/arrapi/v4/internal/sincedate"
 	"github.com/cplieger/arrapi/v4/internal/transport"
 )
 
@@ -39,7 +40,7 @@ func seriesQuery(prefix, resource string, seriesID int) string {
 }
 
 func sinceQuery(prefix string, since time.Time) string {
-	return prefix + "/history/since?date=" + since.UTC().Format(time.RFC3339)
+	return prefix + "/history/since?date=" + sincedate.Query(since)
 }
 
 type rescanCommand struct {
