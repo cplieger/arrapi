@@ -165,9 +165,25 @@ func (c *Client) clientFor(call Call) *http.Client {
 	}
 }
 
+// unusedBodyTime bounds the reading of a body nobody needs, so a server that hangs after
+// the first line of its answer does not take the call's whole time.
+const unusedBodyTime = time.Second
+
+// limitBody leaves its time to an accepted answer with a result to fill, and to a grab's
+// refusal, whose text gives the reason.
+func limitBody(verdict Verdict, a *attempt, cancel func()) (stop func()) {
+	if verdict == VerdictAccept && a.out != nil || verdict != VerdictAccept && a.grab {
+		return func() {}
+	}
+	t := time.AfterFunc(unusedBodyTime, cancel)
+	return func() { t.Stop() }
+}
+
 func (c *Client) send(ctx context.Context, a *attempt) (Meta, Result) {
 	t := newTag(a.shown, a.det, a.run)
-	actx, cancel := httpclient.ContextWithDefaultTimeout(ctx, c.cfg.Timeout)
+	actx, stop := httpclient.ContextWithDefaultTimeout(ctx, c.cfg.Timeout)
+	defer stop()
+	actx, cancel := context.WithCancel(actx)
 	defer cancel()
 
 	var body io.Reader = http.NoBody
@@ -195,6 +211,7 @@ func (c *Client) send(ctx context.Context, a *attempt) (Meta, Result) {
 	sent := t.sentOn()
 	verdict, next := Decide(sent, a.call, end)
 	r := Result{Path: t.path, Verdict: verdict, Next: next, Sent: t.charged}
+	defer limitBody(verdict, a, cancel)()
 	switch verdict {
 	case VerdictAccept:
 		if a.call == CallMutation {

@@ -130,6 +130,7 @@ Setting it does not touch an observer you installed on your own transport: dropp
 ## Timeouts
 
 - A deadline on your context is the total budget across every attempt and wait, used as-is.
+- When a server sends an error's status and then hangs, arrapi waits one second for the body and returns the error without its text. After an accepted command whose answer nobody needs, it waits no longer either. A grab's refusal is read to its end, because its text gives the reason.
 - When your context has no deadline, `WithTimeout` (default 120s) bounds each attempt, including the decode of its body. The attempt count then bounds the total.
 - A zero or negative `WithTimeout` or `WithBaseDelay` falls back to its default.
 - `Info` sets its own 5-second bound. A shorter deadline on your context wins.

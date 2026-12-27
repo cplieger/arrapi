@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/arrapi/v4/arrtest"
 	"github.com/cplieger/go/masked"
 )
 
@@ -760,4 +761,93 @@ func TestADetectionRetriesAnErrorWithoutAVersion(t *testing.T) {
 		t.Fatalf("RescanSeries: %v", err)
 	}
 	wantRequests(t, f, "GET /api", "GET /api/v3/system/status", "GET /api/v3/system/status", v4Command)
+}
+
+// A server that sends an error's first line and then hangs: the error comes after a
+// moment, and the connection test names what the status says.
+func TestAnErrorWhoseBodyHangs(t *testing.T) {
+	for code, reason := range map[int]arrapi.CheckReason{
+		401: arrapi.CheckKey, 404: arrapi.CheckBasePath, 502: arrapi.CheckServer,
+	} {
+		t.Run(http.StatusText(code), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				srv := arrtest.New(t, arrtest.Sonarr5)
+				hang := func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Length", "100")
+					w.WriteHeader(code)
+					_ = http.NewResponseController(w).Flush()
+					<-r.Context().Done()
+				}
+				srv.Handle("/", hang)
+				hc := WithHTTPClient(srv.Client())
+				start := time.Now()
+				_, err := Check(t.Context(), fakeBase, testKey, hc)
+				wantCheck(t, err, reason)
+				wantStatus(t, err, code)
+				if took := time.Since(start); took > 3*time.Second {
+					t.Errorf("Check took %v, want a moment for each request", took)
+				}
+				c, err := New(fakeBase, testKey, hc, WithMaxAttempts(1), WithLogger(slog.New(slog.DiscardHandler)))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer c.Close()
+				start = time.Now()
+				_, err = c.Series(t.Context())
+				wantStatus(t, err, code)
+				if took := time.Since(start); took > 3*time.Second {
+					t.Errorf("Series took %v, want a moment for each request", took)
+				}
+			})
+		})
+	}
+}
+
+// The server took the grab, so a body that hangs behind its 200 holds nobody up.
+func TestAnAcceptedGrabWhoseBodyHangs(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		srv := arrtest.New(t, arrtest.Sonarr5)
+		srv.Handle("/api/v5/release", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("X-Application-Version", srv.Version())
+			w.Header().Set("Content-Length", "100")
+			_ = http.NewResponseController(w).Flush()
+			<-r.Context().Done()
+		})
+		c, err := New(fakeBase, testKey, WithHTTPClient(srv.Client()), WithLogger(slog.New(slog.DiscardHandler)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		start := time.Now()
+		if err := c.Grab(t.Context(), "guid", 1); err != nil {
+			t.Errorf("Grab = %v, want nil", err)
+		}
+		if took := time.Since(start); took > 3*time.Second {
+			t.Errorf("Grab took %v, want a moment", took)
+		}
+	})
+}
+
+// A grab's refusal is read to its end, since its text gives the reason.
+func TestASlowGrabRefusalKeepsItsReason(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		srv := arrtest.New(t, arrtest.Sonarr5)
+		srv.Handle("/api/v5/release", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("X-Application-Version", srv.Version())
+			w.WriteHeader(http.StatusNotFound)
+			_ = http.NewResponseController(w).Flush()
+			time.Sleep(5 * time.Second)
+			_, _ = io.WriteString(w, `{"message":"Couldn't find requested release in cache, try searching again"}`)
+		})
+		c, err := New(fakeBase, testKey, WithHTTPClient(srv.Client()), WithLogger(slog.New(slog.DiscardHandler)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		err = c.Grab(t.Context(), "guid", 1)
+		if ge, ok := errors.AsType[*arrapi.GrabError](err); !ok || ge.Reason != arrapi.GrabNotCached {
+			t.Errorf("Grab = %v, want a *GrabError with GrabNotCached", err)
+		}
+	})
 }

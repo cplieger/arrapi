@@ -43,7 +43,6 @@ func readRedirectPolicy(caller func(*http.Request, []*http.Request) error) func(
 	opts := []httpclient.RedirectOption{httpclient.WithSameOrigin(true)}
 	if caller != nil {
 		opts = append(opts, httpclient.WithNext(func(req *http.Request, via []*http.Request) error {
-			req.Header.Del("Referer")
 			if err := caller(req, via); err != nil {
 				return &callerRefusalError{err: err}
 			}
