@@ -113,7 +113,7 @@ func TestDetectRadarrAPIv3(t *testing.T) {
 }
 
 func TestDetectRefusesSonarr5OverAPIv3(t *testing.T) {
-	refusal, err := os.ReadFile("../../testdata/sonarr/v5-api-v3-refusal/system-status.json")
+	refusal, err := os.ReadFile("../../arrtest/recorded/sonarr/v5-api-v3-refusal/system-status.json")
 	if err != nil {
 		t.Fatal(err)
 	}

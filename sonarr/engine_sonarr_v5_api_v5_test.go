@@ -431,7 +431,7 @@ func TestSonarrV5APIv5Features(t *testing.T) {
 	})
 }
 
-// The tests below read the recorded Sonarr 5.0 answers of testdata/sonarr/v5-api-v5/
+// The tests below read the recorded Sonarr 5.0 answers of arrtest/recorded/sonarr/v5-api-v5/
 // through a client of an httptest server replaying them.
 
 func codeGeassSonarrV5APIv5() Series {
@@ -481,15 +481,15 @@ var sonarrV5APIv5Features = Features{SeriesOrders: true, SeasonTitles: true, Tra
 
 func TestSonarrV5APIv5Fixtures(t *testing.T) {
 	sh := sonarrV5APIv5Shape()
-	c, p := replay(t, sh, "series-codegeass.json")
+	c, srv := replay(t, sh, "series-codegeass.json")
 	t.Run("Info", func(t *testing.T) {
 		got, err := c.Info(t.Context())
 		if err != nil {
 			t.Fatal(err)
 		}
 		assertFields(t, got, Info{Version: "5.0.0.2941", API: arrapi.APIv5, Features: sonarrV5APIv5Features})
-		if want := detectV5; !slices.Equal(p.Requests(), want) {
-			t.Errorf("requests = %q, want %q", p.Requests(), want)
+		if want := detectV5; !slices.Equal(asked(srv), want) {
+			t.Errorf("requests = %q, want %q", asked(srv), want)
 		}
 	})
 	t.Run("Series", func(t *testing.T) {
@@ -520,14 +520,15 @@ func TestSonarrV5APIv5Fixtures(t *testing.T) {
 // TestSonarrV5APIv5FixtureDetectionBehindHiddenAPI hides /api, so detection reads
 // Sonarr 5.0's recorded /api/v5/system/status and sends nothing to /api/v3.
 func TestSonarrV5APIv5FixtureDetectionBehindHiddenAPI(t *testing.T) {
-	c, p := replayDir(t, fixtureDir(dirSonarrV5APIv5), sonarrRoutes(t, sonarrV5APIv5Shape(), "series-codegeass.json"), hideAPI)
+	c, srv := replay(t, sonarrV5APIv5Shape(), "series-codegeass.json")
+	hideAPI(srv)
 	got, err := c.Info(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	assertFields(t, got, Info{Version: "5.0.0.2941", API: arrapi.APIv5, Features: sonarrV5APIv5Features})
-	if want := []string{"GET /api/v5/system/status"}; !slices.Equal(p.Requests(), want) {
-		t.Errorf("replayed requests = %q, want %q", p.Requests(), want)
+	if want := []string{"GET /api", "GET /api/v5/system/status"}; !slices.Equal(asked(srv), want) {
+		t.Errorf("requests = %q, want %q", asked(srv), want)
 	}
 }
 
@@ -536,7 +537,7 @@ func TestSonarrV5APIv5FixtureDetectionBehindHiddenAPI(t *testing.T) {
 // sends X-Application-Version (Sonarr#9161), so the 404 is the call's error and the
 // detection stays current.
 func TestSonarrV5APIv5FixtureMissingParentIsStatus(t *testing.T) {
-	c, p := replay(t, sonarrV5APIv5Shape(), "series-codegeass.json")
+	c, srv := replay(t, sonarrV5APIv5Shape(), "series-codegeass.json")
 	if _, err := c.Tags(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -552,8 +553,8 @@ func TestSonarrV5APIv5FixtureMissingParentIsStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := join(detectV5, []string{"GET /api/v5/tag", "GET " + seriesQuery(sonarrV5Prefix, "episodefile", absentSeriesID), "GET /api/v5/tag"})
-	if !slices.Equal(p.Requests(), want) {
-		t.Errorf("requests =\n  %q\nwant\n  %q", p.Requests(), want)
+	if !slices.Equal(asked(srv), want) {
+		t.Errorf("requests =\n  %q\nwant\n  %q", asked(srv), want)
 	}
 }
 

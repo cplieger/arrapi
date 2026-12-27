@@ -15,7 +15,7 @@ const reRecord = "re-record with ARRAPI_RECORD=1 go test -tags integration -run 
 // the recorder ran before writing them that need no live run, and requires exactly
 // the files the recorder writes.
 func TestFixturesCarryNoDeploymentData(t *testing.T) {
-	root := filepath.Join("..", "testdata")
+	root := filepath.Join("..", "arrtest", "recorded")
 	if err := fixturegen.CheckTree(filepath.Join(root, "radarr")); err != nil {
 		t.Fatalf("%v; %s", err, reRecord)
 	}
@@ -24,7 +24,7 @@ func TestFixturesCarryNoDeploymentData(t *testing.T) {
 		got[i] = "radarr/" + name
 	}
 	if !slices.Equal(got, radarrFixtureFiles) {
-		t.Fatalf("testdata/radarr holds\n  %q\nwant\n  %q\n%s", got, radarrFixtureFiles, reRecord)
+		t.Fatalf("arrtest/recorded/radarr holds\n  %q\nwant\n  %q\n%s", got, radarrFixtureFiles, reRecord)
 	}
 }
 

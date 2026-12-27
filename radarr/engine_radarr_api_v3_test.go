@@ -3,15 +3,14 @@ package radarr
 import (
 	"encoding/json"
 	"log/slog"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"testing"
 	"time"
 
 	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/arrapi/v4/arrtest"
 	"github.com/cplieger/arrapi/v4/internal/fixturegen"
 )
 
@@ -190,7 +189,7 @@ func TestRadarrAPIv3RootFolderMapping(t *testing.T) {
 	}
 }
 
-// The tests below read the recorded Radarr answers of testdata/radarr/api-v3/ through
+// The tests below read the recorded Radarr answers of arrtest/recorded/radarr/api-v3/ through
 // a client of an httptest server replaying them.
 
 var fixtureSince = time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -202,7 +201,7 @@ var recordedMovieFiles = []string{"movie-withfile.json", "movie-nofile.json"}
 // synthesized ids still routes the request.
 func fixtureMovieID(t *testing.T, file string) int {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join("..", "testdata", dirRadarrAPIv3, file))
+	b, err := os.ReadFile(filepath.Join("..", "arrtest", "recorded", dirRadarrAPIv3, file))
 	if err != nil {
 		t.Fatalf("%v; %s", err, reRecord)
 	}
@@ -226,7 +225,7 @@ type recordedCommand struct {
 
 func recordedCommands(t *testing.T) []recordedCommand {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join("..", "testdata", dirRadarrAPIv3, "commands.json"))
+	b, err := os.ReadFile(filepath.Join("..", "arrtest", "recorded", dirRadarrAPIv3, "commands.json"))
 	if err != nil {
 		t.Fatalf("%v; %s", err, reRecord)
 	}
@@ -252,7 +251,7 @@ func recordedCommands(t *testing.T) []recordedCommand {
 // queue.json, read without the engine.
 func recordedDownloadIDs(t *testing.T) []string {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join("..", "testdata", dirRadarrAPIv3, "queue.json"))
+	b, err := os.ReadFile(filepath.Join("..", "arrtest", "recorded", dirRadarrAPIv3, "queue.json"))
 	if err != nil {
 		t.Fatalf("%v; %s", err, reRecord)
 	}
@@ -272,38 +271,24 @@ func recordedDownloadIDs(t *testing.T) []string {
 	return slices.Compact(out)
 }
 
-func replayRadarr(t *testing.T) (*Client, *fixturegen.Replay) {
+func replayRadarr(t *testing.T) (*Client, *arrtest.Server) {
 	t.Helper()
-	routes := map[string]fixturegen.Route{
-		"GET /api":                              {File: "api.json"},
-		"GET /api/v3/system/status":             {File: "system-status.json"},
-		"GET /api/v3/movie":                     {File: "movies.json"},
-		"GET " + historySincePath(fixtureSince): {File: "history-since.json"},
-		"GET /api/v3/tag":                       {File: "tags.json"},
-		"GET /api/v3/rootfolder":                {File: "rootfolders.json"},
-		"GET /api/v3/command":                   {File: "commands.json"},
-		"GET /api/v3/queue/details":             {File: "queue.json"},
-	}
-	for _, f := range recordedMovieFiles {
-		routes["GET /api/v3/movie/"+strconv.Itoa(fixtureMovieID(t, f))] = fixturegen.Route{File: f}
-	}
-	p, err := fixturegen.NewReplay(filepath.Join("..", "testdata", dirRadarrAPIv3), routes)
-	if err != nil {
-		t.Fatalf("%v; %s", err, reRecord)
-	}
-	srv := httptest.NewServer(p)
-	t.Cleanup(srv.Close)
-	c, err := New(srv.URL, testKey, WithBaseDelay(time.Millisecond), WithLogger(slog.New(slog.DiscardHandler)))
+	srv := arrtest.New(t, arrtest.Radarr)
+	c, err := New(srv.URL(), testKey, WithBaseDelay(time.Millisecond), WithLogger(slog.New(slog.DiscardHandler)))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
 	t.Cleanup(c.Close)
-	t.Cleanup(func() {
-		if m := p.Misses(); len(m) > 0 {
-			t.Errorf("no recorded answer for %q; if the request is right, %s", m, reRecord)
-		}
-	})
-	return c, p
+	return c, srv
+}
+
+// asked is what srv was asked, as "METHOD target".
+func asked(srv *arrtest.Server) []string {
+	var out []string
+	for _, r := range srv.Requests() {
+		out = append(out, r.Method+" "+r.Target)
+	}
+	return out
 }
 
 // The two recorded movies: the first with a file and the first without one, by TMDB id.
@@ -344,15 +329,15 @@ func recordedMovies() []Movie {
 }
 
 func TestRadarrAPIv3Fixtures(t *testing.T) {
-	c, p := replayRadarr(t)
+	c, srv := replayRadarr(t)
 	t.Run("Info", func(t *testing.T) {
 		got, err := c.Info(t.Context())
 		if err != nil {
 			t.Fatal(err)
 		}
 		assertFields(t, got, Info{Version: "6.4.4.10685", API: arrapi.APIv3})
-		if want := []string{"GET /api", "GET /api/v3/system/status"}; !slices.Equal(p.Requests(), want) {
-			t.Errorf("requests = %q, want %q", p.Requests(), want)
+		if want := []string{"GET /api", "GET /api/v3/system/status"}; !slices.Equal(asked(srv), want) {
+			t.Errorf("requests = %q, want %q", asked(srv), want)
 		}
 	})
 	t.Run("Movies", func(t *testing.T) {

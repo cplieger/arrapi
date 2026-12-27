@@ -74,7 +74,7 @@ func TestCheckReasons(t *testing.T) {
 }
 
 func TestCheckReturnsInfo(t *testing.T) {
-	c, p := replayRadarr(t)
+	c, srv := replayRadarr(t)
 	want, err := c.Info(t.Context())
 	if err != nil {
 		t.Fatalf("Info: %v", err)
@@ -86,8 +86,8 @@ func TestCheckReturnsInfo(t *testing.T) {
 	if got != want || got.Version == "" {
 		t.Errorf("Check = %+v, want Info's %+v", got, want)
 	}
-	if n := len(p.Requests()); n != 2*len(detectRadarr) {
-		t.Errorf("requests = %q, want two detections", p.Requests())
+	if n := len(asked(srv)); n != 2*len(detectRadarr) {
+		t.Errorf("requests = %q, want two detections", asked(srv))
 	}
 }
 

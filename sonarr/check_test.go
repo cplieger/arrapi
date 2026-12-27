@@ -20,7 +20,7 @@ import (
 	"time"
 
 	"github.com/cplieger/arrapi/v4"
-	"github.com/cplieger/arrapi/v4/internal/fixturegen"
+	"github.com/cplieger/arrapi/v4/arrtest"
 	"github.com/cplieger/go/masked"
 )
 
@@ -493,37 +493,17 @@ func TestCheckServer(t *testing.T) {
 	})
 }
 
-// checkReplay serves the recorded detection answers of dir, statusPath's included,
-// over httptest and returns the server's URL.
-func checkReplay(t *testing.T, dir, statusPath string) string {
-	t.Helper()
-	p, err := fixturegen.NewReplay(fixtureDir(dir), map[string]fixturegen.Route{
-		"GET /api":          {File: "api.json"},
-		"GET " + statusPath: {File: "system-status.json"},
-	})
-	if err != nil {
-		t.Fatalf("%v; %s", err, reRecord)
-	}
-	srv := httptest.NewServer(p)
-	t.Cleanup(srv.Close)
-	t.Cleanup(func() {
-		if m := p.Misses(); len(m) > 0 {
-			t.Errorf("no recorded answer for %q; if the request is right, %s", m, reRecord)
-		}
-	})
-	return srv.URL
-}
-
 func TestCheckReturnsInfo(t *testing.T) {
 	for _, tc := range []struct {
-		name, dir, status string
-		want              []string
+		name string
+		app  arrtest.App
+		want []string
 	}{
-		{"Sonarr 4", dirSonarrV4APIv3, "/api/v3/system/status", detectV4},
-		{"Sonarr 5", dirSonarrV5APIv5, "/api/v5/system/status", detectV5},
+		{"Sonarr 4", arrtest.Sonarr4, detectV4},
+		{"Sonarr 5", arrtest.Sonarr5, detectV5},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			url := checkReplay(t, tc.dir, tc.status)
+			url := arrtest.New(t, tc.app).URL()
 			c, err := New(url, testKey, WithLogger(slog.New(slog.DiscardHandler)))
 			if err != nil {
 				t.Fatal(err)

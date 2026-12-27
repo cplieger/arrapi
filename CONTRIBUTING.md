@@ -16,4 +16,4 @@ The [shared rules](https://github.com/cplieger/.github/blob/main/CONTRIBUTING.md
 
 - Run the shell tests for `.github/scripts/annotate.sh` with `bash tests/shell/run.sh`. CI runs them too.
 - The tests behind the `integration` build tag need a live Sonarr 4, Sonarr 5 and Radarr through `ARRAPI_SONARR_V4_URL`, `ARRAPI_SONARR_V5_URL` and `ARRAPI_RADARR_URL`, each with its `_KEY`. They send GET requests only, and CI does not run them.
-- Re-record `testdata/` with `ARRAPI_RECORD=1 go test -tags integration -run TestRecord ./sonarr/ ./radarr/`. The recorder keeps only the fields arrapi decodes and replaces paths, names and IDs. It writes nothing when an answer carries a key, a URL or a hash.
+- Re-record `arrtest/recorded/` with `ARRAPI_RECORD=1 go test -tags integration -run TestRecord ./sonarr/ ./radarr/`. The recorder keeps only the fields arrapi decodes and replaces paths, names and IDs. It writes nothing when an answer carries a key, a URL or a hash. `answers.json` in each folder says which request a file answers, and you write it by hand.

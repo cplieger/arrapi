@@ -1,0 +1,15 @@
+[
+ {"path": "/api", "file": "api.json"},
+ {"path": "/api/v3/system/status", "file": "system-status.json"},
+ {"path": "/api/v3/series", "file": "series-codegeass.json"},
+ {"path": "/api/v3/series/1", "file": "series-by-id-codegeass.json"},
+ {"path": "/api/v3/series/99999999", "file": "series-404.json", "status": 404},
+ {"path": "/api/v3/episode", "query": "seriesId=1", "file": "episodes-codegeass.json"},
+ {"path": "/api/v3/episode", "query": "seriesId=1&includeEpisodeFile=true", "file": "episodes-codegeass-files.json"},
+ {"path": "/api/v3/episodefile", "query": "seriesId=1", "file": "episodefiles-codegeass.json"},
+ {"path": "/api/v3/history/since", "query": "date=*", "file": "history-since.json"},
+ {"path": "/api/v3/tag", "file": "tags.json"},
+ {"path": "/api/v3/rootfolder", "file": "rootfolders.json"},
+ {"path": "/api/v3/command", "file": "commands.json"},
+ {"path": "/api/v3/queue/details", "file": "queue.json"}
+]

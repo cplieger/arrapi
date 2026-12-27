@@ -185,7 +185,7 @@ var sonarrFixtureRules = func() fixturegen.Rules {
 	}
 }()
 
-// recordSonarr records testdata/sonarr under root: the Sonarr v4 (API v3) directory
+// recordSonarr records arrtest/recorded/sonarr under root: the Sonarr v4 (API v3) directory
 // from v4 only, the Sonarr v5 (API v5) directory and the refusal input from v5 only,
 // with one synthesis state over all three. It writes nothing unless every read and
 // every check passed.
@@ -497,7 +497,7 @@ func target(f http.RoundTripper, key masked.Secret) recordTarget {
 	return recordTarget{url: fakeBase, key: key, opts: []Option{WithHTTPClient(&http.Client{Transport: f}), WithLogger(slog.New(slog.DiscardHandler))}}
 }
 
-// sonarrFixtureFiles is every file under testdata/sonarr: the recorder writes each, and nothing else.
+// sonarrFixtureFiles is every file under arrtest/recorded/sonarr: the recorder writes each, and nothing else.
 var sonarrFixtureFiles = []string{
 	"sonarr/v4-api-v3/api.json", "sonarr/v4-api-v3/commands.json", "sonarr/v4-api-v3/episodefiles-codegeass.json",
 	"sonarr/v4-api-v3/episodes-codegeass-files.json", "sonarr/v4-api-v3/episodes-codegeass.json",
@@ -523,7 +523,7 @@ func readFixtures(t *testing.T, root string) map[string]string {
 	t.Helper()
 	out := map[string]string{}
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
+		if err != nil || d.IsDir() || d.Name() == "answers.json" {
 			return err
 		}
 		b, err := os.ReadFile(p)
@@ -935,7 +935,7 @@ func TestRecordSonarrRefusesAnswersItsDTOsCannotDecode(t *testing.T) {
 	}
 }
 
-// A file left in testdata/sonarr that the recording does not write, such as a second
+// A file left in arrtest/recorded/sonarr that the recording does not write, such as a second
 // Sonarr v5 (API v5) answer read over the /api/v3 refusal path, stops the recording.
 func TestRecordSonarrRefusesStaleFixtures(t *testing.T) {
 	for label, name := range map[string]string{

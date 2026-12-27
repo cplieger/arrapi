@@ -3,112 +3,48 @@ package sonarr
 import (
 	"log/slog"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
-	"strconv"
 	"testing"
 	"time"
 
 	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/arrapi/v4/arrtest"
 	"github.com/cplieger/arrapi/v4/internal/fixturegen"
 )
 
-// fixtureSince is the time the replay tests pass to HistorySince; the replay answers
-// only the request it builds.
+// fixtureSince is the time the replay tests pass to HistorySince.
 var fixtureSince = time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
 
 // fixtureDir is the committed fixture directory dir, as the recorder names it.
-func fixtureDir(dir string) string { return filepath.Join("..", "testdata", dir) }
-
-// fixtureSeriesID returns the row id of the series with tvdb in the recorded series
-// list file of dir, found by TVDB id as the recorder found it.
-func fixtureSeriesID(t *testing.T, dir, file string, tvdb int64) int {
-	t.Helper()
-	b, err := os.ReadFile(filepath.Join(fixtureDir(dir), file))
-	if err != nil {
-		t.Fatalf("%v; %s", err, reRecord)
-	}
-	list, err := fixturegen.Decode(b)
-	items, ok := list.([]any)
-	if err != nil || !ok {
-		t.Fatalf("%s/%s is not a JSON list; %s", dir, file, reRecord)
-	}
-	s, ok := fixturegen.Find(items, "tvdbId", tvdb)
-	id, okID := fixturegen.Int(s["id"])
-	if !ok || !okID {
-		t.Fatalf("%s/%s holds no series with tvdbId %d; %s", dir, file, tvdb, reRecord)
-	}
-	return int(id)
+func fixtureDir(dir string) string {
+	return filepath.Join("..", "arrtest", "recorded", filepath.FromSlash(dir))
 }
 
-// sonarrRoutes are the requests sh's engine sends that dir's recorded files answer,
-// with seriesFile answering the series list.
-func sonarrRoutes(t *testing.T, sh sonarrShape, seriesFile string) map[string]fixturegen.Route {
+// replay returns a client of the recorded server of sh and that server, whose series
+// list is seriesFile.
+func replay(t *testing.T, sh sonarrShape, seriesFile string) (*Client, *arrtest.Server) {
 	t.Helper()
-	cg := fixtureSeriesID(t, sh.dir, "series-codegeass.json", tvdbCodeGeass)
-	p := sh.prefix
-	r := map[string]fixturegen.Route{
-		"GET /api":                                             {File: "api.json"},
-		"GET " + p + "/system/status":                          {File: "system-status.json"},
-		"GET " + p + "/series":                                 {File: seriesFile},
-		"GET " + p + "/series/" + strconv.Itoa(cg):             {File: "series-by-id-codegeass.json"},
-		"GET " + p + "/series/" + strconv.Itoa(absentSeriesID): {Role: "series-404", Code: http.StatusNotFound},
-		"GET " + seriesQuery(p, "episode", cg):                 {File: "episodes-codegeass.json"},
-		"GET " + seriesQuery(p, "episode", cg) + sh.filesQuery: {File: "episodes-codegeass-files.json"},
-		"GET " + seriesQuery(p, "episodefile", cg):             {File: "episodefiles-codegeass.json"},
-		"GET " + sinceQuery(p, fixtureSince):                   {File: "history-since.json"},
-		"GET " + p + "/tag":                                    {File: "tags.json"},
-		"GET " + p + "/rootfolder":                             {File: "rootfolders.json"},
-		"GET " + p + "/command":                                {File: "commands.json"},
-		"GET " + p + "/queue/details":                          {File: "queue.json"},
-	}
-	switch sh.api {
-	case arrapi.APIv3:
-		r["GET /api/v5/system/status"] = fixturegen.Route{Role: "v5-system-status-404", Code: http.StatusNotFound}
-	case arrapi.APIv5:
-		ff := fixtureSeriesID(t, sh.dir, "series-firefly.json", tvdbFirefly)
-		r["GET "+seriesQuery(p, "episode", ff)] = fixturegen.Route{File: "episodes-firefly.json"}
-		r["GET "+seriesQuery(p, "episodefile", ff)] = fixturegen.Route{File: "episodefiles-firefly.json"}
-		r["GET "+seriesQuery(p, "episodefile", absentSeriesID)] = fixturegen.Route{Role: "episodefile-missing-parent", Code: http.StatusNotFound}
-	}
-	return r
-}
-
-// replayDir serves the recorded files under path by routes over httptest and returns a
-// client of it and the replay; wrap, when set, sees each request first. A request no
-// route answers fails the test at cleanup, naming the record command.
-func replayDir(t *testing.T, path string, routes map[string]fixturegen.Route, wrap func(http.Handler) http.Handler) (*Client, *fixturegen.Replay) {
-	t.Helper()
-	p, err := fixturegen.NewReplay(path, routes)
-	if err != nil {
-		t.Fatalf("%v; %s", err, reRecord)
-	}
-	var h http.Handler = p
-	if wrap != nil {
-		h = wrap(p)
-	}
-	srv := httptest.NewServer(h)
-	t.Cleanup(srv.Close)
-	c, err := New(srv.URL, testKey, WithBaseDelay(time.Millisecond), WithLogger(slog.New(slog.DiscardHandler)))
+	srv := arrtest.New(t, arrtest.App(sh.dir))
+	b := srv.Body(seriesFile)
+	srv.Handle(sh.prefix+"/series", func(w http.ResponseWriter, _ *http.Request) { srv.Write(w, http.StatusOK, b) })
+	c, err := New(srv.URL(), testKey, WithBaseDelay(time.Millisecond), WithLogger(slog.New(slog.DiscardHandler)))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
 	t.Cleanup(c.Close)
-	t.Cleanup(func() {
-		if m := p.Misses(); len(m) > 0 {
-			t.Errorf("no recorded answer for %q; if the request is right, %s", m, reRecord)
-		}
-	})
-	return c, p
+	return c, srv
 }
 
-// replay serves sh's fixture directory with its series list in seriesFile.
-func replay(t *testing.T, sh sonarrShape, seriesFile string) (*Client, *fixturegen.Replay) {
-	t.Helper()
-	return replayDir(t, fixtureDir(sh.dir), sonarrRoutes(t, sh, seriesFile), nil)
+// asked is what srv was asked, as "METHOD target".
+func asked(srv *arrtest.Server) []string {
+	var out []string
+	for _, r := range srv.Requests() {
+		out = append(out, r.Method+" "+r.Target)
+	}
+	return out
 }
 
 // The values both Sonarr recordings carry: Code Geass's files and episodes, the tag
@@ -419,15 +355,9 @@ func knownCommandStatus(s arrapi.CommandStatus) bool {
 	}, s)
 }
 
-// hideAPI answers GET /api with a header-less 404, as a proxy that does not forward it.
-func hideAPI(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api" {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
+// hideAPI answers /api with a 404 that has no version, as a reverse proxy does.
+func hideAPI(srv *arrtest.Server) {
+	srv.Handle("/api", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) })
 }
 
 // recordedDownloadIDs is the sorted set of non-empty downloadIds in dir's recorded

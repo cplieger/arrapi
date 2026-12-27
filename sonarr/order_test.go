@@ -2,6 +2,7 @@ package sonarr
 
 import (
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -10,7 +11,7 @@ import (
 )
 
 // The order tests read the recorded Sonarr 5.0 order series of
-// testdata/sonarr/v5-api-v5/ through a replaying client and assert the named values
+// arrtest/recorded/sonarr/v5-api-v5/ through a replaying client and assert the named values
 // of each series' order. No Sonarr 4 series has another order than aired, so these
 // fixtures exist only for Sonarr v5 (API v5).
 
@@ -134,33 +135,21 @@ func TestOrderStarWarsResistanceDisneyPlus(t *testing.T) {
 // series, for a series shape no recording holds.
 func editedSeries(t *testing.T, file string, edit func(map[string]any)) Series {
 	t.Helper()
-	src := fixtureDir(dirSonarrV5APIv5)
-	dir := t.TempDir()
-	for _, name := range []string{"api.json", "system-status.json", file} {
-		b, err := os.ReadFile(filepath.Join(src, name))
-		if err != nil {
-			t.Fatalf("%v; %s", err, reRecord)
-		}
-		if name == file {
-			v, err := fixturegen.Decode(b)
-			list, ok := v.([]any)
-			if err != nil || !ok || len(list) != 1 {
-				t.Fatalf("%s is not a one-series list; %s", file, reRecord)
-			}
-			edit(list[0].(map[string]any))
-			if b, err = json.Marshal(list); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if err := os.WriteFile(filepath.Join(dir, name), b, 0o600); err != nil {
-			t.Fatal(err)
-		}
+	b, err := os.ReadFile(filepath.Join(fixtureDir(dirSonarrV5APIv5), file))
+	if err != nil {
+		t.Fatalf("%v; %s", err, reRecord)
 	}
-	c, _ := replayDir(t, dir, map[string]fixturegen.Route{
-		"GET /api":                  {File: "api.json"},
-		"GET /api/v5/system/status": {File: "system-status.json"},
-		"GET /api/v5/series":        {File: file},
-	}, nil)
+	v, err := fixturegen.Decode(b)
+	list, ok := v.([]any)
+	if err != nil || !ok || len(list) != 1 {
+		t.Fatalf("%s is not a one-series list; %s", file, reRecord)
+	}
+	edit(list[0].(map[string]any))
+	if b, err = json.Marshal(list); err != nil {
+		t.Fatal(err)
+	}
+	c, srv := replay(t, sonarrV5APIv5Shape(), file)
+	srv.Handle(sonarrV5Prefix+"/series", func(w http.ResponseWriter, _ *http.Request) { srv.Write(w, http.StatusOK, b) })
 	return onlySeries(t, c)
 }
 

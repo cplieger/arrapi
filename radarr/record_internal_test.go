@@ -84,7 +84,7 @@ var radarrFixtureRules = func() fixturegen.Rules {
 	}
 }()
 
-// recordRadarr records testdata/radarr/api-v3 under root from tgt, writing nothing
+// recordRadarr records arrtest/recorded/radarr/api-v3 under root from tgt, writing nothing
 // unless every read and every check passed.
 func recordRadarr(ctx context.Context, root string, tgt recordTarget, since time.Time) (recorded, error) {
 	c, err := New(tgt.url, tgt.key, tgt.opts...)
@@ -278,7 +278,7 @@ func target(f http.RoundTripper, key masked.Secret) recordTarget {
 	return recordTarget{url: fakeBase, key: key, opts: []Option{WithHTTPClient(&http.Client{Transport: f}), WithLogger(slog.New(slog.DiscardHandler))}}
 }
 
-// radarrFixtureFiles is every file under testdata/radarr: the recorder writes each, and nothing else.
+// radarrFixtureFiles is every file under arrtest/recorded/radarr: the recorder writes each, and nothing else.
 var radarrFixtureFiles = []string{
 	"radarr/api-v3/api.json", "radarr/api-v3/commands.json", "radarr/api-v3/history-since.json", "radarr/api-v3/movie-nofile.json",
 	"radarr/api-v3/movie-withfile.json", "radarr/api-v3/movies.json", "radarr/api-v3/queue.json", "radarr/api-v3/rootfolders.json",
@@ -289,7 +289,7 @@ func readFixtures(t *testing.T, root string) map[string]string {
 	t.Helper()
 	out := map[string]string{}
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
+		if err != nil || d.IsDir() || d.Name() == "answers.json" {
 			return err
 		}
 		b, err := os.ReadFile(p)
