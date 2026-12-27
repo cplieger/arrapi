@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/masked"
 )
 
@@ -18,18 +19,21 @@ func (r refusal) Error() string { return string(r) }
 // Is matches arrapi.ErrConfig.
 func (refusal) Is(target error) bool { return target == arrapi.ErrConfig }
 
-// The validation errors render neither the URL nor the key and wrap nothing that
-// does: url.Parse's *url.Error quotes its raw input, which can carry a key pasted
-// into the query or a user-info password.
+// The validation errors render neither the URL nor the key and wrap nothing that does.
 const (
-	errBaseURLInvalid  refusal = "arrapi: baseURL is not a valid URL"
-	errBaseURLAbsolute refusal = "arrapi: baseURL must be an absolute http or https URL"
-	errBaseURLHost     refusal = "arrapi: baseURL must have a host"
-	errBaseURLQuery    refusal = "arrapi: baseURL must not carry a query or a fragment"
-	errBaseURLUserinfo refusal = "arrapi: baseURL must not carry a user name or password: Sonarr and Radarr do not authenticate that way; remove the user info from the URL and pass the API key as the key argument"
-	errKeyEmpty        refusal = "arrapi: key is empty"
-	errKeyAlphabet     refusal = "arrapi: key may hold only letters, digits, '.', '_' and '-'"
+	errKeyEmpty    refusal = "arrapi: key is empty"
+	errKeyAlphabet refusal = "arrapi: key may hold only letters, digits, '.', '_' and '-'"
 )
+
+// baseURLError is New's error for a base URL that httpclient.ParseBaseURL refuses.
+type baseURLError struct{ err error }
+
+func (e baseURLError) Error() string { return "arrapi: invalid base URL: " + e.err.Error() }
+
+func (e baseURLError) Unwrap() error { return e.err }
+
+// Is matches arrapi.ErrConfig.
+func (baseURLError) Is(target error) bool { return target == arrapi.ErrConfig }
 
 // errProxyWithHTTPClient refuses a proxy beside a caller's client: that client's
 // transport would send around the proxy with nothing logged.
@@ -44,21 +48,9 @@ func IsKeyInvalid(err error) bool {
 }
 
 func validate(baseURL string, key masked.Secret) (*url.URL, error) {
-	u, err := url.Parse(baseURL)
+	u, err := httpclient.ParseBaseURL(baseURL, httpclient.AllowPlaintext(true))
 	if err != nil {
-		return nil, errBaseURLInvalid
-	}
-	if !u.IsAbs() || (u.Scheme != "http" && u.Scheme != "https") {
-		return nil, errBaseURLAbsolute
-	}
-	if u.Hostname() == "" {
-		return nil, errBaseURLHost
-	}
-	if strings.ContainsAny(baseURL, "?#") {
-		return nil, errBaseURLQuery
-	}
-	if u.User != nil {
-		return nil, errBaseURLUserinfo
+		return nil, baseURLError{err}
 	}
 	if strings.TrimSpace(key.Reveal()) == "" {
 		return nil, errKeyEmpty

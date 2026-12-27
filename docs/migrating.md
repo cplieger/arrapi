@@ -2,6 +2,13 @@
 
 This page lists, newest first, what a change asks of a caller. A version that asks nothing has no section here. To see the steps between two versions, run `git diff <old tag>..<new tag> -- docs/migrating.md` in a clone of this repository. Pin one exact dev tag of `github.com/cplieger/arrapi/v4`.
 
+## The address is read as in the other libraries
+
+`New` and `Check` read the server's address with httpclient's `ParseBaseURL`. The error for a wrong one holds an `*httpclient.BaseURLError`, whose `Reason` is one word for your settings page.
+
+- **If the path of the address holds `..`, a double slash or `%2F`**, or the name of the server has letters outside ASCII, write it plainly, a name as `xn--...`. Write a space in the path as `%20`, an `@` as `%40` and a letter outside ASCII as its percent escape. A port has no zeros in front, and a `:` is followed by one. Such an address was sent as it was written.
+- **If a test compares the text of the error for a wrong address**, compare the `Reason` instead. The sentence is httpclient's now.
+
 ## An error without a version keeps what arrapi knows of the server
 
 - **If a test of yours counts the requests arrapi sends**, it can expect fewer. Sonarr 4 sends some of its own errors without `X-Application-Version`, such as the 404 for a series that is gone, and a proxy's error page has none either. After such an answer arrapi asked the server for its version again, two requests or more. Now an error without a version changes nothing. arrapi asks again after an answer that names another version, and after a success that carries none. A failed `Info` no longer makes the next call ask again either.

@@ -9,7 +9,6 @@ package transport
 import (
 	"net/http"
 	"net/url"
-	"strings"
 	"sync/atomic"
 	"time"
 
@@ -41,8 +40,7 @@ type Client struct {
 	cfg          Config
 }
 
-// New validates baseURL (absolute http or https, a host, no query or fragment, no user
-// name or password; a path is allowed) and key (not empty or whitespace; only letters,
+// New reads baseURL with httpclient.ParseBaseURL, http allowed, and checks key (not empty or whitespace; only letters,
 // digits, '.', '_' and '-'), and sends nothing. It refuses a Proxy beside an HTTPClient
 // before either. A validation error is one fixed sentence that renders neither the URL
 // nor the key.
@@ -56,8 +54,8 @@ func New(baseURL string, key masked.Secret, cfg Config) (*Client, error) {
 	}
 	c := &Client{
 		key:      key,
-		base:     strings.TrimRight(baseURL, "/"),
-		basePath: strings.TrimRight(u.EscapedPath(), "/"),
+		base:     u.String(),
+		basePath: u.EscapedPath(),
 		cfg:      cfg.resolved(),
 	}
 	if c.containsKey(u.Path) || c.containsKey(u.RawPath) || c.containsKey(c.basePath) {

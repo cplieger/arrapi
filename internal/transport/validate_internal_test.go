@@ -4,12 +4,14 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/masked"
 )
 
 func TestValidateRefusesUserinfo(t *testing.T) {
-	if _, err := validate("https://u:p@host.example.com:8443/sonarr", masked.NewSecret("test-key")); !errors.Is(err, errBaseURLUserinfo) {
-		t.Errorf("validate = %v, want errBaseURLUserinfo", err)
+	if _, err := validate("https://u:p@host.example.com:8443/sonarr", masked.NewSecret("test-key")); reasonOf(err) != httpclient.BaseURLUserInfo || !errors.Is(err, arrapi.ErrConfig) {
+		t.Errorf("validate = %v, want the reason user_info and ErrConfig", err)
 	}
 }
 
@@ -38,4 +40,11 @@ func TestIsKeyInvalid(t *testing.T) {
 	if _, err := validate("ftp://sonarr", masked.NewSecret("ok-key")); IsKeyInvalid(err) {
 		t.Errorf("IsKeyInvalid(%v) = true for a URL refusal", err)
 	}
+}
+
+func reasonOf(err error) httpclient.BaseURLReason {
+	if e, ok := errors.AsType[*httpclient.BaseURLError](err); ok {
+		return e.Reason
+	}
+	return ""
 }

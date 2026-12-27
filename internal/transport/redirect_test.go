@@ -687,7 +687,7 @@ func TestRefusedUpgradeURLHoldsNoKey(t *testing.T) {
 		{"a key past the cut", long[:300] + "/" + key, shown},
 		{"a key in percent escapes", "/7%66" + key[2:], shown},
 		{"a key past the cut whose start reads as an escape", long[:300] + "/%" + key, shown},
-		{"the same beside a space, which makes Go escape the path anew", "/my arr/%" + key, shown},
+		{"the same beside an escaped space", "/my%20arr/%" + key, shown},
 		{"a long path without the key stays whole", long, origin + long},
 	}
 	for _, tc := range tests {
