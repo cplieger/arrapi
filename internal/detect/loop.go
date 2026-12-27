@@ -13,7 +13,7 @@ import (
 
 // budget is one call's attempt budget, wait base and log destination.
 type budget struct {
-	logger   *slog.Logger
+	log      func() *slog.Logger // asked for each record
 	obs      httpclient.Observer
 	app      string
 	base     time.Duration
@@ -24,7 +24,7 @@ type budget struct {
 func budgetOf(t *transport.Client, app string) budget {
 	cfg := t.Config()
 	return budget{
-		logger: cfg.Logger, app: app, obs: cfg.Observer,
+		log: cfg.Log, app: app, obs: cfg.Observer,
 		base: cfg.BaseDelay, attempts: cfg.MaxAttempts, errText: cfg.LogErrText,
 	}
 }
@@ -98,7 +98,7 @@ func loop(ctx context.Context, b budget, d *transport.Detection, ran bool,
 			err = st.move(ctx, b, r, m)
 		default:
 			if r.Err == nil && st.passes > 1 {
-				b.logger.Debug("arrapi succeeded after retry", "attempts", st.sends)
+				b.log().Debug("arrapi succeeded after retry", "attempts", st.sends)
 			}
 			st.ob.settle(0)
 			return st.ob.finish(r.Err)
@@ -177,7 +177,7 @@ func (st *callState) wait(ctx context.Context, r transport.Result) (time.Duratio
 }
 
 func (st *callState) logRetry(b budget, r transport.Result, delay time.Duration, fresh bool) {
-	b.logger.Debug("arrapi failed, retrying", attemptAttrs(b, r,
+	b.log().Debug("arrapi failed, retrying", attemptAttrs(b, r,
 		"attempt", st.passes, "max", b.attempts, "delay", delay.String(), "fresh", fresh)...)
 }
 
@@ -198,7 +198,7 @@ func (st *callState) exhausted(ctx context.Context, b budget, r transport.Result
 	if b.attempts > 1 {
 		level = slog.LevelWarn
 	}
-	b.logger.Log(ctx, level, "arrapi retries exhausted", attemptAttrs(b, r, "attempts", st.sends, "bound", bound)...)
+	b.log().Log(ctx, level, "arrapi retries exhausted", attemptAttrs(b, r, "attempts", st.sends, "bound", bound)...)
 	return r.Err
 }
 
@@ -213,6 +213,6 @@ func logChanged(b budget, r transport.Result) {
 
 func logChangedErr(b budget, err error) {
 	if e, ok := errors.AsType[*arrapi.ServerChangedError](err); ok && e.To != "" {
-		b.logger.Info("arrapi: server version changed", "app", b.app, "from", e.From, "to", e.To)
+		b.log().Info("arrapi: server version changed", "app", b.app, "from", e.From, "to", e.To)
 	}
 }

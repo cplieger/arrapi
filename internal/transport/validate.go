@@ -10,22 +10,30 @@ import (
 	"github.com/cplieger/go/masked"
 )
 
+// refusal is a validation error of New.
+type refusal string
+
+func (r refusal) Error() string { return string(r) }
+
+// Is matches arrapi.ErrConfig.
+func (refusal) Is(target error) bool { return target == arrapi.ErrConfig }
+
 // The validation errors render neither the URL nor the key and wrap nothing that
 // does: url.Parse's *url.Error quotes its raw input, which can carry a key pasted
 // into the query or a user-info password.
-var (
-	errBaseURLInvalid  = errors.New("arrapi: baseURL is not a valid URL")
-	errBaseURLAbsolute = errors.New("arrapi: baseURL must be an absolute http or https URL")
-	errBaseURLHost     = errors.New("arrapi: baseURL must have a host")
-	errBaseURLQuery    = errors.New("arrapi: baseURL must not carry a query or a fragment")
-	errBaseURLUserinfo = errors.New("arrapi: baseURL must not carry a user name or password: Sonarr and Radarr do not authenticate that way; remove the user info from the URL and pass the API key as the key argument")
-	errKeyEmpty        = errors.New("arrapi: key is empty")
-	errKeyAlphabet     = errors.New("arrapi: key may hold only letters, digits, '.', '_' and '-'")
+const (
+	errBaseURLInvalid  refusal = "arrapi: baseURL is not a valid URL"
+	errBaseURLAbsolute refusal = "arrapi: baseURL must be an absolute http or https URL"
+	errBaseURLHost     refusal = "arrapi: baseURL must have a host"
+	errBaseURLQuery    refusal = "arrapi: baseURL must not carry a query or a fragment"
+	errBaseURLUserinfo refusal = "arrapi: baseURL must not carry a user name or password: Sonarr and Radarr do not authenticate that way; remove the user info from the URL and pass the API key as the key argument"
+	errKeyEmpty        refusal = "arrapi: key is empty"
+	errKeyAlphabet     refusal = "arrapi: key may hold only letters, digits, '.', '_' and '-'"
 )
 
 // errProxyWithHTTPClient refuses a proxy beside a caller's client: that client's
 // transport would send around the proxy with nothing logged.
-var errProxyWithHTTPClient = errors.New("arrapi: WithProxy cannot be combined with WithHTTPClient, whose client brings its own transport: set the proxy on that transport instead")
+const errProxyWithHTTPClient refusal = "arrapi: WithProxy cannot be combined with WithHTTPClient, whose client brings its own transport: set the proxy on that transport instead"
 
 // IsOptionConflict reports whether err is New's refusal of two options given together.
 func IsOptionConflict(err error) bool { return errors.Is(err, errProxyWithHTTPClient) }

@@ -6,7 +6,7 @@ This page sets out how arrapi detects the server's API, sends, retries, bounds a
 
 - `baseURL` must be an absolute `http` or `https` URL with a host and no query or fragment. A path is allowed, for a reverse proxy that serves the app under a sub-path. A trailing slash is removed.
 - `baseURL` must carry no user name or password. Sonarr and Radarr authenticate with the API key alone, so `sonarr.New`, `radarr.New`, `sonarr.Check` and `radarr.Check` refuse a base URL carrying user info; the error names the fault and the fix in words and renders no part of the URL, so a start-up log records no password. `Series.WebURL` and `Movie.WebURL` drop user info from the base URL you pass them.
-- The API key must not be empty or only whitespace, and may hold only letters, digits, `.`, `_` and `-`. A key Sonarr or Radarr generates is 32 hex digits and always passes. A key you set by hand (`Sonarr__Auth__ApiKey`, `Radarr__Auth__ApiKey` or `ApiKey` in `config.xml`), which the server accepts as written, must use only these characters, or `New` refuses it. `arrapi.ValidKey` answers the same question before you save a key. `sonarr.New` and `radarr.New` return an error instead of a client when a check fails. The error names the rule, never the URL or the key.
+- The API key must not be empty or only whitespace, and may hold only letters, digits, `.`, `_` and `-`. A key Sonarr or Radarr generates is 32 hex digits and always passes. A key you set by hand (`Sonarr__Auth__ApiKey`, `Radarr__Auth__ApiKey` or `ApiKey` in `config.xml`), which the server accepts as written, must use only these characters, or `New` refuses it. `arrapi.ValidKey` answers the same question before you save a key. `sonarr.New` and `radarr.New` return an error instead of a client when a check fails. The error names the rule, never the URL or the key, and `errors.Is(err, arrapi.ErrConfig)` is true for it.
 - `New` sends no request and starts no goroutine. The first call detects the API.
 - The key is a `masked.Secret` (`github.com/cplieger/go/masked`), so a URL variable and a key variable cannot be swapped without a compile error. arrapi reveals it only to validate it, to set the `X-Api-Key` header and to match it for redaction. Every printer that reaches its methods renders `[redacted]`, or the empty string for the zero `Secret`, which `New` refuses as an empty key. `fmt` printing a struct's unexported field that holds one finds an address or masked bytes, never the key.
 - `WithObserver` is the one arrapi signature that takes or returns an httpclient type: it takes an `httpclient.Observer` from `github.com/cplieger/go/httpclient/v2` ([Observing calls](#observing-calls)). arrapi reports status, size, decode and redirect failures in its own types. An httpclient type can still be reachable inside an error arrapi returns: a proxy failure can hold an `*httpclient.ProxyConnectError` ([Outbound proxy](#outbound-proxy)), and an error your `CheckRedirect` or your transport returns can stay reachable ([Errors](#errors)). A client you do not observe, with no proxy and no redirect policy or transport of yours, needs no httpclient import.
@@ -100,7 +100,7 @@ arrapi writes these `slog` records, each labeled `arrapi`:
 | `arrapi: detected` | Debug | after each detection, with `app`, `version`, `api` and `deprecated` |
 | `arrapi: server version changed` | Info | when an answer names another version, with `app`, `from` and `to` |
 
-Without `WithLogger`, the records go to `slog.Default()`. arrapi writes no other log lines. No record carries the key. `path` is the request path without its query, and `status` is the HTTP status of an error answer, absent when the failure had none. `version` is the answer's `X-Application-Version`, and `from` and `to` are the old and the new version: each is digits and dots, with the key redacted as in error text.
+Without `WithLogger`, the records go to the logger that `slog.Default()` is when they are written, so your app may set it after `New`. arrapi writes no other log lines. No record carries the key. `path` is the request path without its query, and `status` is the HTTP status of an error answer, absent when the failure had none. `version` is the answer's `X-Application-Version`, and `from` and `to` are the old and the new version: each is digits and dots, with the key redacted as in error text.
 
 By default no record carries free text the server sent: beyond the version header above, every attribute is arrapi's own. The `error` attribute is the word of the error's kind, such as `transient` or `no_answer` ([Kinds of errors](#kinds-of-errors)).
 
@@ -246,10 +246,10 @@ An accepted body over its cap returns an `*arrapi.ResponseTooLargeError` with th
 | `KindNotAPI` | `not_api` | no Sonarr or Radarr answers at this address |
 | `KindUnsupported` | `unsupported` | the server answers, but this client cannot read it. The `Reason` of the `*arrapi.UnsupportedAPIError` says what to repair |
 | `KindRedirect` | `redirect` | the server redirects to another address, or too often ([Redirects](#redirects)) |
-| `KindRefused` | `refused` | the server refused a grab, or answered a status that no row below names |
+| `KindRefused` | `refused` | the server refused a grab, or answered a status that no row below names. A 404 without `X-Application-Version` is one, because a proxy answers it like that, and so does Sonarr at times |
 | `KindUnauthorized` | `unauthorized` | the server answered 401 |
 | `KindForbidden` | `forbidden` | the server answered 403 |
-| `KindNotFound` | `not_found` | the server answered 404 |
+| `KindNotFound` | `not_found` | Sonarr or Radarr itself answered 404 |
 | `KindRateLimited` | `rate_limited` | the server answered 429 |
 | `KindTransient` | `transient` | the server answered another status that a later call can get past, such as 503 |
 | `KindBadAnswer` | `bad_answer` | the answer does not decode, or it is over its [size limit](#size-limits) |

@@ -288,9 +288,10 @@ func (c *Client) answerErr(a *attempt, verdict Verdict, end End, resp *http.Resp
 	}
 }
 
-// gatewayAnswer reports whether code is an intermediary's own answer.
+// gatewayAnswer reports whether code is an intermediary's own answer after it may have
+// passed the request on; 520 and 524 are Cloudflare's.
 func gatewayAnswer(code int) bool {
-	return code == http.StatusBadGateway || code == http.StatusGatewayTimeout
+	return code == http.StatusBadGateway || code == http.StatusGatewayTimeout || code == 520 || code == 524
 }
 
 // changedErr sets r's error to the error of an answer from another server version: a
@@ -389,6 +390,11 @@ type failure struct {
 // marks both the classified and the returned error; once the caller's context has
 // ended no error is transient.
 func (c *Client) fail(ctx, actx context.Context, path string, raw error, body bool) failure {
+	// A caller can end ctx with a cause, such as another call's error, and net/http hands
+	// that over as this call's.
+	if ended := ctx.Err(); ended != nil && context.Cause(ctx) != ended { //nolint:errorlint // Cause is Err itself without a cause of the caller's
+		raw = ended
+	}
 	mark := func(err error) error { return err }
 	if actx.Err() != nil && ctx.Err() == nil {
 		mark = httpclient.AttemptTimeout

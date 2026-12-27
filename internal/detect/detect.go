@@ -91,7 +91,7 @@ func walkArms(ctx context.Context, t *transport.Client, app string, once bool) (
 	if err != nil {
 		return nil, through, err
 	}
-	b.logger.Debug("arrapi: detected", "app", app, "version", present(t, d.Identity.AppVersion), "api", string(d.API), "deprecated", d.Deprecated)
+	b.log().Debug("arrapi: detected", "app", app, "version", present(t, d.Identity.AppVersion), "api", string(d.API), "deprecated", d.Deprecated)
 	return d, through, nil
 }
 

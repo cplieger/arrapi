@@ -346,9 +346,14 @@ func (e *ServerChangedError) Unwrap() error {
 	return e.Status
 }
 
+// ErrConfig is what every refusal of New and Check matches, in the packages sonarr and
+// radarr: the URL, the key or an option is one no client can be built from.
+var ErrConfig = errors.New("arrapi: invalid configuration")
+
 // ErrCommandOutcomeUnknown is the fail-open verdict: it is wrapped by a command's
 // error when the command may have run, and it was not re-sent: a 2xx from another
-// version or without the header, a header-less 502 or 504, and a transport failure
+// version or without the header, a header-less 502, 504,
+// 520 or 524, and a transport failure
 // with no proof that the request never left (a reply lost after it went out, a write
 // cut short, an attempt through a caller's http.Client whose RoundTripper reports no
 // connection event, since no observation is not a proof). Any other non-success

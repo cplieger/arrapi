@@ -202,6 +202,11 @@ func serveRadarr(f *fakeServer, v string) {
 	f.on("GET /api/v3/system/status", ans(200, v, statusBody("Radarr", v)))
 }
 
+func logTo(h slog.Handler) func() *slog.Logger {
+	l := slog.New(h)
+	return func() *slog.Logger { return l }
+}
+
 func newClient(t *testing.T, f *fakeServer, cfg transport.Config) *transport.Client {
 	t.Helper()
 	return newClientKey(t, f, testKey, cfg)
