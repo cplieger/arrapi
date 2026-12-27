@@ -2,6 +2,12 @@
 
 This page lists, newest first, what a change asks of a caller. A version that asks nothing has no section here. To see the steps between two versions, run `git diff <old tag>..<new tag> -- docs/migrating.md` in a clone of this repository. Pin one exact dev tag of `github.com/cplieger/arrapi/v4`.
 
+## An ID of 0 is an error, and a library over 64 MiB can be read
+
+- **If you call `SeriesByID` or `MovieByID` with 0 or less**, you now get an error before anything is sent. The server was asked before, and its 404 read as "not there". `Episodes`, `EpisodesWithFiles`, `EpisodeFiles`, `HistoryForSeries`, `HistoryForMovie`, `RescanSeries` and `RescanMovie` refuse such an ID too.
+- **If you handle an item with ID 0**, that code can go. An item the server sends without an ID now makes the whole answer an `*arrapi.DecodeError`. A file inside an episode or a movie is not checked.
+- **If you handle an `*arrapi.ResponseTooLargeError` from `Series` or `Movies`**, it now means over 1 GiB for the library, or over 1 MiB for one series or movie, where it meant over 64 MiB.
+
 ## Every error has a kind, and texts leave out what the server chose
 
 - **If you sort arrapi's errors yourself**, `arrapi.KindOf(err)` can do it: it returns one `arrapi.ErrorKind`, and its `String()` is a word for a log field. The table is in [Kinds of errors](request-behavior.md#kinds-of-errors). The error types stay as they are.

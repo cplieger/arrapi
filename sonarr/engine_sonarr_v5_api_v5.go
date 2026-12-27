@@ -31,7 +31,7 @@ func (sonarrV5APIv5) features() Features {
 }
 
 func (e sonarrV5APIv5) series(ctx context.Context, d *transport.Detection) ([]Series, transport.Result) {
-	return transport.GetList(ctx, e.t, d, sonarrV5Prefix+"/series", (*sonarrV5Series).series)
+	return transport.GetLibrary(ctx, e.t, d, sonarrV5Prefix+"/series", (*sonarrV5Series).series)
 }
 
 func (e sonarrV5APIv5) seriesByID(ctx context.Context, d *transport.Detection, id int) (Series, transport.Result) {

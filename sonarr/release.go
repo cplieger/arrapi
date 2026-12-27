@@ -8,11 +8,8 @@ import (
 )
 
 var (
-	errReleaseSeriesID  = errors.New("arrapi: a release search needs a series id of 1 or more")
-	errReleaseSeason    = errors.New("arrapi: a release search needs a season number of 0 or more")
-	errReleaseEpisodeID = errors.New("arrapi: a release search needs an episode id of 1 or more")
-	errGrabGUID         = errors.New("arrapi: a grab needs the release's guid")
-	errGrabIndexer      = errors.New("arrapi: a grab needs an indexer id of 1 or more")
+	errGrabGUID    = errors.New("arrapi: a grab needs the release's guid")
+	errGrabIndexer = errors.New("arrapi: a grab needs an indexer id of 1 or more")
 )
 
 // Release is one result of Sonarr's interactive search, as Sonarr decided it at search
@@ -73,9 +70,9 @@ const (
 func (c *Client) SeasonReleases(ctx context.Context, season SeasonRef) ([]Release, error) {
 	switch {
 	case season.SeriesID < 1:
-		return nil, errReleaseSeriesID
+		return nil, errSeriesID
 	case season.Number < 0:
-		return nil, errReleaseSeason
+		return nil, errSeason
 	}
 	return c.releases(ctx, releaseQuery{SeriesID: season.SeriesID, SeasonNumber: season.Number})
 }
@@ -84,7 +81,7 @@ func (c *Client) SeasonReleases(ctx context.Context, season SeasonRef) ([]Releas
 // before any request.
 func (c *Client) EpisodeReleases(ctx context.Context, episodeID int) ([]Release, error) {
 	if episodeID < 1 {
-		return nil, errReleaseEpisodeID
+		return nil, errEpisodeID
 	}
 	return c.releases(ctx, releaseQuery{EpisodeID: episodeID, Episode: true})
 }

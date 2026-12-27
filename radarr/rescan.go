@@ -12,6 +12,9 @@ import (
 // have run the command; one whose request never left the client wraps
 // arrapi.ErrCommandNotSent.
 func (c *Client) RescanMovie(ctx context.Context, movieID int) error {
+	if movieID < 1 {
+		return errMovieID
+	}
 	return c.s.Mutate(ctx, func(ctx context.Context, d *transport.Detection, e radarrAPIv3) transport.Result {
 		return e.rescan(ctx, d, movieID)
 	})

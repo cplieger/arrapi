@@ -307,7 +307,7 @@ func TestLargeStreamedListDecodes(t *testing.T) {
 			if i > 0 {
 				_, _ = bw.WriteString(",")
 			}
-			_, _ = fmt.Fprintf(bw, `{"id":%d,"title":"%s"}`, i, strings.Repeat("x", 60))
+			_, _ = fmt.Fprintf(bw, `{"id":%d,"title":"%s"}`, i+1, strings.Repeat("x", 60))
 			if i%2000 == 0 {
 				_ = bw.Flush()
 				w.(http.Flusher).Flush()

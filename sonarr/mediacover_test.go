@@ -173,7 +173,7 @@ func TestMediaCoverRefusesBadInput(t *testing.T) {
 		id    int
 		limit int64
 	}{
-		"id 0":              {errMediaCoverID, "poster.jpg", 0, 1},
+		"id 0":              {errSeriesID, "poster.jpg", 0, 1},
 		"a parent segment":  {errMediaCoverFile, "../x.jpg", 41, 1},
 		"another extension": {errMediaCoverFile, "poster.webp", 41, 1},
 		"limit 0":           {errMediaCoverLimit, "poster.jpg", 41, 0},

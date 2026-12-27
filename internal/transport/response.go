@@ -23,8 +23,9 @@ import (
 // The body bounds. Every body is read through one of them, a file read's caller-given
 // limit, or discardBody's.
 const (
-	MaxListBytes      = 64 << 20 // a list answer
-	MaxObjectBytes    = 1 << 20  // a single object, and every detection probe
+	maxLibraryBytes   = 1 << 30  // the list of every series or movie, read row by row
+	MaxListBytes      = 64 << 20 // any other list answer
+	MaxObjectBytes    = 1 << 20  // a single object, a row of the library list, and every detection probe
 	maxErrorBodyBytes = 64 << 10 // the capture of an answer that is not a success
 	maxMessageBytes   = 512
 )
@@ -146,6 +147,10 @@ func (c *Client) readInto(a *attempt, resp *http.Response) (cutJSON bool, readEr
 		readErr, err = c.readFile(a, resp)
 		return false, readErr, err
 	}
+	if a.row != nil {
+		readErr, err = c.readRows(a, resp)
+		return false, readErr, err
+	}
 	data, readErr, err := readLimited(a, resp)
 	if readErr != nil || err != nil {
 		return false, readErr, err
@@ -162,10 +167,13 @@ func (c *Client) readInto(a *attempt, resp *http.Response) (cutJSON bool, readEr
 		return syntax && isJSONMediaType(resp.Header.Get("Content-Type")), nil, c.decodeFailure(a, resp, newDecodeError(out, err))
 	}
 	if field, i, found := nullItem(data, out); found {
-		return false, nil, c.decodeFailure(a, resp, decodeFault{field: field, reason: "item " + strconv.Itoa(i) + " is null"})
+		return false, nil, c.decodeFailure(a, resp, nullItemFault(field, i))
 	}
 	if i, found := nullListItem(a.out); found {
-		return false, nil, c.decodeFailure(a, resp, decodeFault{reason: "list item " + strconv.Itoa(i) + " is null"})
+		return false, nil, c.decodeFailure(a, resp, decodeFault{reason: listItem(i) + " is null"})
+	}
+	if fault, found := missingID(a.out); found {
+		return false, nil, c.decodeFailure(a, resp, fault)
 	}
 	return false, nil, nil
 }
@@ -223,11 +231,8 @@ func (c *Client) acceptCommand(a *attempt, resp *http.Response, sent Identity, p
 		return
 	}
 	_, readErr, cause := c.readInto(a, resp)
-	switch {
-	case readErr != nil:
+	if readErr != nil {
 		cause = c.safeDoError(path, readErr)
-	case cause == nil && answer.ID < 1:
-		cause = c.decodeFailure(a, resp, decodeFault{reason: "the answer holds no id of 1 or more"})
 	}
 	if cause == nil {
 		return
@@ -251,6 +256,36 @@ func nullListItem(out any) (index int, found bool) {
 		}
 	}
 	return 0, false
+}
+
+func nullItemFault(field string, i int) decodeFault {
+	return decodeFault{field: field, reason: "item " + strconv.Itoa(i) + " is null"}
+}
+
+func listItem(i int) string { return "list item " + strconv.Itoa(i) }
+
+// missingID finds a resource of a decoded answer, or of its list, whose ID is below 1: a
+// server gives every resource one, so a caller would take 0 for a resource there is not.
+func missingID(out any) (f decodeFault, found bool) {
+	v := reflect.ValueOf(out).Elem()
+	if v.Kind() != reflect.Slice {
+		return decodeFault{reason: "the answer has no id of 1 or more"}, lacksID(v)
+	}
+	for i := range v.Len() {
+		if lacksID(reflect.Indirect(v.Index(i))) {
+			return decodeFault{reason: listItem(i) + " has no id of 1 or more"}, true
+		}
+	}
+	return decodeFault{}, false
+}
+
+// lacksID reports whether v is a wire type with an ID, and that is below 1.
+func lacksID(v reflect.Value) bool {
+	if v.Kind() != reflect.Struct {
+		return false
+	}
+	id := v.FieldByName("ID")
+	return id.IsValid() && id.Kind() == reflect.Int && id.Int() < 1
 }
 
 // decodeFault is what one decode site found: arrapi's sentence, the declared field it

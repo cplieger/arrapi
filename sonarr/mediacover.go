@@ -10,7 +10,6 @@ import (
 )
 
 var (
-	errMediaCoverID    = errors.New("arrapi: media cover series id must be positive")
 	errMediaCoverFile  = errors.New("arrapi: media cover file must be one path segment of names joined by dots, ending .jpg, .png or .gif")
 	errMediaCoverLimit = errors.New("arrapi: a media cover limit must be 1 byte or more")
 )
@@ -60,7 +59,7 @@ func (c *Client) MediaCover(ctx context.Context, seriesID int, file string, limi
 
 func checkMediaCover(seriesID int, file string) error {
 	if seriesID < 1 {
-		return errMediaCoverID
+		return errSeriesID
 	}
 	if !coverfile.Valid(file) {
 		return errMediaCoverFile

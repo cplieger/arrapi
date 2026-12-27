@@ -120,8 +120,9 @@ func (r GrabReason) words() string {
 	return "refused"
 }
 
-// ResponseTooLargeError is an answer whose body exceeds the cap for its path. The body
-// is rejected, never decoded cut.
+// ResponseTooLargeError is an answer whose body exceeds the cap for its path or, from
+// Series and Movies, one item of the list over 1 MiB. The body is rejected, never
+// decoded cut.
 type ResponseTooLargeError struct {
 	Path  string
 	Limit int64

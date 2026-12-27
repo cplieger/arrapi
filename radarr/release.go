@@ -8,9 +8,9 @@ import (
 )
 
 var (
-	errReleaseMovieID = errors.New("arrapi: a release search needs a movie id of 1 or more")
-	errGrabGUID       = errors.New("arrapi: a grab needs the release's guid")
-	errGrabIndexer    = errors.New("arrapi: a grab needs an indexer id of 1 or more")
+	errMovieID     = errors.New("arrapi: the movie id must be 1 or more")
+	errGrabGUID    = errors.New("arrapi: a grab needs the release's guid")
+	errGrabIndexer = errors.New("arrapi: a grab needs an indexer id of 1 or more")
 )
 
 // Release is one result of Radarr's interactive search, as Radarr decided it at search
@@ -63,7 +63,7 @@ const (
 // sonarr.Client.SeasonReleases'. A movieID below 1 is refused before any request.
 func (c *Client) MovieReleases(ctx context.Context, movieID int) ([]Release, error) {
 	if movieID < 1 {
-		return nil, errReleaseMovieID
+		return nil, errMovieID
 	}
 	var out []Release
 	err := c.s.Mutate(ctx, func(ctx context.Context, d *transport.Detection, e radarrAPIv3) transport.Result {
