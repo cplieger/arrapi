@@ -114,7 +114,10 @@ func TestRedactionKeepsRedirectRefusal(t *testing.T) {
 // class httpclient renders a cause as, keeps errors.Is and the transient verdict
 // answering as they do without the key, and errors.As reaches no value that renders it.
 func TestRedactionKeepsCauses(t *testing.T) {
-	refused := &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}
+	refused := &net.OpError{
+		Op: "dial", Net: "tcp", Addr: &net.TCPAddr{IP: net.IPv4(192, 0, 2, 1), Port: 8989},
+		Err: os.NewSyscallError("connect", syscall.ECONNREFUSED),
+	}
 	tests := []struct {
 		key       string
 		cause     error
@@ -129,6 +132,7 @@ func TestRedactionKeepsCauses(t *testing.T) {
 		{"deadline", fmt.Errorf("dial: %w", context.DeadlineExceeded), context.DeadlineExceeded, false},
 		{"transport", &url.Error{Op: "Get", URL: "http://x", Err: foreign{inner: context.DeadlineExceeded}}, context.DeadlineExceeded, false},
 		{"tcp4", &net.OpError{Op: "proxyconnect", Net: "tcp", Err: &net.OpError{Op: "dial", Net: "tcp4", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}}, syscall.ECONNREFUSED, true},
+		{"tcp6", &net.OpError{Op: "dial", Net: "tcp", Err: &net.OpError{Op: "dial", Net: "tcp6", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}}, syscall.ECONNREFUSED, true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.key, func(t *testing.T) {
@@ -160,7 +164,10 @@ func TestRedactionKeepsCauses(t *testing.T) {
 		err := c.safeDoError("/api/v3/series", fmt.Errorf("read body: %w", refused))
 		op, ok := errors.AsType[*net.OpError](err)
 		if !ok || op.Op != "dial" || op.Net != "tcp" || !errors.Is(op, syscall.ECONNREFUSED) {
-			t.Errorf("errors.As(*net.OpError) = %v, %v, want a copy of the dial error with its Op, Net and errno", op, ok)
+			t.Fatalf("errors.As(*net.OpError) = %v, %v, want a copy of the dial error with its Op, Net and errno", op, ok)
+		}
+		if op.Addr != nil {
+			t.Errorf("Addr = %v, want none in the copy", op.Addr)
 		}
 	})
 	for _, tc := range []struct {
@@ -185,6 +192,28 @@ func TestRedactionKeepsCauses(t *testing.T) {
 		})
 	}
 }
+
+// TestKeyWalkVisitsEachErrorOnce: each of a chain's operations reads the text below it
+// three times at most, for Error, for %+v and for the copy errors.As gives.
+func TestKeyWalkVisitsEachErrorOnce(t *testing.T) {
+	const operations = 16
+	reads := 0
+	var err error = counted{&reads}
+	for range operations {
+		err = &net.OpError{Op: "dial", Net: "tcp", Err: err}
+	}
+	if internalClient(t, "test-key-7f3a").treeRendersKey(err) {
+		t.Error("the walk found a key in a chain that holds none")
+	}
+	if most := 3 * (operations + 1); reads > most {
+		t.Errorf("the innermost text was read %d times, want at most %d", reads, most)
+	}
+}
+
+// counted counts the readings of its text.
+type counted struct{ reads *int }
+
+func (e counted) Error() string { *e.reads++; return "connection refused" }
 
 // quiet renders a fixed text over an inner error that holds more.
 type quiet struct{ inner error }
