@@ -77,8 +77,9 @@ func WithLoggedErrorText(on bool) Option { return func(o *options) { o.cfg.LogEr
 // it, so a call arrapi retried twice reports three attempts of one call. arrapi runs
 // its own retry loop, so an observer on the transport of a client passed to
 // WithHTTPClient sees each HTTP try as a call of its own; this option neither
-// replaces nor silences that one. o's funcs run on the calling goroutine and no
-// record holds the URL or the key; a nil func and the zero Observer report nothing.
+// replaces nor silences that one. o's funcs run on the calling goroutine; a nil func
+// and the zero Observer report nothing. No error in a record prints the key, and a
+// failed request's error does not print the request's URL.
 func WithObserver(o httpclient.Observer) Option {
 	return func(opt *options) { opt.cfg.Observer = o }
 }

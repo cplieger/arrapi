@@ -148,7 +148,7 @@ func (e *oneLineError) Unwrap() error { return e.err }
 
 // treeRendersKey checks Error and %+v of err and of every error below it, through both
 // Unwrap forms as errors.Is walks them, and of the copies errors.As reaches from each,
-// so a key below a parent that renders none is still found.
+// so a key below a parent that renders none is still found. It goes into each error once.
 func (c *Client) treeRendersKey(err error) bool {
 	if err == nil {
 		return false
@@ -156,19 +156,23 @@ func (c *Client) treeRendersKey(err error) bool {
 	if c.containsKey(err.Error()) || c.containsKey(fmt.Sprintf("%+v", err)) || c.copyRendersKey(err) {
 		return true
 	}
-	if multi, ok := err.(interface{ Unwrap() []error }); ok {
-		return slices.ContainsFunc(multi.Unwrap(), c.treeRendersKey)
+	switch u := err.(type) {
+	case interface{ Unwrap() []error }:
+		return slices.ContainsFunc(u.Unwrap(), c.treeRendersKey)
+	case interface{ Unwrap() error }:
+		return c.treeRendersKey(u.Unwrap())
 	}
-	return c.treeRendersKey(errors.Unwrap(err))
+	// Only a *httpclient.ProxyConnectError hands out a copy without unwrapping to its cause.
+	return c.treeRendersKey(proxyDialCause(err))
 }
 
 // copyRendersKey reports whether a copy httpclient's reduction leaves behind err for
 // errors.As, which no Unwrap reaches, renders the key: the *net.OpError a dial-side
 // *httpclient.ProxyConnectError holds, and the *net.OpError, *net.DNSError and
 // *os.SyscallError a reduced cause stands for, whose Op, Net, lookup and Syscall words
-// stay in their text. A *net.OpError's cause can stand for another copy.
+// stay in their text.
 func (c *Client) copyRendersKey(err error) bool {
-	if op, ok := errors.AsType[*net.OpError](err); ok && (c.containsKey(op.Error()) || c.treeRendersKey(op.Err)) {
+	if op, ok := errors.AsType[*net.OpError](err); ok && c.containsKey(op.Error()) {
 		return true
 	}
 	if dns, ok := errors.AsType[*net.DNSError](err); ok && c.containsKey(dns.Error()) {
@@ -181,9 +185,11 @@ func (c *Client) copyRendersKey(err error) bool {
 // proxyDialCause is the *net.OpError behind a dial-side or SOCKS5
 // *httpclient.ProxyConnectError, which its As reaches and no Unwrap does; nil for a
 // refused CONNECT answer.
-func proxyDialCause(pce *httpclient.ProxyConnectError) error {
-	if op, ok := errors.AsType[*net.OpError](pce); ok {
-		return op
+func proxyDialCause(err error) error {
+	if pce, ok := err.(*httpclient.ProxyConnectError); ok {
+		if op, ok := errors.AsType[*net.OpError](pce); ok {
+			return op
+		}
 	}
 	return nil
 }

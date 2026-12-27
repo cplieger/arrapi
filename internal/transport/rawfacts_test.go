@@ -130,6 +130,9 @@ func TestFailureFactsSurviveKeyRedaction(t *testing.T) {
 				if strings.Contains(r.Err.Error(), testKeyText) {
 					t.Errorf("Err = %q, holds the key", r.Err)
 				}
+				if got, transient := httpclient.CauseOf(r.Err), httpclient.IsTransient(r.Err); got != tc.cause || transient != (tc.next == transport.NextRetry) {
+					t.Errorf("Err's cause %v transient %v, want %v and %v", got, transient, tc.cause, tc.next == transport.NextRetry)
+				}
 			})
 		}
 	}
