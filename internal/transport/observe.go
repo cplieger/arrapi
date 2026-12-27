@@ -20,7 +20,6 @@ type tag struct {
 	rec       *redirectRecord
 	path      string // the attempt's path as errors and the State carry it (attempt.shown)
 	admitted  uint64 // the epoch the send check admits the attempt at
-	selfMark  uint64 // the self mark the attempt holds, 0 for none; newTag and stored set admitted to it or clear it, so a set one equals admitted
 	gotten    atomic.Bool
 	delivered atomic.Bool
 	left      bool // a request of the attempt was handed to the next RoundTripper
@@ -62,8 +61,6 @@ type tagKey struct{}
 func newTag(path string, det *Detection, run *ProbeRun) *tag {
 	t := &tag{det: det, run: run, path: path}
 	switch {
-	case det != nil && det.selfMark != 0:
-		t.admitted, t.selfMark = det.selfMark, det.selfMark
 	case det != nil:
 		t.admitted = det.Epoch
 	case run.anchored:
@@ -73,8 +70,6 @@ func newTag(path string, det *Detection, run *ProbeRun) *tag {
 }
 
 func (t *tag) unanchoredProbe() bool { return t.run != nil && !t.run.anchored }
-
-func (t *tag) holdsSelfMark() bool { return t.selfMark != 0 }
 
 // sentOn is the Identity the attempt is judged against: its detection's, or its run's
 // running Identity.
@@ -87,10 +82,11 @@ func (t *tag) sentOn() Identity {
 
 // observer sees every response, each followed redirect hop included, before net/http's
 // redirect loop acts on it, and every request before it is sent; Decide sees only how
-// each attempt ended. An answer that contradicts the State advances the epoch and drops
+// each attempt ended. An answer that names another version advances the epoch and drops
 // its detection, and nothing is sent on a detection, or by a detection run after its
-// anchor, once the epoch has moved on, except a read's retry at the self mark its own
-// header-less answer stored, while nothing else has arrived since.
+// anchor, once the epoch has moved on. An answer without a version is never data
+// (Decide); an error among them changes nothing here, since it tells nothing about the
+// version.
 type observer struct {
 	next http.RoundTripper
 	c    *Client
@@ -115,7 +111,6 @@ func (o *observer) RoundTrip(req *http.Request) (*http.Response, error) {
 	if !t.unanchoredProbe() {
 		if s := o.c.state.Load(); s.Epoch != t.admitted {
 			closeBody(req)
-			t.rec = nil
 			return nil, &notSentError{err: o.c.ChangedError(s, t.sentOn().AppVersion)}
 		}
 	}
@@ -162,25 +157,13 @@ func isFollowable(code int) bool {
 }
 
 func (c *Client) observe(t *tag, resp *http.Response) {
-	if t.run != nil {
-		t.run.answered = t.path
-	}
-	followable := isFollowable(resp.StatusCode)
-	if followable {
+	t.rec = nil
+	if isFollowable(resp.StatusCode) {
 		t.rec = &redirectRecord{header: resp.Header, code: resp.StatusCode}
-	} else {
-		t.rec = nil
 	}
 	if v, _, ok := ParseAppVersion(resp.Header); ok {
 		c.observeVersion(t, v)
-		return
 	}
-	// A followed redirect is judged by its hop's answer or where its attempt ends, and
-	// an unanchored run's answer by the run's arms.
-	if followable || t.unanchoredProbe() {
-		return
-	}
-	c.markHeaderless(t)
 }
 
 func (c *Client) observeVersion(t *tag, v string) {
@@ -204,44 +187,14 @@ func (c *Client) observeVersion(t *tag, v string) {
 		// a reload could stamp this answer's identity with another server's epoch.
 		if t.unanchoredProbe() {
 			t.anchor(next.Epoch, v)
-			return
 		}
-		t.stored(s.Epoch, next)
 		return
-	}
-}
-
-// markHeaderless records an answer that names no server: the epoch advances, except
-// for a self-marked attempt's own answer, whose call already stored that mark.
-func (c *Client) markHeaderless(t *tag) {
-	for {
-		s := c.state.Load()
-		if t.holdsSelfMark() && s.Epoch == t.admitted && s.AppVersion == "" {
-			return
-		}
-		next := &State{Epoch: s.Epoch + 1, Path: t.path}
-		if c.state.CompareAndSwap(s, next) {
-			t.stored(s.Epoch, next)
-			return
-		}
 	}
 }
 
 func (t *tag) anchor(epoch uint64, v string) {
 	t.run.anchored, t.run.epoch, t.run.identity.AppVersion = true, epoch, v
 	t.admitted = epoch
-}
-
-// stored applies the self-mark rule to a store this attempt made over the State at
-// epoch prev: a data attempt's store at its admitted epoch of no version, or of its
-// detection's own version, moves its admission to the stored epoch; any other store
-// leaves the admitted epoch behind, so later hops are refused.
-func (t *tag) stored(prev uint64, next *State) {
-	if t.det != nil && prev == t.admitted && (next.AppVersion == "" || next.AppVersion == t.det.Identity.AppVersion) {
-		t.admitted, t.selfMark = next.Epoch, next.Epoch
-		return
-	}
-	t.selfMark = 0
 }
 
 func withTag(ctx context.Context, t *tag) context.Context {

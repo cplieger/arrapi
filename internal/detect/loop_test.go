@@ -56,13 +56,10 @@ func (s *script) send(_ context.Context, d *transport.Detection) transport.Resul
 	return r
 }
 
-// label names a detection by epoch and self mark: "e1", "e1@2"; "probe" for nil.
+// label names a detection by its epoch: "e1"; "probe" for nil.
 func label(d *transport.Detection) string {
-	switch {
-	case d == nil:
+	if d == nil {
 		return "probe"
-	case d.SelfMark() != 0:
-		return fmt.Sprintf("e%d@%d", d.Epoch, d.SelfMark())
 	}
 	return fmt.Sprintf("e%d", d.Epoch)
 }
@@ -122,15 +119,8 @@ func rHeadered(code int, next transport.Next) transport.Result {
 	return transport.Result{Err: statusErr(code, 0), Verdict: transport.VerdictStatus, Next: next, Sent: true, Status: code}
 }
 
-func rHeaderless(selfMark uint64) transport.Result {
-	return transport.Result{Err: statusErr(502, 0), Verdict: transport.VerdictUnidentified, Next: transport.NextFresh, Sent: true, SelfMark: selfMark, Status: 502}
-}
-
-func rFailedHop(selfMark uint64) transport.Result {
-	return transport.Result{
-		Err: errors.New("arrapi: request /api/v3/series: dial refused"), Verdict: transport.VerdictTransport,
-		Next: transport.NextFresh, Sent: true, SelfMark: selfMark,
-	}
+func rHeaderless() transport.Result {
+	return transport.Result{Err: statusErr(502, 0), Verdict: transport.VerdictUnidentified, Next: transport.NextRetry, Sent: true, Status: 502}
 }
 
 func rChanged() transport.Result {
@@ -159,7 +149,7 @@ func TestAttemptLoopTable(t *testing.T) {
 		mutation  bool
 	}
 	tests := []tcase{
-		// L1 and L2 for probes, whose loops have no mover.
+		// Probes, whose loops have no mover.
 		{
 			name: "ProbeBudget unanchored header-less 502 then 200", probe: true, attempts: 3,
 			results: []transport.Result{rHeadered(502, transport.NextRetry), rOK()}, wantOn: []string{"probe", "probe"}, wantErr: -1,
@@ -169,23 +159,18 @@ func TestAttemptLoopTable(t *testing.T) {
 			results: []transport.Result{rHeadered(502, transport.NextRetry)}, wantOn: []string{"probe"}, wantErr: 0,
 		},
 		{
-			name: "ProbeBudget an anchored probe's header-less 500 at once", probe: true, attempts: 3,
-			results: []transport.Result{{Err: statusErr(500, 0), Verdict: transport.VerdictUnidentified, Next: transport.NextDone, Sent: true, Status: 500}},
-			wantOn:  []string{"probe"}, wantErr: 0,
-		},
-		{
-			name: "ProbeBudget an anchored probe's failed hop at once", probe: true, attempts: 3,
+			name: "ProbeBudget a transport failure that is not transient at once", probe: true, attempts: 3,
 			results: []transport.Result{{Err: runErr, Verdict: transport.VerdictTransport, Next: transport.NextDone, Sent: true}},
 			wantOn:  []string{"probe"}, wantErr: 0,
 		},
-		// L1 for commands.
+		// Commands.
 		{
 			name: "MutationNeverRetried a 503", mutation: true, ran: true, attempts: 3,
 			results: []transport.Result{rHeadered(503, transport.NextDone)}, wantOn: []string{"e1"}, wantErr: 0,
 		},
 		{
 			name: "MutationNeverRetried a header-less 502", mutation: true, ran: true, attempts: 3,
-			results: []transport.Result{{Err: statusErr(502, 0), Verdict: transport.VerdictUnidentified, Next: transport.NextDone, Sent: true, SelfMark: 2, Status: 502}},
+			results: []transport.Result{{Err: statusErr(502, 0), Verdict: transport.VerdictUnidentified, Next: transport.NextDone, Sent: true, Status: 502}},
 			wantOn:  []string{"e1"}, wantErr: 0,
 		},
 		{
@@ -198,7 +183,7 @@ func TestAttemptLoopTable(t *testing.T) {
 			results: []transport.Result{{Err: runErr, Verdict: transport.VerdictTransport, Next: transport.NextDone, Sent: true}},
 			wantOn:  []string{"e1"}, wantErr: 0,
 		},
-		// L2 for reads.
+		// Reads that try again.
 		{
 			name: "TransientTransportRetriesOnTheSameDetection", attempts: 3,
 			results: []transport.Result{{Err: runErr, Verdict: transport.VerdictTransport, Next: transport.NextRetry, Sent: true}, rOK()},
@@ -206,70 +191,32 @@ func TestAttemptLoopTable(t *testing.T) {
 		},
 		{
 			name: "HeaderedTwiceThenHeaderlessSpent", attempts: 3,
-			results: []transport.Result{rHeadered(503, transport.NextRetry), rHeadered(503, transport.NextRetry), rHeaderless(2)},
+			results: []transport.Result{rHeadered(503, transport.NextRetry), rHeadered(503, transport.NextRetry), rHeaderless()},
 			wantOn:  []string{"e1", "e1", "e1"}, wantErr: 2,
 		},
 		{
-			name: "SelfMarkedRetryWithoutAMarkReturnsToTheDrawnDetection", ran: true, attempts: 3,
-			results: []transport.Result{rHeaderless(2), rHeadered(503, transport.NextRetry), rOK()},
-			wantOn:  []string{"e1", "e1@2", "e1"}, wantErr: -1,
+			name: "HeaderlessRetriesOnTheSameDetection", attempts: 3, installed: []*transport.Detection{inst},
+			results: []transport.Result{rHeaderless(), rOK()}, wantOn: []string{"e1", "e1"}, wantErr: -1,
 		},
 		{
-			name: "SelfMarkedRetryKeepsTheMarkItsAnswerCarries", ran: true, attempts: 3,
-			results: []transport.Result{rHeaderless(2), {Err: statusErr(503, 0), Verdict: transport.VerdictStatus, Next: transport.NextRetry, Sent: true, SelfMark: 3, Status: 503}, rOK()},
-			wantOn:  []string{"e1", "e1@2", "e1@3"}, wantErr: -1,
-		},
-		// L3: a cached read's own header-less answer moves it.
-		{
-			name: "HeaderlessFiveXXThen200OneDetection", attempts: 3,
-			results: []transport.Result{rHeaderless(2), rOK()}, wantOn: []string{"e1", "e4"}, wantErr: -1, wantRuns: 1,
-		},
-		{
-			name: "HeaderlessFiveXXTwiceOneDetection", attempts: 2,
-			results: []transport.Result{rHeaderless(2), rHeaderless(5)}, wantOn: []string{"e1", "e4"}, wantErr: 1, wantRuns: 1,
-		},
-		{
-			name: "HeaderlessFiveXXAlwaysOneDetection", attempts: 3,
-			results: []transport.Result{rHeaderless(2), rHeaderless(5), rHeaderless(6)},
-			wantOn:  []string{"e1", "e4", "e4@5"}, wantErr: 2, wantRuns: 1,
-		},
-		{
-			name: "CachedFailedHopMoves", attempts: 3,
-			results: []transport.Result{rFailedHop(2), rOK()}, wantOn: []string{"e1", "e4"}, wantErr: -1, wantRuns: 1,
-		},
-		{
-			name: "CachedHeaderlessReusesAnInstalledDetection", attempts: 3, installed: []*transport.Detection{inst},
-			results: []transport.Result{rHeaderless(2), rOK()}, wantOn: []string{"e1", "e3"}, wantErr: -1, wantReuse: 1,
+			name: "HeaderlessAlwaysSpendsTheBudget", attempts: 3,
+			results: []transport.Result{rHeaderless(), rHeaderless(), rHeaderless()}, wantOn: []string{"e1", "e1", "e1"}, wantErr: 2,
 		},
 		{
 			name: "HeaderlessThenHeaderedUsesBudget", attempts: 3,
-			results: []transport.Result{rHeaderless(2), rHeadered(503, transport.NextRetry), rOK()},
-			wantOn:  []string{"e1", "e4", "e4"}, wantErr: -1, wantRuns: 1,
+			results: []transport.Result{rHeaderless(), rHeadered(503, transport.NextRetry), rOK()},
+			wantOn:  []string{"e1", "e1", "e1"}, wantErr: -1,
 		},
 		{
 			name: "AMoveWhoseRunFailsReturnsItsError", attempts: 3, runErr: runErr,
-			results: []transport.Result{rHeaderless(2)}, wantOn: []string{"e1"}, wantErr: -2, wantRuns: 1,
+			results: []transport.Result{rChanged()}, wantOn: []string{"e1"}, wantErr: -2, wantRuns: 1,
 		},
-		// L4: after a reuse, the own header-less answer retries on the reused detection.
 		{
 			name: "ReusedThenHeaderlessRetriesOnReused", attempts: 3, installed: []*transport.Detection{inst},
-			results: []transport.Result{rChanged(), rHeaderless(5), rOK()},
-			wantOn:  []string{"e1", "e3", "e3@5"}, wantErr: -1, wantReuse: 1,
+			results: []transport.Result{rChanged(), rHeaderless(), rOK()},
+			wantOn:  []string{"e1", "e3", "e3"}, wantErr: -1, wantReuse: 1,
 		},
-		// L5: a read that ran its detection retries on it under the self mark.
-		{
-			name: "FirstCallHeaderless503Then200", ran: true, attempts: 3,
-			results: []transport.Result{rHeaderless(2), rOK()}, wantOn: []string{"e1", "e1@2"}, wantErr: -1,
-		},
-		{
-			name: "RanThenHeaderlessFiveXX", ran: true, attempts: 3, installed: []*transport.Detection{inst},
-			results: []transport.Result{rHeaderless(2), rOK()}, wantOn: []string{"e1", "e1@2"}, wantErr: -1,
-		},
-		{
-			name: "RanThenFailedHop", ran: true, attempts: 3,
-			results: []transport.Result{rFailedHop(2), rOK()}, wantOn: []string{"e1", "e1@2"}, wantErr: -1,
-		},
-		// L6: outside evidence, no reuse yet.
+		// Another version answered, no reuse yet.
 		{
 			name: "ChangedReusesInstalled", attempts: 3, installed: []*transport.Detection{inst},
 			results: []transport.Result{rChanged(), rOK()}, wantOn: []string{"e1", "e3"}, wantErr: -1, wantReuse: 1,
@@ -287,18 +234,6 @@ func TestAttemptLoopTable(t *testing.T) {
 			results: []transport.Result{rChanged(), rOK()}, wantOn: []string{"e1", "e4"}, wantErr: -1, wantRuns: 1,
 		},
 		{
-			name: "OutsideHeaderlessRunsWhenNoneInstalled", attempts: 3,
-			results: []transport.Result{rHeaderless(0), rOK()}, wantOn: []string{"e1", "e4"}, wantErr: -1, wantRuns: 1,
-		},
-		{
-			name: "RanThenOutsideHeaderlessNoneInstalled", ran: true, attempts: 3,
-			results: []transport.Result{rHeaderless(0)}, wantOn: []string{"e1"}, wantErr: 0,
-		},
-		{
-			name: "RanThenOutsideHeaderlessReusesInstalled", ran: true, attempts: 3, installed: []*transport.Detection{inst},
-			results: []transport.Result{rHeaderless(0), rOK()}, wantOn: []string{"e1", "e3"}, wantErr: -1, wantReuse: 1,
-		},
-		{
 			name: "RanThenChangedNoneInstalled", ran: true, attempts: 3,
 			results: []transport.Result{rChanged()}, wantOn: []string{"e1"}, wantErr: 0,
 		},
@@ -306,15 +241,7 @@ func TestAttemptLoopTable(t *testing.T) {
 			name: "RanThenRefusedNoneInstalled", ran: true, attempts: 3,
 			results: []transport.Result{rRefused("")}, wantOn: []string{"e1"}, wantErr: 0,
 		},
-		{
-			name: "SelfMarkRetryRefusedMoves onto an installed detection", ran: true, attempts: 3, installed: []*transport.Detection{inst},
-			results: []transport.Result{rHeaderless(2), rRefused(""), rOK()}, wantOn: []string{"e1", "e1@2", "e3"}, wantErr: -1, wantReuse: 1,
-		},
-		{
-			name: "SelfMarkRetryRefusedMoves none installed", ran: true, attempts: 3,
-			results: []transport.Result{rHeaderless(2), rRefused("")}, wantOn: []string{"e1", "e1@2"}, wantErr: 1,
-		},
-		// L7 and L8: outside evidence after a reuse.
+		// Another version answered after a reuse.
 		{
 			name: "ReusedThenChangedRuns", attempts: 3, installed: []*transport.Detection{inst},
 			results: []transport.Result{rChanged(), rChanged(), rOK()}, wantOn: []string{"e1", "e3", "e4"}, wantErr: -1, wantRuns: 1, wantReuse: 1,
@@ -396,47 +323,53 @@ func TestAttemptLoopPinned(t *testing.T) {
 		return &transport.Detection{Epoch: epoch, Identity: pin.Identity}
 	}
 	refused := changedErr("5.0.0.1")
+	runErr := errors.New("detection failed")
 	type tcase struct {
 		name      string
 		installed []*transport.Detection
 		fromRun   *transport.Detection
+		runErr    error
 		results   []transport.Result
 		wantOn    []string
-		wantErr   int // index of the result whose error the call returns; -1 for nil, -2 for accept's
+		wantErr   int // index of the result whose error the call returns; -1 for nil, -2 for accept's, -3 for runErr
 		wantRuns  int
 		wantReuse int
 	}
 	tests := []tcase{
 		{
-			name: "L2 a headered 503 retries on the pin", fromRun: same(4),
+			name: "a headered 503 retries on the pin", fromRun: same(4),
 			results: []transport.Result{rHeadered(503, transport.NextRetry), rOK()}, wantOn: []string{"e1", "e1"}, wantErr: -1,
 		},
 		{
-			name: "L3 its own header-less answer runs a detection of the pin's version", fromRun: same(4),
-			results: []transport.Result{rHeaderless(2), rOK()}, wantOn: []string{"e1", "e4"}, wantErr: -1, wantRuns: 1,
+			name: "a header-less 502 retries on the pin", fromRun: other,
+			results: []transport.Result{rHeaderless(), rOK()}, wantOn: []string{"e1", "e1"}, wantErr: -1,
 		},
 		{
-			name: "L3 a run of another version ends the call", fromRun: other,
-			results: []transport.Result{rHeaderless(2)}, wantOn: []string{"e1"}, wantErr: -2, wantRuns: 1,
+			name: "a header-less 502 after a run of the pin's version retries on that run's detection", fromRun: same(4),
+			results: []transport.Result{rChanged(), rHeaderless(), rOK()}, wantOn: []string{"e1", "e4", "e4"}, wantErr: -1, wantRuns: 1,
 		},
 		{
-			name: "L5 after a run of the pin's version its own header-less answer retries under the self mark", fromRun: same(4),
-			results: []transport.Result{rChanged(), rHeaderless(5), rOK()}, wantOn: []string{"e1", "e4", "e4@5"}, wantErr: -1, wantRuns: 1,
+			name: "a run that fails after another version answered returns that change", runErr: runErr,
+			results: []transport.Result{rChanged()}, wantOn: []string{"e1"}, wantErr: 0, wantRuns: 1,
 		},
 		{
-			name: "L6 a refused send reuses an installed detection of the pin's version", installed: []*transport.Detection{same(3)}, fromRun: same(4),
+			name: "a run that fails after a refused send that names no version returns the run's error", runErr: runErr,
+			results: []transport.Result{rRefused("")}, wantOn: []string{"e1"}, wantErr: -3, wantRuns: 1,
+		},
+		{
+			name: "a refused send reuses an installed detection of the pin's version", installed: []*transport.Detection{same(3)}, fromRun: same(4),
 			results: []transport.Result{rRefused(""), rOK()}, wantOn: []string{"e1", "e3"}, wantErr: -1, wantReuse: 1,
 		},
 		{
-			name: "L6 an installed detection of another version ends the call with no run", installed: []*transport.Detection{other}, fromRun: same(4),
+			name: "an installed detection of another version ends the call with no run", installed: []*transport.Detection{other}, fromRun: same(4),
 			results: []transport.Result{rChanged()}, wantOn: []string{"e1"}, wantErr: -2, wantReuse: 1,
 		},
 		{
-			name: "L6 with none installed a run of another version ends the call", fromRun: other,
+			name: "with none installed a run of another version ends the call", fromRun: other,
 			results: []transport.Result{rChanged()}, wantOn: []string{"e1"}, wantErr: -2, wantRuns: 1,
 		},
 		{
-			name: "L7 after a reuse the run must still be of the pin's version", installed: []*transport.Detection{same(3)}, fromRun: other,
+			name: "after a reuse the run must still be of the pin's version", installed: []*transport.Detection{same(3)}, fromRun: other,
 			results: []transport.Result{rRefused(""), rChanged()}, wantOn: []string{"e1", "e3"}, wantErr: -2, wantRuns: 1, wantReuse: 1,
 		},
 	}
@@ -444,7 +377,7 @@ func TestAttemptLoopPinned(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				s := &script{results: slices.Clone(tc.results), start: time.Now()}
-				m := &scriptedMover{installed: slices.Clone(tc.installed), fromRun: tc.fromRun, start: s.start}
+				m := &scriptedMover{installed: slices.Clone(tc.installed), fromRun: tc.fromRun, runErr: tc.runErr, start: s.start}
 				mv := m.mover()
 				mv.accept = func(d *transport.Detection) error {
 					if d.Identity == pin.Identity {
@@ -459,6 +392,8 @@ func TestAttemptLoopPinned(t *testing.T) {
 				case -1:
 				case -2:
 					want = refused
+				case -3:
+					want = runErr
 				default:
 					want = tc.results[tc.wantErr].Err
 				}
@@ -526,10 +461,10 @@ func TestAttemptLoopWaits(t *testing.T) {
 			})
 		}
 	})
-	t.Run("outside header-less evidence lends no wait", func(t *testing.T) {
+	t.Run("another version's answer lends no wait", func(t *testing.T) {
 		outside := func() transport.Result {
-			r := rHeaderless(0)
-			r.Err, r.Status, r.RetryAfter = statusErr(503, 60*time.Second), 503, 60*time.Second
+			r := rChanged()
+			r.Status, r.RetryAfter = 503, 60*time.Second
 			return r
 		}
 		for _, tc := range []struct {
@@ -554,19 +489,6 @@ func TestAttemptLoopWaits(t *testing.T) {
 				})
 			})
 		}
-	})
-	t.Run("WaitBeforeMove", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			r := rHeaderless(2)
-			r.Err, r.RetryAfter = statusErr(502, 3*time.Second), 3*time.Second
-			_, m, err := read(t, t.Context(), 3, nil, r, rOK())
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !slices.Equal(m.currentAt, []time.Duration{3 * time.Second}) || !slices.Equal(m.runAt, []time.Duration{3 * time.Second}) {
-				t.Errorf("detection drawn at %v and run at %v, want both after the 3s wait", m.currentAt, m.runAt)
-			}
-		})
 	})
 	t.Run("ChangedRetryAfterNoWait", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
@@ -617,9 +539,9 @@ func TestAttemptLoopRecords(t *testing.T) {
 		return rec
 	}
 	t.Run("a retry, then a recovery", func(t *testing.T) {
-		rec := read(t, 3, false, nil, rHeaderless(2), rOK())
+		rec := read(t, 3, false, nil, rHeaderless(), rOK())
 		retry := rec.find("arrapi failed, retrying")
-		if len(retry) != 1 || retry[0]["fresh"] != "true" || retry[0]["level"] != "DEBUG" || retry[0]["max"] != "3" {
+		if len(retry) != 1 || retry[0]["fresh"] != "false" || retry[0]["level"] != "DEBUG" || retry[0]["max"] != "3" {
 			t.Errorf("retry records = %v", retry)
 		}
 		if got := rec.find("arrapi succeeded after retry"); len(got) != 1 || got[0]["attempts"] != "2" {
@@ -666,9 +588,9 @@ func TestAttemptLoopRecords(t *testing.T) {
 		if got := rec.find("arrapi: server version changed"); len(got) != 1 {
 			t.Errorf("Refused with a version: records = %v", got)
 		}
-		rec = read(t, 3, true, []*transport.Detection{inst}, rHeaderless(2), rRefused(""), rOK())
+		rec = read(t, 3, true, []*transport.Detection{inst}, rHeaderless(), rRefused(""), rOK())
 		if got := rec.find("arrapi: server version changed"); len(got) != 0 {
-			t.Errorf("self-marked retry refused with To \"\": records = %v", got)
+			t.Errorf("a send refused with To \"\": records = %v", got)
 		}
 	})
 }

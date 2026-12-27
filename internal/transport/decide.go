@@ -25,7 +25,6 @@ type End struct {
 	Kind      endKind
 	Code      int  // EndAnswer: the answer's status
 	Transient bool // EndTransport: fail's transient verdict on the attempt's error; false for a refused redirect
-	HopFailed bool // EndTransport: a header-less 301, 302, 303, 307 or 308 whose hop failed marked the detection stale; never set for an unanchored probe
 	Unsent    bool // EndNotSent, EndTransport: true proves no request byte of the attempt was written
 }
 
@@ -63,7 +62,7 @@ type Next uint8
 const (
 	NextDone  Next = iota + 1 // return the attempt's result
 	NextRetry                 // send again on the same detection
-	NextFresh                 // the detection is stale: move, or retry under the self mark, as the loop's budget table says; reads only
+	NextFresh                 // another version answered: move to a detection of it; reads only
 )
 
 // Result is one attempt's outcome. Err is the public error: nil on Accept and Absent,
@@ -71,9 +70,8 @@ const (
 // to read ends as VerdictTransport. Status, RetryAfter, Cause and CutJSON are facts
 // Err's presentation can drop.
 type Result struct {
-	Err      error
-	Path     string // the attempt's path as its errors carry it
-	SelfMark uint64 // the self mark the attempt holds at its end (heldSelfMark); 0 when none
+	Err  error
+	Path string // the attempt's path as its errors carry it
 	// Status is the status of the failure answer the attempt ended on, the one inside a
 	// version change included; 0 otherwise.
 	Status int
@@ -107,23 +105,11 @@ func Decide(sent Identity, call Call, e End) (Verdict, Next) {
 		}
 		return VerdictRefused, NextDone
 	case EndTransport:
-		return VerdictTransport, decideTransport(call, read, e)
+		return VerdictTransport, retryWhen(e.Transient && !sentOnce(call))
 	case EndAnswer:
 		return decideAnswer(sent, call, read, e)
 	}
 	return VerdictTransport, NextDone
-}
-
-func decideTransport(call Call, read bool, e End) Next {
-	switch {
-	case !e.Transient || sentOnce(call):
-		return NextDone
-	case e.HopFailed && read:
-		return NextFresh
-	case e.HopFailed:
-		return NextDone
-	}
-	return NextRetry
 }
 
 func decideAnswer(sent Identity, call Call, read bool, e End) (Verdict, Next) {
@@ -133,7 +119,7 @@ func decideAnswer(sent Identity, call Call, read bool, e End) (Verdict, Next) {
 	transient := httpclient.IsRetryableStatus(e.Code)
 	switch {
 	case !wellFormed:
-		return decideHeaderless(call, read, unanchoredProbe, success, transient)
+		return decideHeaderless(call, success, transient)
 	case v == sent.AppVersion || unanchoredProbe:
 		return decideAttributed(call, success, transient, e.Code)
 	case read:
@@ -160,7 +146,7 @@ func sentOnce(call Call) bool { return call == CallMutation || call == CallSearc
 // decideHeaderless is rows 4 to 7: the answer carries no well-formed header.
 // Sonarr 4, and Sonarr 5 before 5.0.0.2701, send exception-built errors without
 // X-Application-Version (Sonarr#9161), and proxies can strip it, so this arm is permanent.
-func decideHeaderless(call Call, read, unanchoredProbe, success, transient bool) (Verdict, Next) {
+func decideHeaderless(call Call, success, transient bool) (Verdict, Next) {
 	switch {
 	case success && call == CallProbe:
 		return VerdictAccept, NextDone
@@ -168,12 +154,8 @@ func decideHeaderless(call Call, read, unanchoredProbe, success, transient bool)
 		return VerdictUnconfirmed, NextDone
 	case success:
 		return VerdictNoHeader, NextDone
-	case unanchoredProbe:
-		return VerdictStatus, retryWhen(transient)
-	case read && transient:
-		return VerdictUnidentified, NextFresh
 	}
-	return VerdictUnidentified, NextDone
+	return VerdictUnidentified, retryWhen(transient && !sentOnce(call))
 }
 
 func retryWhen(retry bool) Next {

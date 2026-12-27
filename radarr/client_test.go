@@ -350,7 +350,7 @@ func TestMovieByIDAbsent(t *testing.T) {
 	}
 }
 
-func TestHeaderless404IsStatusAndNextCallDetects(t *testing.T) {
+func TestHeaderless404IsStatusAndKeepsTheDetection(t *testing.T) {
 	for name, tc := range map[string]struct {
 		call  func(*Client) error
 		route string
@@ -377,11 +377,6 @@ func TestHeaderless404IsStatusAndNextCallDetects(t *testing.T) {
 			f.clearLog()
 			if _, err := c.Movies(t.Context()); err != nil {
 				t.Fatalf("next Movies: %v", err)
-			}
-			wantRequests(t, f, join(detectRadarr, []string{movies})...)
-			f.clearLog()
-			if _, err := c.Movies(t.Context()); err != nil {
-				t.Fatalf("Movies after that: %v", err)
 			}
 			wantRequests(t, f, movies)
 		})
@@ -447,7 +442,7 @@ func TestRetriedOnItsDetection(t *testing.T) {
 	}
 }
 
-func TestHeaderlessFiveXXGoesFresh(t *testing.T) {
+func TestHeaderlessFiveXXRetriesOnItsDetection(t *testing.T) {
 	for name, tc := range map[string]struct {
 		answers  []step
 		attempts int
@@ -472,8 +467,8 @@ func TestHeaderlessFiveXXGoesFresh(t *testing.T) {
 					}
 					wantTitle(t, got, "Radarr Movie")
 				}
-				if n := count(f, "GET /api"); n != 1 {
-					t.Errorf("Movies made %d detections, want 1", n)
+				if n := count(f, "GET /api"); n != 0 {
+					t.Errorf("Movies made %d detections, want none", n)
 				}
 				if n := count(f, movies); n != tc.data {
 					t.Errorf("Movies sent %d data requests, want %d", n, tc.data)
@@ -498,7 +493,7 @@ func TestFirstCallHeaderlessFiveXXRetriesOnItsDetection(t *testing.T) {
 		if _, err := c.Movies(t.Context()); err != nil {
 			t.Fatalf("second Movies: %v", err)
 		}
-		wantRequests(t, f, join(detectRadarr, []string{movies})...)
+		wantRequests(t, f, movies)
 	})
 }
 
@@ -582,7 +577,7 @@ func TestRedirectAnswerEndsDetection(t *testing.T) {
 	}
 }
 
-func TestHeaderlessRedirectHopFailureDetectsNext(t *testing.T) {
+func TestHeaderlessRedirectHopFailureRetriesOnItsDetection(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newFake().radarr(vRadarr)
 		c := newClient(t, f)
@@ -594,7 +589,7 @@ func TestHeaderlessRedirectHopFailureDetectsNext(t *testing.T) {
 			t.Fatalf("Movies: %v", err)
 		}
 		wantTitle(t, got, "Radarr Movie")
-		wantRequests(t, f, join([]string{movies, "GET /hop/movie"}, detectRadarr, []string{movies})...)
+		wantRequests(t, f, movies, "GET /hop/movie", movies)
 	})
 }
 

@@ -1,6 +1,7 @@
 package transport_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -776,5 +777,22 @@ func TestHopCapNamedBeforeOrigin(t *testing.T) {
 	}
 	if n := conns.Load(); n != 0 {
 		t.Errorf("the https origin accepted %d connections, want none", n)
+	}
+}
+
+// A caller who ends the call between a redirect and its next hop gets their own end, not
+// the redirect's status.
+func TestCancelBetweenARedirectAndItsHop(t *testing.T) {
+	f := newFake(t, nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	c := newClient(t, f.srv.URL, transport.Config{HTTPClient: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
+		cancel()
+		return nil
+	}}})
+	d := detect(t, c, f, v4)
+	f.set(redirectTo(302, "/hop", v4))
+	var out any
+	if res := c.GetJSON(ctx, d, "/api/v3/series", transport.MaxListBytes, &out); !errors.Is(res.Err, context.Canceled) {
+		t.Errorf("err = %v, want context.Canceled", res.Err)
 	}
 }

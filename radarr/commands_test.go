@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -320,6 +321,7 @@ func TestCommandAcrossRepointNeverSent(t *testing.T) {
 var failedDetections = map[string]struct {
 	serve func(*fake)
 	check func(*testing.T, error)
+	stays bool // no answer names another version
 }{
 	"arm J from a Radarr 7.0.0.1": {
 		serve: func(f *fake) {
@@ -331,6 +333,7 @@ var failedDetections = map[string]struct {
 		check: func(t *testing.T, err error) { wantUnsupported(t, err, arrapi.ReasonUnknownGeneration) },
 	},
 	"arm J at the installed version": {
+		stays: true,
 		serve: func(f *fake) {
 			f.radarr(vRadarr)
 			f.on("GET /api", ans(200, vRadarr, apiBody("v4")))
@@ -343,6 +346,7 @@ var failedDetections = map[string]struct {
 		check: func(t *testing.T, err error) { wantUnsupported(t, err, arrapi.ReasonWrongApp) },
 	},
 	"arm V: a status answer without the header": {
+		stays: true,
 		serve: func(f *fake) {
 			f.radarr(vRadarr)
 			f.on("GET /api/v3/system/status", ans(200, "", statusBody("Radarr", vRadarr)))
@@ -351,7 +355,7 @@ var failedDetections = map[string]struct {
 	},
 }
 
-func TestFailedDetectionAfterAnswerMarksUnknown(t *testing.T) {
+func TestAFailedDetectionKeepsWhatIsKnown(t *testing.T) {
 	calls := map[string]func(context.Context, *Client) error{
 		"Info": func(ctx context.Context, c *Client) error { _, err := c.Info(ctx); return err },
 	}
@@ -369,13 +373,14 @@ func TestFailedDetectionAfterAnswerMarksUnknown(t *testing.T) {
 				f.clearLog()
 				_, _ = c.Movies(t.Context())
 				got := f.requests()
-				if len(got) == 0 || got[0] != "GET /api" {
-					t.Errorf("the next Movies sent %q, want a detection first", got)
-				}
-				for _, r := range got {
-					if r == movies || strings.HasPrefix(r, "POST ") {
-						t.Errorf("a request went out on the failed server: %q", got)
+				if arm.stays {
+					if !slices.Equal(got, []string{movies}) {
+						t.Errorf("the next Movies sent %q, want it on the detection it had", got)
 					}
+					return
+				}
+				if len(got) == 0 || got[0] != "GET /api" || slices.Contains(got, movies) {
+					t.Errorf("the next Movies sent %q, want a detection and nothing on the failed server", got)
 				}
 			})
 		}
@@ -407,7 +412,7 @@ func TestCommandNotSentAfterContradiction(t *testing.T) {
 	for name, cmd := range commands {
 		t.Run(name, func(t *testing.T) {
 			f := newFake().radarr(vRadarr)
-			c := newClient(t, f)
+			c := newClient(t, f, WithMaxAttempts(1))
 			cached(t, c, f)
 			hold, release := releaser(t)
 			atStatus := make(chan struct{})
@@ -415,12 +420,12 @@ func TestCommandNotSentAfterContradiction(t *testing.T) {
 			done := make(chan error, 1)
 			go func() { _, err := cmd.send(t.Context(), c); done <- err }()
 			<-atStatus
-			f.on(movies, ans(404, "", ""))
+			f.on(movies, ans(404, "6.4.5.10700", ""))
 			_, err := c.Movies(t.Context())
-			wantStatus(t, err, 404)
+			wantChanged(t, err)
 			release()
 			if e := wantChanged(t, <-done); e.To != "" {
-				t.Errorf("ServerChangedError.To = %q, want \"\" after a header-less answer", e.To)
+				t.Errorf("ServerChangedError.To = %q, want \"\": the status answer named the run's version again", e.To)
 			}
 			if n := count(f, cmd.route()); n != 0 {
 				t.Errorf("sent %d commands after the contradiction", n)

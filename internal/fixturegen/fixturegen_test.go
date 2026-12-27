@@ -736,9 +736,8 @@ func TestGetErrorChecksTheHeaderItExpects(t *testing.T) {
 	if err != nil || a.AppVersion != "" || render(t, a.Body) != `{"message":"Series with ID 9 does not exist"}` {
 		t.Fatalf("GetError = %+v, %v", a, err)
 	}
-	// A header-less answer ends the detection, so no read follows on it.
-	if _, err := fixturegen.Get(ctx, tc, d, "/api/v3/tag", transport.MaxListBytes); err == nil {
-		t.Fatal("a read was sent on a detection a header-less answer ended")
+	if _, err := fixturegen.Get(ctx, tc, d, "/api/v3/tag", transport.MaxListBytes); err != nil {
+		t.Fatalf("a read after a header-less answer = %v, want it sent on the same detection", err)
 	}
 }
 

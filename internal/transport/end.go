@@ -194,7 +194,7 @@ func (c *Client) send(ctx context.Context, a *attempt) (Meta, Result) {
 	}
 	sent := t.sentOn()
 	verdict, next := Decide(sent, a.call, end)
-	r := Result{Path: t.path, Verdict: verdict, Next: next, Sent: t.charged, SelfMark: t.heldSelfMark()}
+	r := Result{Path: t.path, Verdict: verdict, Next: next, Sent: t.charged}
 	switch verdict {
 	case VerdictAccept:
 		if a.call == CallMutation {
@@ -215,6 +215,9 @@ func (c *Client) send(ctx context.Context, a *attempt) (Meta, Result) {
 	case VerdictChanged:
 		c.changedErr(a, sent, end, resp, &r)
 	case VerdictNoHeader:
+		// The server of the detection writes the header on every success, so somebody else
+		// answers here: the next call finds out who.
+		c.MarkUnknown(t.path, t.admitted)
 		discardBody(resp)
 		r.Err = noHeader(sent, t.path)
 	case VerdictUnconfirmed:
@@ -320,23 +323,9 @@ func noHeader(sent Identity, path string) *arrapi.UnsupportedAPIError {
 	return &arrapi.UnsupportedAPIError{Reason: arrapi.ReasonNoVersionHeader, App: sent.App, Want: sent.App, Path: path}
 }
 
-// heldSelfMark is the self mark the attempt holds at its end, 0 when none.
-func (t *tag) heldSelfMark() uint64 {
-	if t.holdsSelfMark() {
-		return t.selfMark
-	}
-	return 0
-}
-
-// endAttempt selects the attempt's terminal outcome. A header-less recorded 3xx the
-// attempt ended on was its last answer, so it marks the detection stale as the
-// observer marks a header-less answer, except for an unanchored run, whose arms
-// judge its answers.
+// endAttempt selects the attempt's terminal outcome.
 func (c *Client) endAttempt(ctx, actx context.Context, t *tag, resp *http.Response, err error) (End, *http.Response, failure) {
 	if err == nil {
-		if isFollowable(resp.StatusCode) {
-			c.markRecorded(t)
-		}
 		return End{Kind: EndAnswer, Code: resp.StatusCode, Header: resp.Header}, resp, failure{}
 	}
 	if ns, ok := errors.AsType[*notSentError](err); ok {
@@ -346,35 +335,16 @@ func (c *Client) endAttempt(ctx, actx context.Context, t *tag, resp *http.Respon
 	case resp != nil:
 		// net/http returns the closed 3xx with the policy's refusal, which is never
 		// worth sending again.
-		c.markRecorded(t)
 		return End{Kind: EndTransport, Unsent: t.unsent()}, nil, failure{
 			cause: httpclient.CauseOf(err), retryAfter: retryAfterOf(err), err: c.safeDoError(t.path, err),
 		}
-	case t.rec != nil && !t.rec.forwarded:
+	case t.rec != nil && !t.rec.forwarded && actx.Err() == nil:
 		// net/http could not parse Location and discarded the redirect before the
 		// policy saw it: the recorded 3xx is the answer.
-		c.markRecorded(t)
 		return End{Kind: EndAnswer, Code: t.rec.code, Header: t.rec.header}, nil, failure{}
 	}
 	f := c.fail(ctx, actx, t.path, err, false)
-	end := End{Kind: EndTransport, Transient: f.transient, Unsent: t.unsent()}
-	if t.rec != nil && c.markRecorded(t) {
-		end.HopFailed = true
-	}
-	return end, nil, f
-}
-
-// markRecorded marks the detection stale for a header-less recorded 3xx and reports
-// whether it did.
-func (c *Client) markRecorded(t *tag) bool {
-	if t.rec == nil || t.unanchoredProbe() {
-		return false
-	}
-	if _, _, ok := ParseAppVersion(t.rec.header); ok {
-		return false
-	}
-	c.markHeaderless(t)
-	return true
+	return End{Kind: EndTransport, Transient: f.transient, Unsent: t.unsent()}, nil, f
 }
 
 // bodyReadError marks the failure to read the body of an answer the attempt accepted.

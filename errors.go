@@ -316,8 +316,8 @@ func ownedApp(s string) (string, bool) {
 }
 
 // ServerChangedError says an answer to this client came from another server version
-// than the detection it relied on, or carried no version: the server behind the URL
-// changed or can no longer be confirmed. A later call uses a current detection or
+// than the detection it relied on, or was a success that carried no version: the server
+// behind the URL changed or can no longer be confirmed. A later call uses a current detection or
 // detects again; a pinned read returns it until an answer from the pinned version
 // reaches the client again. Origin, From and To have the client's API key redacted.
 type ServerChangedError struct {

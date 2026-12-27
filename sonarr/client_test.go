@@ -193,7 +193,7 @@ func TestInfoReportsInstanceName(t *testing.T) {
 
 func TestInfoAfterAContradictionDuringItsRunIsServerChanged(t *testing.T) {
 	f := newFake().sonarr4(v4)
-	c := newClient(t, f)
+	c := newClient(t, f, WithMaxAttempts(1))
 	cached(t, c, f)
 	hold, release := releaser(t)
 	atStatus := make(chan struct{})
@@ -201,12 +201,11 @@ func TestInfoAfterAContradictionDuringItsRunIsServerChanged(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { _, err := c.Info(t.Context()); done <- err }()
 	<-atStatus
-	f.on(v4Series, ans(404, "", ""))
-	_, err := c.Series(t.Context())
-	wantStatus(t, err, 404)
+	f.on(v4Series, ans(404, v5, ""))
+	_, _ = c.Series(t.Context())
 	release()
 	if e := wantChanged(t, <-done); e.To != "" {
-		t.Errorf("ServerChangedError.To = %q, want \"\" after a header-less answer", e.To)
+		t.Errorf("ServerChangedError.To = %q, want \"\": the status answer named the run's version again", e.To)
 	}
 }
 
@@ -350,7 +349,7 @@ func TestInfoDuringCallDoesNotMaskUpgrade(t *testing.T) {
 // X-Application-Version, a JSON message and a stack trace.
 var missingParent404 = ans(404, "", `{"message":"Series with ID 99999999 does not exist","description":"NzbDrone.Core.Datastore.ModelNotFoundException: ..."}`)
 
-func TestHeaderless404IsStatusAndNextCallDetects(t *testing.T) {
+func TestHeaderless404IsStatusAndKeepsTheDetection(t *testing.T) {
 	for name, tc := range map[string]struct {
 		route string
 		call  func(*Client) error
@@ -378,22 +377,20 @@ func TestHeaderless404IsStatusAndNextCallDetects(t *testing.T) {
 			if _, err := c.Series(t.Context()); err != nil {
 				t.Fatalf("next Series: %v", err)
 			}
-			wantRequests(t, f, join(detectV4, []string{v4Series})...)
-			f.clearLog()
-			if _, err := c.Series(t.Context()); err != nil {
-				t.Fatalf("Series after that: %v", err)
-			}
 			wantRequests(t, f, v4Series)
 		})
 	}
 }
 
-func TestHeaderlessErrorAfterReplacementDetectsNext(t *testing.T) {
+// A header-less error does not tell that the server was replaced; the next answer that
+// names its version does, before anything of it is decoded.
+func TestHeaderlessErrorAfterReplacementThenAVersion(t *testing.T) {
 	f := newFake().sonarr4(v4)
 	c := newClient(t, f)
 	cached(t, c, f)
 	f.sonarr5(v5)
 	f.on("GET /api/v3/episodefile", missingParent404)
+	f.on(v4Series, ans(200, v5, notAList))
 	f.on(v5Series, ans(200, v5, v5SeriesList))
 	_, err := c.EpisodeFiles(t.Context(), 99999999)
 	wantStatus(t, err, 404)
@@ -402,7 +399,7 @@ func TestHeaderlessErrorAfterReplacementDetectsNext(t *testing.T) {
 		t.Fatalf("Series: %v", err)
 	}
 	wantTitle(t, got, "Sonarr Five Show")
-	wantRequests(t, f, join([]string{"GET /api/v3/episodefile"}, detectV5, []string{v5Series})...)
+	wantRequests(t, f, join([]string{"GET /api/v3/episodefile", v4Series}, detectV5, []string{v5Series})...)
 }
 
 func TestSeriesByIDAbsent(t *testing.T) {
@@ -439,14 +436,13 @@ func TestHeaderless200IsRefused(t *testing.T) {
 	wantRequests(t, f, v4Series)
 }
 
-func TestHeaderlessErrorsOneDetectionPerCall(t *testing.T) {
+func TestHeaderlessErrorsCostNoDetection(t *testing.T) {
 	for name, tc := range map[string]struct {
 		code int
-		runs []int // detection runs per call; the first call starts cached
-		data []int // data requests per call
+		data int // data requests per call
 	}{
-		"header-less 404s": {404, []int{0, 1, 1, 1}, []int{1, 1, 1, 1}},
-		"header-less 500s": {500, []int{1, 1, 1, 1}, []int{3, 3, 3, 3}},
+		"header-less 404s": {404, 1},
+		"header-less 500s": {500, 3},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -454,14 +450,14 @@ func TestHeaderlessErrorsOneDetectionPerCall(t *testing.T) {
 				c := newClient(t, f)
 				cached(t, c, f)
 				f.on(v4Series, ans(tc.code, "", ""))
-				for call := range tc.runs {
+				for call := range 3 {
 					_, err := c.Series(t.Context())
 					wantStatus(t, err, tc.code)
-					if n := count(f, "GET /api"); n != tc.runs[call] {
-						t.Errorf("call %d made %d detections, want %d", call, n, tc.runs[call])
+					if n := count(f, "GET /api"); n != 0 {
+						t.Errorf("call %d made %d detections, want none", call, n)
 					}
-					if n := count(f, v4Series); n != tc.data[call] {
-						t.Errorf("call %d sent %d data requests, want %d", call, n, tc.data[call])
+					if n := count(f, v4Series); n != tc.data {
+						t.Errorf("call %d sent %d data requests, want %d", call, n, tc.data)
 					}
 					f.clearLog()
 				}
@@ -470,7 +466,7 @@ func TestHeaderlessErrorsOneDetectionPerCall(t *testing.T) {
 	}
 }
 
-func TestHeaderlessFiveXXGoesFresh(t *testing.T) {
+func TestHeaderlessFiveXXIsRetried(t *testing.T) {
 	for name, tc := range map[string]struct {
 		answers  []step
 		attempts int
@@ -496,8 +492,8 @@ func TestHeaderlessFiveXXGoesFresh(t *testing.T) {
 					}
 					wantTitle(t, got, "Sonarr Four Show")
 				}
-				if n := count(f, "GET /api"); n != 1 {
-					t.Errorf("Series made %d detections, want 1", n)
+				if n := count(f, "GET /api"); n != 0 {
+					t.Errorf("Series made %d detections, want none", n)
 				}
 				if n := count(f, v4Series); n != tc.data {
 					t.Errorf("Series sent %d data requests, want %d", n, tc.data)
@@ -560,11 +556,11 @@ func TestFirstCallHeaderlessFiveXXRetriesOnItsDetection(t *testing.T) {
 		if _, err := c.Series(t.Context()); err != nil {
 			t.Fatalf("second Series: %v", err)
 		}
-		wantRequests(t, f, join(detectV4, []string{v4Series})...)
+		wantRequests(t, f, v4Series)
 	})
 }
 
-func TestSelfMarkRetryAfterReplacementNeverDecoded(t *testing.T) {
+func TestRetryAfterReplacementNeverDecoded(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newFake().sonarr4(v4)
 		c := newClient(t, f)
@@ -621,41 +617,6 @@ func TestPendingHeaderlessRedirectWindow(t *testing.T) {
 	wantTitle(t, series, "Sonarr Five Show")
 	wantRequests(t, f, join([]string{v4Series, "GET /hop/series", "GET /api/v3/tag"}, detectV5,
 		[]string{"GET /api/v5/tag", v5Series})...)
-}
-
-func TestHeaderlessRedirectHopFailureDetectsNext(t *testing.T) {
-	setup := func(t *testing.T, opts ...Option) (*Client, *fake) {
-		f := newFake().sonarr4(v4)
-		c := newClient(t, f, opts...)
-		cached(t, c, f)
-		f.sonarr5(v5)
-		f.on(v4Series, redirect("", "/hop/series"))
-		f.on("GET /hop/series", dialFails)
-		f.on(v5Series, ans(200, v5, v5SeriesList))
-		return c, f
-	}
-	t.Run("the cached call moves", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			c, f := setup(t)
-			got, err := c.Series(t.Context())
-			if err != nil {
-				t.Fatalf("Series: %v", err)
-			}
-			wantTitle(t, got, "Sonarr Five Show")
-			wantRequests(t, f, join([]string{v4Series, "GET /hop/series"}, detectV5, []string{v5Series})...)
-		})
-	})
-	t.Run("one attempt returns the transport error", func(t *testing.T) {
-		c, f := setup(t, WithMaxAttempts(1))
-		if _, err := c.Series(t.Context()); err == nil || errors.As(err, new(*arrapi.StatusError)) {
-			t.Fatalf("Series err = %v, want the hop's transport error", err)
-		}
-		f.clearLog()
-		if _, err := c.Series(t.Context()); err != nil {
-			t.Fatalf("next Series: %v", err)
-		}
-		wantRequests(t, f, join(detectV5, []string{v5Series})...)
-	})
 }
 
 func TestRedirectAnswerEndsDetection(t *testing.T) {
@@ -751,4 +712,52 @@ func TestDetectJudgesTheStatusInOrder(t *testing.T) {
 			})
 		}
 	}
+}
+
+// A web page in place of Sonarr: the first read misses the header, and the next one finds
+// out what answers.
+func TestAWebPageInPlaceOfTheServerIsNamed(t *testing.T) {
+	f := newFake().sonarr4(v4)
+	c := newClient(t, f)
+	cached(t, c, f)
+	page := ans(200, "", "<html>sign in</html>")
+	for _, route := range []string{"GET /api", "GET /api/v3/system/status", "GET /api/v5/system/status", v4Series} {
+		f.on(route, page)
+	}
+	_, err := c.Series(t.Context())
+	wantUnsupported(t, err, arrapi.ReasonNoVersionHeader)
+	_, err = c.Series(t.Context())
+	wantUnsupported(t, err, arrapi.ReasonNotAPI)
+}
+
+// A failed Info says nothing about the server, so a first read that is still detecting
+// goes on.
+func TestAFailedInfoDoesNotEndAFirstRead(t *testing.T) {
+	f := newFake().sonarr4(v4)
+	c := newClient(t, f)
+	hold, release := releaser(t)
+	atStatus := make(chan struct{})
+	f.on("GET /api/v3/system/status",
+		then(func() { close(atStatus) }, held(hold, ans(200, v4, statusBody("Sonarr", v4)))),
+		ans(502, "", ""))
+	done := make(chan error, 1)
+	go func() { _, err := c.Series(t.Context()); done <- err }()
+	<-atStatus
+	_, err := c.Info(t.Context())
+	wantStatus(t, err, 502)
+	release()
+	if err := <-done; err != nil {
+		t.Errorf("Series = %v, want its data", err)
+	}
+}
+
+// A proxy's error in the middle of a detection is tried again, as at its start.
+func TestADetectionRetriesAnErrorWithoutAVersion(t *testing.T) {
+	f := newFake().sonarr4(v4)
+	f.on("GET /api/v3/system/status", ans(502, "", ""), ans(200, v4, statusBody("Sonarr", v4)))
+	c := newClient(t, f)
+	if err := c.RescanSeries(t.Context(), 1); err != nil {
+		t.Fatalf("RescanSeries: %v", err)
+	}
+	wantRequests(t, f, "GET /api", "GET /api/v3/system/status", "GET /api/v3/system/status", v4Command)
 }

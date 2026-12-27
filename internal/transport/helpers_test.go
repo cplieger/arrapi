@@ -170,9 +170,6 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-// yield is the interval of a deadline-bounded poll.
-func yield() { time.Sleep(time.Millisecond) }
-
 // releaser returns a channel a held handler waits on and its idempotent release,
 // which also runs at cleanup so a failed check never leaves the handler blocked.
 func releaser(t *testing.T) (<-chan struct{}, func()) {

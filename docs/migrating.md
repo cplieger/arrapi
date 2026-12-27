@@ -2,6 +2,10 @@
 
 This page lists, newest first, what a change asks of a caller. A version that asks nothing has no section here. To see the steps between two versions, run `git diff <old tag>..<new tag> -- docs/migrating.md` in a clone of this repository. Pin one exact dev tag of `github.com/cplieger/arrapi/v4`.
 
+## An error without a version keeps what arrapi knows of the server
+
+- **If a test of yours counts the requests arrapi sends**, it can expect fewer. Sonarr 4 sends some of its own errors without `X-Application-Version`, such as the 404 for a series that is gone, and a proxy's error page has none either. After such an answer arrapi asked the server for its version again, two requests or more. Now an error without a version changes nothing. arrapi asks again after an answer that names another version, and after a success that carries none. A failed `Info` no longer makes the next call ask again either.
+
 ## An ID of 0 is an error, and a library over 64 MiB can be read
 
 - **If you call `SeriesByID` or `MovieByID` with 0 or less**, you now get an error before anything is sent. The server was asked before, and its 404 read as "not there". `Episodes`, `EpisodesWithFiles`, `EpisodeFiles`, `HistoryForSeries`, `HistoryForMovie`, `RescanSeries` and `RescanMovie` refuse such an ID too.

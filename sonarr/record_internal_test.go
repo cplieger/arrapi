@@ -263,23 +263,11 @@ func recordSonarrTarget(ctx context.Context, rec *fixturegen.Recording, tgt reco
 	r.Read(ctx, "rootfolders.json", sh.prefix+"/rootfolder", transport.MaxListBytes, sh.types.roots)
 	r.Read(ctx, "commands.json", sh.prefix+"/command", transport.MaxListBytes, sh.types.commands)
 	r.Read(ctx, "queue.json", sh.prefix+"/queue/details", transport.MaxListBytes, sh.types.queue)
-	// A header-less answer ends the detection it was read on, so those error reads
-	// come after every other read, each on a detection of its own.
 	for _, step := range sh.errors {
-		if step.header {
-			r.Error(ctx, step.name, step.path, true)
-		}
+		r.Error(ctx, step.name, step.path, step.header)
 	}
 	if r.Err != nil {
 		return fmt.Errorf("%s: %w", sh.label, r.Err)
-	}
-	for _, step := range sh.errors {
-		if step.header {
-			continue
-		}
-		if err := sh.errorOnOwnDetection(ctx, rec, c, step); err != nil {
-			return err
-		}
 	}
 	if sh.api == arrapi.APIv5 {
 		return recordRefusalInput(ctx, rec, c, sh)
@@ -299,19 +287,6 @@ func (sh sonarrShape) identify(ctx context.Context, c *Client) (*transport.Detec
 		return nil, fmt.Errorf("%s answered Sonarr %s (API %s): the %s fixtures come only from %s", sh.env, d.Version, d.API, sh.label, sh.from)
 	}
 	return d, nil
-}
-
-func (sh sonarrShape) errorOnOwnDetection(ctx context.Context, rec *fixturegen.Recording, c *Client, step errorStep) error {
-	d, err := sh.identify(ctx, c)
-	if err != nil {
-		return err
-	}
-	r := fixturegen.NewReader(rec, c.t, d, sh.dir)
-	r.Error(ctx, step.name, step.path, step.header)
-	if r.Err != nil {
-		return fmt.Errorf("%s: %w", sh.label, r.Err)
-	}
-	return nil
 }
 
 // recordRefusalInput is the one /api/v3 GET to a Sonarr 5: its system/status, the
@@ -607,9 +582,8 @@ func TestRecordSonarrWritesEveryFixture(t *testing.T) {
 	}
 }
 
-// Every header-less error read runs after every other read of its server, each on a
-// detection of its own, and nothing is read on a detection a header-less answer ended.
-func TestRecordSonarrHeaderlessErrorReadsComeLast(t *testing.T) {
+// An error answer without a version is recorded with an empty .headers file.
+func TestRecordSonarrHeaderlessError(t *testing.T) {
 	f4, f5 := sonarr4Library(), sonarr5Library()
 	f5.routes["GET /api/v5/episode?seriesId=99999999"] = ans(http.StatusNotFound, "", `{"message":"Series with ID 99999999 does not exist"}`)
 	sh := sonarrV5APIv5Shape()
@@ -627,19 +601,6 @@ func TestRecordSonarrHeaderlessErrorReadsComeLast(t *testing.T) {
 	}
 	if _, ok := files["sonarr/v5-api-v5/episode-missing-parent.json"]; !ok {
 		t.Error("episode-missing-parent.json not written")
-	}
-	got := f5.requests()
-	want := []string{
-		"GET /api", "GET /api/v5/system/status", "GET /api/v5/episode?seriesId=99999999",
-		"GET /api", "GET /api/v5/system/status", "GET /api/v3/system/status",
-	}
-	if len(got) < len(want) || !slices.Equal(got[len(got)-len(want):], want) {
-		t.Fatalf("Sonarr v5 (API v5) requests end\n  %q\nwant\n  %q", got, want)
-	}
-	for _, headered := range []string{"GET /api/v5/series/99999999", "GET /api/v5/episodefile?seriesId=99999999"} {
-		if i := slices.Index(got, headered); i < 0 || i > len(got)-len(want) {
-			t.Fatalf("the headered error read %s is not among the first phase: %q", headered, got)
-		}
 	}
 }
 

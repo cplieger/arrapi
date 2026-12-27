@@ -98,9 +98,9 @@ The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/arr
 
 ## Version detection
 
-The first call of a client asks `GET /api` which API the server announces, then reads `system/status` on that API to learn the application and its version. It keeps the result and uses it while every answer carries the same `X-Application-Version` header. `Info` always detects fresh and takes at most 5 seconds.
+The first call of a client asks `GET /api` which API the server announces, then reads `system/status` on that API to learn the application and its version. It keeps the result and uses it until an answer names another version in its `X-Application-Version` header. `Info` always detects fresh and takes at most 5 seconds.
 
-An answer from another version, or one without the header, ends that detection. A read that gets another version's answer, or a 408, a 429, or a 5xx other than 501, 505, 506, 508, 510 and 511 without the header, goes on within the same call when its attempt and detection budgets allow, as [Retries](docs/request-behavior.md#retries) describes. Otherwise it returns the error, and a later call detects.
+An answer from another version ends that detection. A read that gets one goes on within the same call when its attempt and detection budgets allow, as [Retries](docs/request-behavior.md#retries) describes. Otherwise it returns the error, and a later call detects. An error without the header says nothing about the version, so arrapi keeps the detection. A success without it ends the detection, because Sonarr and Radarr send the header with every success.
 
 A read can follow the server across an upgrade, so values from separate calls can come from different Sonarr versions. When you join several reads into one result, read them through one `Pin`, which refuses another version with an `*arrapi.ServerChangedError` instead. If a reverse proxy blocks `/api/v5` in front of a Sonarr 5, or strips `X-Application-Version`, the call fails with an `*arrapi.UnsupportedAPIError` that names the fix. [Request behavior](docs/request-behavior.md#detection) has the full rules.
 
