@@ -36,7 +36,7 @@ type Client struct {
 	afterCompare func()
 	key          masked.Secret
 	base         string // the configured base URL without a trailing slash
-	basePath     string // its escaped path without a trailing slash
+	basePath     string // its escaped path without a trailing slash; one mask when the path holds the key
 	origin       string // scheme://host[:port] of base, presented
 	cfg          Config
 }
@@ -59,6 +59,9 @@ func New(baseURL string, key masked.Secret, cfg Config) (*Client, error) {
 		base:     strings.TrimRight(baseURL, "/"),
 		basePath: strings.TrimRight(u.EscapedPath(), "/"),
 		cfg:      cfg.resolved(),
+	}
+	if c.containsKey(u.Path) || c.containsKey(u.RawPath) || c.containsKey(c.basePath) {
+		c.basePath = c.purge("/" + redactedMask)
 	}
 	c.origin = c.Present(originOf(u), maxOriginBytes)
 	c.state.Store(&State{})

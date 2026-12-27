@@ -145,8 +145,9 @@ const (
 // forwards across a redirect never reached the target. Origin and URL carry no path or
 // query of the target, and both are text to show rather than values to parse: an API
 // key the target's origin held reads [redacted], an origin over 255 bytes is cut with a
-// trailing marker, and URL is that origin with the base URL's path appended. Error cuts
-// each of the two at 255 bytes as it renders it, so a value a caller set is bounded too.
+// trailing marker, and URL is that origin with the base URL's path appended, which reads
+// [redacted] whole when it holds the key. Error cuts each of the two at 255 bytes as it
+// renders it, so a value a caller set is bounded too.
 type RedirectRefusedError struct {
 	Path     string // the request path arrapi built for the call, relative to the base URL, never a redirect target's
 	Origin   string // scheme://host[:port] of the refused target
