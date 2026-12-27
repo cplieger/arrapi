@@ -211,12 +211,10 @@ func (c *Client) readFile(a *attempt, resp *http.Response) (readErr, err error) 
 	return nil, nil
 }
 
-var errNoCommandID = errors.New("arrapi: the command answer holds no id of 1 or more")
-
 // acceptCommand reads an accepted command's answer when a.out is a *CommandAnswer and
 // discards it otherwise. The server already took the command, and a caller that sees
 // an error may send it again, so no failure here reaches the Result: it zeroes the id
-// and is logged once: its class, or with Config.LogErrText its text, which renders no
+// and is logged once: its kind, or with Config.LogErrText its text, which renders no
 // byte the server sent.
 func (c *Client) acceptCommand(a *attempt, resp *http.Response, sent Identity, path string) {
 	answer, ok := a.out.(*CommandAnswer)
@@ -229,7 +227,7 @@ func (c *Client) acceptCommand(a *attempt, resp *http.Response, sent Identity, p
 	case readErr != nil:
 		cause = c.safeDoError(path, readErr)
 	case cause == nil && answer.ID < 1:
-		cause = errNoCommandID
+		cause = c.decodeFailure(a, resp, decodeFault{reason: "the answer holds no id of 1 or more"})
 	}
 	if cause == nil {
 		return

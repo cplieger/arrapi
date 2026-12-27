@@ -10,6 +10,7 @@ import (
 	"slices"
 
 	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/arrapi/v4/internal/noanswer"
 	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/textsafe"
 )
@@ -63,6 +64,8 @@ type redactedError struct {
 
 func (e *redactedError) Error() string   { return e.text }
 func (e *redactedError) Unwrap() []error { return e.kept }
+
+func (*redactedError) Is(target error) bool { return target == noanswer.Err }
 
 // keyFree appends to kept each largest subtree of err that renders no key, a copy of a
 // *arrapi.RedirectRefusedError with Path, Origin and URL redacted, a
@@ -145,6 +148,8 @@ func (e *oneLineError) Error() string {
 	return text
 }
 func (e *oneLineError) Unwrap() error { return e.err }
+
+func (*oneLineError) Is(target error) bool { return target == noanswer.Err }
 
 // treeRendersKey checks Error and %+v of err and of every error below it, through both
 // Unwrap forms as errors.Is walks them, and of the copies errors.As reaches from each,

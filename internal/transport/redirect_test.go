@@ -49,7 +49,7 @@ func TestRedirectRefusalCarriesNoLocationPathOrQuery(t *testing.T) {
 		t.Fatal("a redirect to another host was followed")
 	}
 	assertChainClean(t, res.Err, testKeyText, "/private", "apikey")
-	if want := fmt.Sprintf("arrapi: /api/v3/series redirect to %s refused", target); res.Err.Error() != want {
+	if want := "arrapi: /api/v3/series redirect to another address refused"; res.Err.Error() != want {
 		t.Errorf("Error() = %q, want %q", res.Err.Error(), want)
 	}
 	if ue, ok := errors.AsType[*url.Error](res.Err); ok {
@@ -83,9 +83,6 @@ func TestRedirectToKeyBearingHostRedacted(t *testing.T) {
 	}
 	assertChainClean(t, res.Err, testKeyText)
 	redacted := strings.Replace(other.srv.URL, "127.0.0.1", "[redacted].localhost", 1)
-	if !strings.Contains(res.Err.Error(), "redirect to "+redacted+" refused") {
-		t.Errorf("Error() = %q, want the key-bearing host redacted as %s", res.Err.Error(), redacted)
-	}
 	if refused := assertRefused(t, res.Err, arrapi.RedirectOtherOrigin); refused.Origin != redacted {
 		t.Errorf("Origin = %q, want the redacted origin %q", refused.Origin, redacted)
 	}
@@ -630,7 +627,7 @@ func keepsKeyOnOrigin(t *testing.T, newSonarrClient func(*testing.T, string) *so
 		if err == nil {
 			t.Fatal("6 redirects were followed")
 		}
-		if !strings.Contains(err.Error(), "stopped after 5 redirects") || strings.HasPrefix(err.Error(), "arrapi: /api/v3/series redirect to") {
+		if !strings.Contains(err.Error(), "stopped after 5 redirects") || strings.Contains(err.Error(), "refused") {
 			t.Errorf("Error() = %q, want it to name the cap as stopped after 5 redirects", err.Error())
 		}
 		if _, ok := s.key("/hop/6"); ok {
@@ -639,8 +636,9 @@ func keepsKeyOnOrigin(t *testing.T, newSonarrClient func(*testing.T, string) *so
 	})
 }
 
-// TestRefusedUpgradeNamesHTTPSFix pins the text of a refused http to https hop: it
-// names the URL to configure, the target's port and the configured base path kept.
+// TestRefusedUpgradeNamesHTTPSFix pins what a refused http to https hop says to repair:
+// the text says https, and URL is the address to configure, the target's port and the
+// configured base path kept.
 func TestRefusedUpgradeNamesHTTPSFix(t *testing.T) {
 	tlsSrv, conns := countingTLS(t)
 	tlsPort := strconv.Itoa(tlsSrv.Listener.Addr().(*net.TCPAddr).Port)
@@ -662,12 +660,12 @@ func TestRefusedUpgradeNamesHTTPSFix(t *testing.T) {
 			if err == nil {
 				t.Fatal("the upgrade was followed")
 			}
-			want := "arrapi: /api/v3/series redirects to " + tc.origin + ": change the url to " + tc.url
+			const want = "arrapi: /api/v3/series redirects to https on the same host: change the url to https, and check its port"
 			if err.Error() != want {
 				t.Errorf("Error() = %q, want %q", err.Error(), want)
 			}
-			if refused := assertRefused(t, err, arrapi.RedirectHTTPSUpgrade); refused.URL != tc.url {
-				t.Errorf("URL = %q, want %q", refused.URL, tc.url)
+			if refused := assertRefused(t, err, arrapi.RedirectHTTPSUpgrade); refused.Origin != tc.origin || refused.URL != tc.url {
+				t.Errorf("Origin, URL = %q, %q, want %q, %q", refused.Origin, refused.URL, tc.origin, tc.url)
 			}
 		})
 	}
@@ -728,8 +726,8 @@ func TestDefaultClientRefusalCarriesNoLocationPathOrQuery(t *testing.T) {
 		t.Fatal("a redirect to another host was followed")
 	}
 	assertChainClean(t, err, testKeyText, "/private", "apikey")
-	if !strings.Contains(err.Error(), target) {
-		t.Errorf("Error() = %q, want it to name the refused origin %s", err.Error(), target)
+	if strings.Contains(err.Error(), "localhost") {
+		t.Errorf("Error() = %q names the address the server chose", err.Error())
 	}
 	if refused := assertRefused(t, err, arrapi.RedirectOtherOrigin); refused.Origin != target {
 		t.Errorf("Origin = %q, want %q", refused.Origin, target)

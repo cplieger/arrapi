@@ -1,6 +1,16 @@
 # Upgrading
 
-This page lists, newest first, what each major version and each dev release asks of a caller. It is not a history of the lane: a dev release that asks nothing of a caller has no section here. Pin one exact dev tag of `github.com/cplieger/arrapi/v4`, and read every section above your current pin before you move it.
+This page lists, newest first, what a change asks of a caller. A version that asks nothing has no section here. To see the steps between two versions, run `git diff <old tag>..<new tag> -- docs/migrating.md` in a clone of this repository. Pin one exact dev tag of `github.com/cplieger/arrapi/v4`.
+
+## Every error has a kind, and texts leave out what the server chose
+
+- **If you sort arrapi's errors yourself**, `arrapi.KindOf(err)` can do it: it returns one `arrapi.ErrorKind`, and its `String()` is a word for a log field. The table is in [Kinds of errors](request-behavior.md#kinds-of-errors). The error types stay as they are.
+- **If you show arrapi's own text for a refused redirect**, add the address yourself. The text says `redirect to another address refused`, or `redirects to https on the same host: change the url to https, and check its port`. The address is in the `Origin` and `URL` of the `*arrapi.RedirectRefusedError`, as before.
+- **If you show arrapi's own text for a changed server**, it no longer names the two versions. They are in the `From` and `To` of the `*arrapi.ServerChangedError`, as before.
+- **If a search or an alert reads the `error` attribute of arrapi's log records**, change its words. `server_changed` is now `changed`. `too_large`, `decode` and `no_id` are now `bad_answer`. `status` is now `transient`, or `rate_limited` for a 429. `transport` is now `no_answer`, or `canceled` when you ended the call.
+- `UnsupportedReason`, `CheckReason`, `GrabReason` and `RedirectReason` now print a word such as `wrong_app` where they printed a number.
+
+New beside it: `arrapi.ValidKey(key)` tells whether a key has the form that `New` takes, so a form can check it before it saves.
 
 ## The history of a second comes whole
 

@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/go/masked"
 )
 
@@ -34,13 +35,6 @@ func IsKeyInvalid(err error) bool {
 	return errors.Is(err, errKeyEmpty) || errors.Is(err, errKeyAlphabet)
 }
 
-// keyAlphabet is every byte that each encoder able to write the key into an answer
-// (Go's net/url and encoding/json, .NET's Uri.EscapeDataString, WebUtility.UrlEncode and
-// System.Text.Json) leaves as it is, and that no textsafe sanitizer writes or rewrites:
-// so the key as sent is the only form those encoders write, and redaction (redact.go)
-// matches it byte for byte, before or after sanitizing alike.
-const keyAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-"
-
 func validate(baseURL string, key masked.Secret) (*url.URL, error) {
 	u, err := url.Parse(baseURL)
 	if err != nil {
@@ -58,11 +52,10 @@ func validate(baseURL string, key masked.Secret) (*url.URL, error) {
 	if u.User != nil {
 		return nil, errBaseURLUserinfo
 	}
-	text := key.Reveal()
-	if strings.TrimSpace(text) == "" {
+	if strings.TrimSpace(key.Reveal()) == "" {
 		return nil, errKeyEmpty
 	}
-	if strings.ContainsFunc(text, func(r rune) bool { return !strings.ContainsRune(keyAlphabet, r) }) {
+	if !arrapi.ValidKey(key) {
 		return nil, errKeyAlphabet
 	}
 	return u, nil
