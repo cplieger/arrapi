@@ -18,7 +18,7 @@ arrapi reads three server shapes:
 | Server | API arrapi reads |
 | --- | --- |
 | Sonarr 4 | `/api/v3` |
-| Sonarr 5 and later | `/api/v5` |
+| Sonarr 5 and later (experimental until Sonarr 5 has a stable release) | `/api/v5` |
 | Radarr | `/api/v3` |
 
 A Sonarr 5 reachable only through `/api/v3` is refused. Its `/api/v3` reports each series in the series' own episode order as if it were TheTVDB's aired order, so a Sonarr 4 reader would read wrong season and episode numbers there.
