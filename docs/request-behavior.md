@@ -130,6 +130,7 @@ Setting it does not touch an observer you installed on your own transport: dropp
 ## Timeouts
 
 - A deadline on your context is the total budget across every attempt and wait, used as-is.
+- When an answer stops coming in the middle of its body, the attempt ends after 30 seconds without a byte, and a read is tried again. An interactive search is not, because it asks every indexer anew. A long answer that keeps coming is not cut. A client you pass with `WithHTTPClient` sets such a bound itself, for example with httpclient's `StallTimeout`.
 - When a server sends an error's status and then hangs, arrapi waits one second for the body and returns the error without its text. After an accepted command whose answer nobody needs, it waits no longer either. A grab's refusal is read to its end, because its text gives the reason.
 - When your context has no deadline, `WithTimeout` (default 120s) bounds each attempt, including the decode of its body. The attempt count then bounds the total.
 - A zero or negative `WithTimeout` or `WithBaseDelay` falls back to its default.

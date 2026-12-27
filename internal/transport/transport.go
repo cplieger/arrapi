@@ -74,12 +74,18 @@ func New(baseURL string, key masked.Secret, cfg Config) (*Client, error) {
 	if next == nil {
 		next = http.DefaultTransport
 	}
-	obs := &observer{next: next, c: c}
+	observed := func(next http.RoundTripper) *observer {
+		if c.cfg.HTTPClient == nil {
+			next = httpclient.StallTimeout(next, bodyStallTimeout)
+		}
+		return &observer{next: next, c: c}
+	}
+	obs := observed(next)
 	data, cmd := *base, *base
 	data.Transport, cmd.Transport = obs, obs
 	data.CheckRedirect = readRedirectPolicy(base.CheckRedirect)
 	search := data
-	search.Transport = &observer{next: freshConns(next), c: c}
+	search.Transport = observed(freshConns(next))
 	// Commands follow no redirect: net/http rewrites a POST answered 301, 302 or 303
 	// into a GET (net/http/client.go redirectBehavior), whose 2xx would read as the
 	// command's success.
@@ -87,6 +93,11 @@ func New(baseURL string, key masked.Secret, cfg Config) (*Client, error) {
 	c.data, c.cmd, c.search = &data, &cmd, &search
 	return c, nil
 }
+
+// bodyStallTimeout gives up an answer whose body stops coming in the middle: the longest
+// one read of it may wait. net/http unpacks gzip 32 KB at a time, so it accepts about
+// 1 KB a second. A variable so a test can shorten it.
+var bodyStallTimeout = 30 * time.Second
 
 // pooledTransport is sized for a single server. The client it serves sets no
 // http.Client.Timeout: each attempt is bounded by its own context. It sends through

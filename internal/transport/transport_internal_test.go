@@ -1,12 +1,15 @@
 package transport
 
 import (
+	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/masked"
 )
 
@@ -16,15 +19,13 @@ func TestDefaultClientShape(t *testing.T) {
 		if hc.Timeout != 0 {
 			t.Errorf("%s client Timeout = %v, want 0: each attempt's context bounds it", name, hc.Timeout)
 		}
-		obs, ok := hc.Transport.(*observer)
-		if !ok {
+		if _, ok := hc.Transport.(*observer); !ok {
 			t.Fatalf("%s client Transport is %T, want the observer", name, hc.Transport)
 		}
-		pool, ok := obs.next.(*http.Transport)
-		if !ok || pool.MaxIdleConns != 20 || pool.MaxIdleConnsPerHost != 5 || pool.IdleConnTimeout != 90*time.Second ||
-			pool.TLSHandshakeTimeout != 10*time.Second || pool.Proxy != nil {
-			t.Errorf("%s client pool = %#v, want the pooled transport", name, obs.next)
-		}
+	}
+	if pool := pooledTransport(nil); pool.MaxIdleConns != 20 || pool.MaxIdleConnsPerHost != 5 || pool.IdleConnTimeout != 90*time.Second ||
+		pool.TLSHandshakeTimeout != 10*time.Second || pool.Proxy != nil {
+		t.Errorf("pool = %#v, want 20 idle connections, 5 for a host, 90 s idle, 10 s for TLS and no proxy", pool)
 	}
 	if c.data.Transport != c.cmd.Transport {
 		t.Error("data and cmd clients do not share one observer")
@@ -40,19 +41,29 @@ func TestDefaultClientShape(t *testing.T) {
 }
 
 func TestDefaultClientSendsThroughConfigProxy(t *testing.T) {
-	proxyURL := &url.URL{Scheme: "http", Host: "proxy.example:3128"}
+	var asked string
+	proxy := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { asked = r.RequestURI }))
+	defer proxy.Close()
+	proxyURL, err := url.Parse(proxy.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
 	c, err := New("http://sonarr:8989", masked.NewSecret("test-key"), Config{Proxy: http.ProxyURL(proxyURL)})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
 	defer c.Close()
-	pool := c.data.Transport.(*observer).next.(*http.Transport)
-	if pool.Proxy == nil {
-		t.Fatal("pooled transport has no Proxy, want Config.Proxy")
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://sonarr:8989/api", http.NoBody)
+	if err != nil {
+		t.Fatal(err)
 	}
-	got, err := pool.Proxy(&http.Request{URL: &url.URL{Scheme: "http", Host: "sonarr:8989"}})
-	if err != nil || got == nil || *got != *proxyURL {
-		t.Errorf("pooled transport's Proxy = (%v, %v), want %v", got, err, proxyURL)
+	resp, err := c.data.Transport.(*observer).next.RoundTrip(req)
+	if err != nil {
+		t.Fatalf("the request did not reach the proxy: %v", err)
+	}
+	resp.Body.Close()
+	if asked != "http://sonarr:8989/api" {
+		t.Errorf("the proxy was asked for %q", asked)
 	}
 
 	own := &http.Client{Transport: &http.Transport{}}
@@ -101,5 +112,33 @@ func TestOriginOf(t *testing.T) {
 		if got := originOf(u); got != want {
 			t.Errorf("originOf(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// An answer that stops halfway ends its attempt long before the call's own time, and the
+// attempt is worth another.
+func TestAnAnswerThatStopsHalfway(t *testing.T) {
+	saved := bodyStallTimeout
+	bodyStallTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { bodyStallTimeout = saved })
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Application-Version", "4.0.20.3014")
+		_, _ = w.Write([]byte(`[{"id":`))
+		_ = http.NewResponseController(w).Flush()
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+	c, err := New(srv.URL, masked.NewSecret("test-key"), Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	d := &Detection{Identity: Identity{App: "Sonarr", AppVersion: "4.0.20.3014"}}
+	var out []any
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second) // which would be final
+	defer cancel()
+	res := c.GetJSON(ctx, d, "/api/v3/tag", MaxListBytes, &out)
+	if res.Next != NextRetry || res.Cause != httpclient.CauseTimeout {
+		t.Errorf("result = (%v, %v, %v), want a timeout worth another try", res.Next, res.Cause, res.Err)
 	}
 }

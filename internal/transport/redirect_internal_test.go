@@ -159,12 +159,13 @@ func TestDefaultClientRefusesDowngrade(t *testing.T) {
 		http.Redirect(w, r, plain.URL+"/api/v3/series", http.StatusFound)
 	}))
 	t.Cleanup(srv.Close)
-	c, err := New(srv.URL, masked.NewSecret("test-key"), Config{})
+	pool := pooledTransport(nil)
+	pool.TLSClientConfig = srv.Client().Transport.(*http.Transport).TLSClientConfig
+	c, err := New(srv.URL, masked.NewSecret("test-key"), Config{HTTPClient: &http.Client{Transport: pool}})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
 	t.Cleanup(c.Close)
-	c.data.Transport.(*observer).next.(*http.Transport).TLSClientConfig = srv.Client().Transport.(*http.Transport).TLSClientConfig
 	r := NewProbeRun()
 	var out any
 	if _, res := c.Probe(t.Context(), r, "/api", "/api", &out); res.Err != nil {
