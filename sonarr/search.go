@@ -8,11 +8,7 @@ import (
 	"github.com/cplieger/arrapi/v4/internal/transport"
 )
 
-var (
-	errSearchSeriesID = errors.New("arrapi: a search needs a series id of 1 or more")
-	errSearchSeason   = errors.New("arrapi: a season search needs a season number of 0 or more")
-	errSearchEpisodes = errors.New("arrapi: an episode search needs at least one episode id, each 1 or more")
-)
+var errSearchEpisodes = errors.New("arrapi: an episode search needs at least one episode id, each 1 or more")
 
 // SeriesSearch asks Sonarr to search its indexers for the series' wanted episodes, in
 // its monitored seasons, and grab what the series' quality profile accepts. It is sent
@@ -23,7 +19,7 @@ var (
 // 1 is refused before any request.
 func (c *Client) SeriesSearch(ctx context.Context, seriesID int) (int, error) {
 	if seriesID < 1 {
-		return 0, errSearchSeriesID
+		return 0, errSeriesID
 	}
 	return c.search(ctx, searchCommand{Name: "SeriesSearch", SeriesID: seriesID})
 }
@@ -33,9 +29,9 @@ func (c *Client) SeriesSearch(ctx context.Context, seriesID int) (int, error) {
 func (c *Client) SeasonSearch(ctx context.Context, season SeasonRef) (int, error) {
 	switch {
 	case season.SeriesID < 1:
-		return 0, errSearchSeriesID
+		return 0, errSeriesID
 	case season.Number < 0:
-		return 0, errSearchSeason
+		return 0, errSeason
 	}
 	return c.search(ctx, searchCommand{Name: "SeasonSearch", SeriesID: season.SeriesID, SeasonNumber: &season.Number})
 }

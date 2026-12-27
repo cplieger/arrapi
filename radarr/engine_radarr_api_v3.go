@@ -25,7 +25,7 @@ type radarrAPIv3 struct{ t *transport.Client }
 const radarrPrefix = "/api/v3"
 
 func (e radarrAPIv3) movies(ctx context.Context, d *transport.Detection) ([]Movie, transport.Result) {
-	return transport.GetList(ctx, e.t, d, radarrPrefix+"/movie", (*radarrMovie).movie)
+	return transport.GetLibrary(ctx, e.t, d, radarrPrefix+"/movie", (*radarrMovie).movie)
 }
 
 func (e radarrAPIv3) movieByID(ctx context.Context, d *transport.Detection, id int) (Movie, transport.Result) {

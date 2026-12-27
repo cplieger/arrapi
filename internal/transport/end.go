@@ -25,6 +25,7 @@ type Meta struct {
 // attempt is one request as a public method asked for it.
 type attempt struct {
 	out    any
+	row    func(i int, row []byte) (decodeFault, bool) // GetLibrary's: takes each row of the list; nil for an answer read whole
 	det    *Detection
 	run    *ProbeRun
 	kept   *ErrorBody // ProbeError's: the raw bytes of the failure answer; nil for every other call

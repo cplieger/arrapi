@@ -248,21 +248,21 @@ func TestReleaseSearchRefusesBadInputBeforeAnyRequest(t *testing.T) {
 			func(ctx context.Context, c *Client) ([]Release, error) {
 				return c.SeasonReleases(ctx, SeasonRef{Number: 1})
 			},
-			errReleaseSeriesID,
+			errSeriesID,
 		},
 		"SeasonReleases season -1": {
 			func(ctx context.Context, c *Client) ([]Release, error) {
 				return c.SeasonReleases(ctx, SeasonRef{SeriesID: 41, Number: -1})
 			},
-			errReleaseSeason,
+			errSeason,
 		},
 		"EpisodeReleases id 0": {
 			func(ctx context.Context, c *Client) ([]Release, error) { return c.EpisodeReleases(ctx, 0) },
-			errReleaseEpisodeID,
+			errEpisodeID,
 		},
 		"EpisodeReleases id -2": {
 			func(ctx context.Context, c *Client) ([]Release, error) { return c.EpisodeReleases(ctx, -2) },
-			errReleaseEpisodeID,
+			errEpisodeID,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -541,7 +541,7 @@ func TestLowestValidInputIsSent(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newFake().sonarr4(v4)
 			err := call(newClient(t, f))
-			for _, refusal := range []error{errMediaCoverID, errMediaCoverLimit, errReleaseSeriesID, errReleaseEpisodeID, errGrabIndexer, errSearchSeriesID, errSearchEpisodes} {
+			for _, refusal := range []error{errSeriesID, errMediaCoverLimit, errEpisodeID, errGrabIndexer, errSearchEpisodes} {
 				if errors.Is(err, refusal) {
 					t.Fatalf("%s refused its lowest valid input: %v", name, err)
 				}

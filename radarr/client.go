@@ -64,8 +64,12 @@ func (c *Client) Movies(ctx context.Context) ([]Movie, error) {
 	})
 }
 
-// MovieByID returns the movie with id; (zero, false, nil) when the server has none.
+// MovieByID returns the movie with id; (zero, false, nil) when the server has none. An
+// id below 1 is an error before anything is sent, as in every call that takes one.
 func (c *Client) MovieByID(ctx context.Context, id int) (Movie, bool, error) {
+	if id < 1 {
+		return Movie{}, false, errMovieID
+	}
 	type found struct {
 		m  Movie
 		ok bool
@@ -98,6 +102,9 @@ func (c *Client) HistorySince(ctx context.Context, since time.Time, types ...Eve
 // records and no error. The answer does not page: a history over the list cap (64 MiB,
 // about 70,000 records of 900 bytes) is an *arrapi.ResponseTooLargeError.
 func (c *Client) HistoryForMovie(ctx context.Context, movieID int, types ...EventType) ([]HistoryRecord, error) {
+	if movieID < 1 {
+		return nil, errMovieID
+	}
 	recs, err := read(ctx, c, func(ctx context.Context, d *transport.Detection, e radarrAPIv3) ([]HistoryRecord, transport.Result) {
 		return e.historyForMovie(ctx, d, movieID)
 	})

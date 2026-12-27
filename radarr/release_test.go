@@ -191,8 +191,8 @@ func TestMovieReleasesRefusesBadInputBeforeAnyRequest(t *testing.T) {
 		t.Run(fmt.Sprint(id), func(t *testing.T) {
 			f := newFake().radarr(vRadarr)
 			got, err := newClient(t, f).MovieReleases(t.Context(), id)
-			if got != nil || !errors.Is(err, errReleaseMovieID) {
-				t.Errorf("MovieReleases(%d) = (%v, %v), want (nil, %v)", id, got, err, errReleaseMovieID)
+			if got != nil || !errors.Is(err, errMovieID) {
+				t.Errorf("MovieReleases(%d) = (%v, %v), want (nil, %v)", id, got, err, errMovieID)
 			}
 			wantRequests(t, f)
 		})
@@ -343,7 +343,7 @@ func TestLowestValidInputIsSent(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newFake().radarr(vRadarr)
 			err := call(newClient(t, f))
-			for _, refusal := range []error{errMediaCoverID, errMediaCoverLimit, errReleaseMovieID, errGrabIndexer, errSearchMovies} {
+			for _, refusal := range []error{errMovieID, errMediaCoverLimit, errGrabIndexer, errSearchMovies} {
 				if errors.Is(err, refusal) {
 					t.Fatalf("%s refused its lowest valid input: %v", name, err)
 				}

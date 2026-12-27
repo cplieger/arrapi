@@ -1,6 +1,9 @@
 package transport
 
-import "context"
+import (
+	"context"
+	"net/http"
+)
 
 // Accepted reports whether r is an accepted answer that decoded: the one rule a read's
 // value, and a by-id read's found flag, rest on.
@@ -12,6 +15,27 @@ func GetList[W, T any](ctx context.Context, c *Client, d *Detection, path string
 	var wire []*W
 	r := c.GetJSON(ctx, d, path, MaxListBytes, &wire)
 	return mapList(r, wire, m)
+}
+
+// GetLibrary is GetList for the list of every series or movie, which can be far over
+// MaxListBytes: it is read row by row (readRows), so only its rows as T stay in memory.
+func GetLibrary[W, T any](ctx context.Context, c *Client, d *Detection, path string, m func(*W) T) ([]T, Result) {
+	out := []T{}
+	_, r := c.send(ctx, &attempt{
+		call: CallRead, det: d, path: path, shown: stripQuery(path), method: http.MethodGet, limit: maxLibraryBytes, out: new([]*W),
+		row: func(i int, row []byte) (decodeFault, bool) {
+			w := new(W)
+			f, bad := decodeRow(i, row, w)
+			if !bad {
+				out = append(out, m(w))
+			}
+			return f, bad
+		},
+	})
+	if !r.Accepted() {
+		return nil, r
+	}
+	return out, r
 }
 
 // GetListOnce is GetList over GetOnce: the list is requested at most once.

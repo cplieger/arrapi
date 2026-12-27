@@ -12,6 +12,9 @@ import (
 // have run the command; one whose request never left the client wraps
 // arrapi.ErrCommandNotSent.
 func (c *Client) RescanSeries(ctx context.Context, seriesID int) error {
+	if seriesID < 1 {
+		return errSeriesID
+	}
 	return c.s.Mutate(ctx, func(ctx context.Context, d *transport.Detection, e engine) transport.Result {
 		return e.rescan(ctx, d, seriesID)
 	})

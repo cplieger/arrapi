@@ -142,7 +142,7 @@ The commands are `RescanSeries`, `SeriesSearch`, `SeasonSearch` and `EpisodeSear
 - Any 2xx that carries the detected version is success.
 - [`arrapi.ErrCommandNotSent`](https://pkg.go.dev/github.com/cplieger/arrapi/v4#ErrCommandNotSent) and [`arrapi.ErrCommandOutcomeUnknown`](https://pkg.go.dev/github.com/cplieger/arrapi/v4#ErrCommandOutcomeUnknown) say whether the server may have run a failed command; each one's doc comment lists the failures that give it.
 - A redirect answer is an `*arrapi.StatusError` with its 3xx code. Sonarr answers 307 to a URL that lacks its base path, so a command through such a URL fails while reads follow the redirect.
-- An argument a search refuses, such as a series id below 1 or an empty id list, returns an error before any request, the detection included.
+- An argument a command refuses, such as a series id below 1 or an empty id list, returns an error before any request, the detection included.
 
 A search command returns the id of the command that runs it, read from the server's answer. When an equal command is already queued or running, the server answers with that command, so you get its id. The id is best-effort: once the server has accepted the command, an answer arrapi cannot read, one over 1 MiB, or one with no id of 1 or more returns id 0 with a nil error. arrapi then logs one `Warn` record, `arrapi: command accepted; its answer was not read`, with the app, the path and the cause, as [Logging](#logging) describes. An error there could make you send a search, and the grab it can make, twice.
 
@@ -211,15 +211,18 @@ A read follows a redirect a reverse proxy writes without `X-Application-Version`
 
 ## Size limits
 
-Each response body is read up to a cap before it is decoded:
+Each response body is read up to a cap:
 
 | Response | Cap |
 | --- | --- |
-| A list, such as series, movies, episodes, `HistorySince`, `HistoryForSeries` or `HistoryForMovie` | 64 MiB |
+| The library, from `Series` or `Movies` | 1 GiB, and 1 MiB for each series or movie |
+| Any other list, such as episodes, `HistorySince`, `HistoryForSeries` or `HistoryForMovie` | 64 MiB |
 | A single object, such as a series by ID, or a detection answer | 1 MiB |
 | A cover file from `MediaCover` | the `limit` you pass |
 | The body kept on a `*StatusError` | 64 KiB |
 | A body arrapi discards, read only to reuse the connection | 2 KiB |
+
+`Series` and `Movies` decode the answer one series or movie at a time, so a large library costs memory for what you get, not for the answer. Every other answer is read whole and then decoded. An answer is all or nothing either way: one series or movie that does not decode fails the call.
 
 `Queue` reads `/queue/details`, which answers the whole queue as one list under the list cap. The paged `/queue` is not used, because the server re-sorts the queue between pages as downloads progress, so a paged read can miss an item.
 
@@ -268,7 +271,7 @@ A version change is an [`*arrapi.ServerChangedError`](https://pkg.go.dev/github.
 
 arrapi adds `arrapi.ErrCommandNotSent` and `arrapi.ErrCommandOutcomeUnknown` only to a command's attempt ([Commands](#commands)); an error your own transport returns can carry its own.
 
-A data answer that does not decode returns an [`*arrapi.DecodeError`](https://pkg.go.dev/github.com/cplieger/arrapi/v4#DecodeError), whose doc comments describe what it holds. Detection wraps a status answer that does not decode in an `*arrapi.UnsupportedAPIError`, and an `/api` answer that does not decode sends it to the status paths ([Detection](#detection)).
+A data answer that does not decode returns an [`*arrapi.DecodeError`](https://pkg.go.dev/github.com/cplieger/arrapi/v4#DecodeError), whose doc comments describe what it holds. A list item without an ID of 1 or more is such an error too, and its text names the place in the list, as in `arrapi: decode /api/v3/movie: list item 17 has no id of 1 or more`. The first item is 0. A call you make with an ID below 1 fails before arrapi sends anything. Detection wraps a status answer that does not decode in an `*arrapi.UnsupportedAPIError`, and an `/api` answer that does not decode sends it to the status paths ([Detection](#detection)).
 
 Every error is safe to log:
 

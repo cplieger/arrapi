@@ -393,19 +393,19 @@ func TestSearchRefusesBadInputBeforeAnyRequest(t *testing.T) {
 	}{
 		"SeriesSearch id 0": {
 			func(ctx context.Context, c *Client) (int, error) { return c.SeriesSearch(ctx, 0) },
-			errSearchSeriesID,
+			errSeriesID,
 		},
 		"SeasonSearch season -1": {
 			func(ctx context.Context, c *Client) (int, error) {
 				return c.SeasonSearch(ctx, SeasonRef{SeriesID: 1, Number: -1})
 			},
-			errSearchSeason,
+			errSeason,
 		},
 		"SeasonSearch series id 0": {
 			func(ctx context.Context, c *Client) (int, error) {
 				return c.SeasonSearch(ctx, SeasonRef{SeriesID: 0, Number: 1})
 			},
-			errSearchSeriesID,
+			errSeriesID,
 		},
 		"EpisodeSearch nil": {
 			func(ctx context.Context, c *Client) (int, error) { return c.EpisodeSearch(ctx, nil) },

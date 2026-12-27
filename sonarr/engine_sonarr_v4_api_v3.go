@@ -24,7 +24,7 @@ const sonarrV4Prefix = "/api/v3"
 func (sonarrV4APIv3) features() Features { return Features{} }
 
 func (e sonarrV4APIv3) series(ctx context.Context, d *transport.Detection) ([]Series, transport.Result) {
-	return transport.GetList(ctx, e.t, d, sonarrV4Prefix+"/series", (*sonarrV4Series).series)
+	return transport.GetLibrary(ctx, e.t, d, sonarrV4Prefix+"/series", (*sonarrV4Series).series)
 }
 
 func (e sonarrV4APIv3) seriesByID(ctx context.Context, d *transport.Detection, id int) (Series, transport.Result) {

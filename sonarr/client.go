@@ -76,6 +76,7 @@ func read[T any](ctx context.Context, v via, f func(context.Context, *transport.
 func (c *Client) Series(ctx context.Context) ([]Series, error) { return readSeries(ctx, c.s.Read) }
 
 // SeriesByID returns the series with id; (zero, false, nil) when the server has none.
+// An id below 1 is an error before anything is sent, as in every call that takes one.
 func (c *Client) SeriesByID(ctx context.Context, id int) (Series, bool, error) {
 	return readSeriesByID(ctx, c.s.Read, id)
 }
@@ -145,6 +146,9 @@ func readSeries(ctx context.Context, v via) ([]Series, error) {
 }
 
 func readSeriesByID(ctx context.Context, v via, id int) (Series, bool, error) {
+	if id < 1 {
+		return Series{}, false, errSeriesID
+	}
 	type found struct {
 		s  Series
 		ok bool
@@ -157,12 +161,18 @@ func readSeriesByID(ctx context.Context, v via, id int) (Series, bool, error) {
 }
 
 func readEpisodes(ctx context.Context, v via, seriesID int, withFiles bool) ([]Episode, error) {
+	if seriesID < 1 {
+		return nil, errSeriesID
+	}
 	return read(ctx, v, func(ctx context.Context, d *transport.Detection, e engine) ([]Episode, transport.Result) {
 		return e.episodes(ctx, d, seriesID, withFiles)
 	})
 }
 
 func readEpisodeFiles(ctx context.Context, v via, seriesID int) ([]EpisodeFile, error) {
+	if seriesID < 1 {
+		return nil, errSeriesID
+	}
 	return read(ctx, v, func(ctx context.Context, d *transport.Detection, e engine) ([]EpisodeFile, transport.Result) {
 		return e.episodeFiles(ctx, d, seriesID)
 	})
@@ -178,6 +188,9 @@ func readHistorySince(ctx context.Context, v via, since time.Time, types []Event
 }
 
 func readHistoryForSeries(ctx context.Context, v via, seriesID int, types []EventType) ([]HistoryRecord, error) {
+	if seriesID < 1 {
+		return nil, errSeriesID
+	}
 	recs, err := read(ctx, v, func(ctx context.Context, d *transport.Detection, e engine) ([]HistoryRecord, transport.Result) {
 		return e.historyForSeries(ctx, d, seriesID)
 	})

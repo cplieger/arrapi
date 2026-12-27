@@ -171,7 +171,7 @@ func TestOnlyEpisodesWithFilesSendsItsFlag(t *testing.T) {
 				func() error { _, err := c.Tags(t.Context()); return err },
 				func() error { _, err := c.RootFolders(t.Context()); return err },
 			}
-			f.on("GET "+ec.prefix+"/series/1", ans(200, ec.version, "{}"))
+			f.on("GET "+ec.prefix+"/series/1", ans(200, ec.version, `{"id":1}`))
 			for _, call := range calls {
 				if err := call(); err != nil {
 					t.Fatalf("call: %v", err)
