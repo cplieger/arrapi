@@ -22,10 +22,10 @@ const (
 	KindNotAPI                          // no Sonarr or Radarr answers at this address
 	KindUnsupported                     // the server answers, but this client cannot read it; the UnsupportedAPIError's Reason says what to repair
 	KindRedirect                        // the server redirects to another address, or too often
-	KindRefused                         // a grab the server refused, or a status no kind below names
+	KindRefused                         // a grab the server refused, or a status no kind below names, a 404 without the server's version among them
 	KindUnauthorized                    // 401, which a sign-in proxy can answer too, as each status below
 	KindForbidden                       // 403
-	KindNotFound                        // 404; it never says that an item is gone, which SeriesByID and MovieByID say with false
+	KindNotFound                        // 404 with the server's version; it never says that an item is gone, which SeriesByID and MovieByID say with false
 	KindRateLimited                     // 429; the StatusError's RetryAfterHint says how long
 	KindTransient                       // another status that a later call can get past, such as 503
 	KindBadAnswer                       // the answer does not decode or is over its cap
@@ -55,7 +55,7 @@ func KindOf(err error) ErrorKind {
 		return KindRefused
 	}
 	if e, ok := errors.AsType[*StatusError](err); ok {
-		return statusKind(e.Code)
+		return statusKind(e)
 	}
 	switch {
 	case has[*DecodeError](err), has[*ResponseTooLargeError](err):
@@ -81,13 +81,14 @@ func unsupportedKind(r UnsupportedReason) ErrorKind {
 	return KindUnsupported
 }
 
-func statusKind(code int) ErrorKind {
+func statusKind(e *StatusError) ErrorKind {
+	code := e.Code
 	switch {
 	case code == http.StatusUnauthorized:
 		return KindUnauthorized
 	case code == http.StatusForbidden:
 		return KindForbidden
-	case code == http.StatusNotFound:
+	case code == http.StatusNotFound && e.Attributed:
 		return KindNotFound
 	case code == http.StatusTooManyRequests:
 		return KindRateLimited

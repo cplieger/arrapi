@@ -284,7 +284,7 @@ func TestAttemptLoopTable(t *testing.T) {
 				if !tc.probe && !tc.mutation {
 					mv = m.mover()
 				}
-				b := budget{logger: slog.New(slog.DiscardHandler), app: arrapi.AppSonarr, base: time.Second, attempts: tc.attempts}
+				b := budget{log: logTo(slog.DiscardHandler), app: arrapi.AppSonarr, base: time.Second, attempts: tc.attempts}
 				err := loop(t.Context(), b, d, tc.ran, s.send, mv)
 				var want error
 				switch tc.wantErr {
@@ -385,7 +385,7 @@ func TestAttemptLoopPinned(t *testing.T) {
 					}
 					return refused
 				}
-				b := budget{logger: slog.New(slog.DiscardHandler), app: arrapi.AppSonarr, base: time.Second, attempts: 3}
+				b := budget{log: logTo(slog.DiscardHandler), app: arrapi.AppSonarr, base: time.Second, attempts: 3}
 				err := loop(t.Context(), b, pin, false, s.send, mv)
 				var want error
 				switch tc.wantErr {
@@ -420,7 +420,7 @@ func TestAttemptLoopWaits(t *testing.T) {
 		t.Helper()
 		s := &script{results: results, start: time.Now()}
 		m := &scriptedMover{installed: installed, fromRun: fromRun, start: s.start}
-		b := budget{logger: slog.New(slog.DiscardHandler), app: arrapi.AppSonarr, base: time.Second, attempts: attempts}
+		b := budget{log: logTo(slog.DiscardHandler), app: arrapi.AppSonarr, base: time.Second, attempts: attempts}
 		return s, m, loop(ctx, b, own, false, s.send, m.mover())
 	}
 	t.Run("a 429's Retry-After", func(t *testing.T) {
@@ -481,7 +481,7 @@ func TestAttemptLoopWaits(t *testing.T) {
 					start := time.Now()
 					s := &script{results: []transport.Result{outside(), rOK()}, start: start}
 					m := &scriptedMover{installed: slices.Clone(tc.installed), fromRun: fromRun, start: start}
-					b := budget{logger: slog.New(slog.DiscardHandler), app: arrapi.AppSonarr, base: time.Second, attempts: 3}
+					b := budget{log: logTo(slog.DiscardHandler), app: arrapi.AppSonarr, base: time.Second, attempts: 3}
 					_ = loop(t.Context(), b, own, tc.ran, s.send, m.mover())
 					if elapsed := time.Since(start); elapsed != 0 {
 						t.Errorf("the call ended after %v, want at once (attempts at %v)", elapsed, s.at)
@@ -534,7 +534,7 @@ func TestAttemptLoopRecords(t *testing.T) {
 		rec := &recorder{}
 		s := &script{results: results, start: time.Now()}
 		m := &scriptedMover{installed: installed, fromRun: fromRun}
-		b := budget{logger: slog.New(rec), app: arrapi.AppSonarr, base: time.Millisecond, attempts: attempts}
+		b := budget{log: logTo(rec), app: arrapi.AppSonarr, base: time.Millisecond, attempts: attempts}
 		_ = loop(t.Context(), b, own, ran, s.send, m.mover())
 		return rec
 	}

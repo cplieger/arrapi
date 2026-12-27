@@ -1,6 +1,7 @@
 package transport
 
 import (
+	"cmp"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -13,7 +14,7 @@ import (
 // New applies the defaults and clamps; the zero value is valid.
 type Config struct {
 	HTTPClient *http.Client // nil: the default pooled client with the redirect policy of redirect.go
-	Logger     *slog.Logger // nil: slog.Default()
+	Logger     *slog.Logger // nil: slog.Default() at each record, see Log
 	// Proxy is the default client's http.Transport.Proxy; nil dials direct. New
 	// refuses it beside HTTPClient.
 	Proxy       func(*http.Request) (*url.URL, error)
@@ -32,10 +33,10 @@ const (
 	defaultTimeout = 120 * time.Second
 )
 
+// Log is the logger of a record written now: an app may set its default logger after New.
+func (cfg *Config) Log() *slog.Logger { return cmp.Or(cfg.Logger, slog.Default()) }
+
 func (cfg Config) resolved() Config {
-	if cfg.Logger == nil {
-		cfg.Logger = slog.Default()
-	}
 	if cfg.MaxAttempts < 1 {
 		cfg.MaxAttempts = defaultMaxAttempts
 	}

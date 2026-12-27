@@ -8,26 +8,25 @@ import (
 	"github.com/cplieger/arrapi/v4/internal/transport"
 )
 
-func TestConfigLogger(t *testing.T) {
-	own := slog.New(slog.NewTextHandler(io.Discard, nil))
-	tests := []struct {
-		name string
-		in   *slog.Logger
-		want *slog.Logger
-	}{
-		{"nil is slog.Default", nil, slog.Default()},
-		{"a given logger is kept", own, own},
+func TestConfigLog(t *testing.T) {
+	own, later := slog.New(slog.NewTextHandler(io.Discard, nil)), slog.New(slog.NewTextHandler(io.Discard, nil))
+	first := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(first) })
+	logOf := func(l *slog.Logger) *slog.Logger {
+		slog.SetDefault(first)
+		c, err := transport.New("http://sonarr:8989", testKey, transport.Config{Logger: l})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		defer c.Close()
+		slog.SetDefault(later)
+		cfg := c.Config()
+		return cfg.Log()
 	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			c, err := transport.New("http://sonarr:8989", testKey, transport.Config{Logger: tc.in})
-			if err != nil {
-				t.Fatalf("New: %v", err)
-			}
-			defer c.Close()
-			if got := c.Config().Logger; got != tc.want {
-				t.Errorf("Config().Logger = %p, want %p", got, tc.want)
-			}
-		})
+	if got := logOf(own); got != own {
+		t.Errorf("Log() = %p, want the logger given, %p", got, own)
+	}
+	if got := logOf(nil); got != later {
+		t.Errorf("Log() = %p, want the default set after New, %p", got, later)
 	}
 }

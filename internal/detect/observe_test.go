@@ -70,7 +70,7 @@ func watched(ctx context.Context, b budget, d *transport.Detection, ran bool, s 
 }
 
 func watchBudget(attempts int) budget {
-	return budget{logger: slog.New(slog.DiscardHandler), app: arrapi.AppSonarr, base: time.Second, attempts: attempts}
+	return budget{log: logTo(slog.DiscardHandler), app: arrapi.AppSonarr, base: time.Second, attempts: attempts}
 }
 
 // TestObserverPairsEveryCall walks the paths the attempt loop can end on and pins
