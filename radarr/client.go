@@ -18,10 +18,10 @@ type Client struct {
 	s *detect.Session[radarrAPIv3]
 }
 
-// New validates baseURL (absolute http(s), a host, no query or fragment, no user name
-// or password; a path is allowed) and key (not empty or whitespace; only letters,
+// New reads baseURL with httpclient.ParseBaseURL, http allowed, and checks key (not empty or whitespace; only letters,
 // digits, '.', '_' and '-', as every key the server generates is). It makes no request
-// and starts no goroutine. A validation error names the rule, never the URL or the key.
+// and starts no goroutine. A refusal matches arrapi.ErrConfig and names
+// the rule, never the URL or the key; for the URL it holds an *httpclient.BaseURLError.
 func New(baseURL string, key masked.Secret, opts ...Option) (*Client, error) {
 	var o options
 	for _, opt := range opts {

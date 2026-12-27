@@ -2,43 +2,44 @@ package transport_test
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
 	"testing"
 
+	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/arrapi/v4/internal/transport"
+	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/masked"
 )
-
-const userinfoRefusal = "arrapi: baseURL must not carry a user name or password: Sonarr and Radarr do not authenticate that way; remove the user info from the URL and pass the API key as the key argument"
 
 func TestNewValidation(t *testing.T) {
 	tests := []struct {
 		name string
 		url  string
 		key  masked.Secret
-		want string // "" when valid
+		want string // the reason of a refused URL, the text of a refused key, "" when valid
 	}{
 		{"valid http", "http://sonarr:8989", testKey, ""},
 		{"valid https", "https://radarr.example.com", testKey, ""},
 		{"trailing slash", "http://sonarr:8989/", testKey, ""},
 		{"reverse-proxy subpath", "https://host.example.com/sonarr", testKey, ""},
-		{"user info", "https://user:pass@host.example.com", testKey, userinfoRefusal},
-		{"user name only", "https://user@host.example.com", testKey, userinfoRefusal},
-		{"empty user info", "https://@host.example.com", testKey, userinfoRefusal},
-		{"missing scheme", "sonarr:8989", testKey, "arrapi: baseURL must be an absolute http or https URL"},
-		{"relative", "/sonarr", testKey, "arrapi: baseURL must be an absolute http or https URL"},
-		{"empty", "", testKey, "arrapi: baseURL must be an absolute http or https URL"},
-		{"ftp scheme", "ftp://sonarr:8989", testKey, "arrapi: baseURL must be an absolute http or https URL"},
-		{"malformed escape", "http://exa%mple.com", testKey, "arrapi: baseURL is not a valid URL"},
-		{"no host", "http:///series", testKey, "arrapi: baseURL must have a host"},
-		{"port only", "http://:8989", testKey, "arrapi: baseURL must have a host"},
-		{"user info and port only", "http://user:pass@:8989/sonarr", testKey, "arrapi: baseURL must have a host"},
-		{"query", "http://sonarr:8989/api?x=1", testKey, "arrapi: baseURL must not carry a query or a fragment"},
-		{"empty query", "http://sonarr:8989/api?", testKey, "arrapi: baseURL must not carry a query or a fragment"},
-		{"fragment", "http://sonarr:8989/#frag", testKey, "arrapi: baseURL must not carry a query or a fragment"},
-		{"empty fragment", "http://sonarr:8989/#", testKey, "arrapi: baseURL must not carry a query or a fragment"},
+		{"user info", "https://user:pass@host.example.com", testKey, "user_info"},
+		{"user name only", "https://user@host.example.com", testKey, "user_info"},
+		{"empty user info", "https://@host.example.com", testKey, "user_info"},
+		{"missing scheme", "sonarr:8989", testKey, "scheme"},
+		{"relative", "/sonarr", testKey, "malformed"},
+		{"empty", "", testKey, "malformed"},
+		{"ftp scheme", "ftp://sonarr:8989", testKey, "scheme"},
+		{"malformed escape", "http://exa%mple.com", testKey, "malformed"},
+		{"no host", "http:///series", testKey, "malformed"},
+		{"port only", "http://:8989", testKey, "host"},
+		{"user info and port only", "http://user:pass@:8989/sonarr", testKey, "user_info"},
+		{"query", "http://sonarr:8989/api?x=1", testKey, "query"},
+		{"empty query", "http://sonarr:8989/api?", testKey, "query"},
+		{"fragment", "http://sonarr:8989/#frag", testKey, "query"},
+		{"empty fragment", "http://sonarr:8989/#", testKey, "query"},
 		{"empty key", "http://sonarr:8989", masked.NewSecret(""), "arrapi: key is empty"},
 		{"whitespace key", "http://sonarr:8989", masked.NewSecret(" \t "), "arrapi: key is empty"},
 	}
@@ -55,8 +56,12 @@ func TestNewValidation(t *testing.T) {
 			if err == nil {
 				t.Fatalf("New succeeded, want %q", tc.want)
 			}
-			if err.Error() != tc.want {
-				t.Errorf("New error = %q, want %q", err.Error(), tc.want)
+			got := err.Error()
+			if e, ok := errors.AsType[*httpclient.BaseURLError](err); ok {
+				got = string(e.Reason)
+			}
+			if got != tc.want || !errors.Is(err, arrapi.ErrConfig) {
+				t.Errorf("New error = %v, want %q and ErrConfig", err, tc.want)
 			}
 		})
 	}
@@ -143,9 +148,6 @@ func TestNewRefusesUserinfoWithoutRenderingIt(t *testing.T) {
 	}
 	if c != nil {
 		t.Error("New returned a client beside its error")
-	}
-	if err.Error() != userinfoRefusal {
-		t.Errorf("New error = %q, want %q", err.Error(), userinfoRefusal)
 	}
 	assertNoNeedle(t, "%v", fmt.Sprintf("%v", err), password, "host.example.com")
 	assertChainClean(t, err, password, "host.example.com")
