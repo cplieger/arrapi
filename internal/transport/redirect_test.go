@@ -22,6 +22,7 @@ import (
 	"github.com/cplieger/arrapi/v4/internal/transport"
 	"github.com/cplieger/arrapi/v4/sonarr"
 	"github.com/cplieger/go/httpclient/v2"
+	"github.com/cplieger/go/masked"
 )
 
 // crossHost returns f's URL under the name localhost: another origin, though the
@@ -672,6 +673,47 @@ func TestRefusedUpgradeNamesHTTPSFix(t *testing.T) {
 	}
 	if n := conns.Load(); n != 0 {
 		t.Errorf("the https origin accepted %d connections, want none", n)
+	}
+}
+
+// TestRefusedUpgradeURLHoldsNoKey covers a key in the base path of a refused http to https
+// hop: the error's text cuts a long URL, so a key across the cut could show its first part
+// there, and one further back could stand in the URL field alone. A key can also stand in
+// the path with percent escapes, or right behind a percent sign that takes its first digits.
+func TestRefusedUpgradeURLHoldsNoKey(t *testing.T) {
+	const origin, shown, key = "https://127.0.0.1", "https://127.0.0.1/[redacted]", "7f3a-test-key"
+	long := "/" + strings.Repeat("a", 600)
+	tests := []struct{ name, basePath, url string }{
+		{"a key across the cut", long[:230] + "/" + key, shown},
+		{"a key past the cut", long[:300] + "/" + key, shown},
+		{"a key in percent escapes", "/7%66" + key[2:], shown},
+		{"a key past the cut whose start reads as an escape", long[:300] + "/%" + key, shown},
+		{"the same beside a space, which makes Go escape the path anew", "/my arr/%" + key, shown},
+		{"a long path without the key stays whole", long, origin + long},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			served, err := url.PathUnescape(tc.basePath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := newSonarr4(t, served, redirectSeries(origin+tc.basePath+"/api/v3/series"))
+			c, err := sonarr.New(s.srv.URL+tc.basePath, masked.NewSecret(key), sonarr.WithLogger(slog.New(slog.DiscardHandler)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(c.Close)
+			_, err = c.Series(t.Context())
+			if err == nil {
+				t.Fatal("the upgrade was followed")
+			}
+			if refused := assertRefused(t, err, arrapi.RedirectHTTPSUpgrade); refused.URL != tc.url {
+				t.Errorf("URL = %q, want %q", refused.URL, tc.url)
+			}
+			if strings.Contains(err.Error(), key[:4]) || strings.Contains(err.Error(), key[4:]) {
+				t.Errorf("Error() = %q shows a part of the key", err.Error())
+			}
+		})
 	}
 }
 
