@@ -10,6 +10,7 @@ import (
 	"github.com/cplieger/arrapi/v4/internal/arrenum"
 	"github.com/cplieger/arrapi/v4/internal/joinedmedia"
 	"github.com/cplieger/arrapi/v4/internal/transport"
+	"github.com/cplieger/arrapi/v4/internal/wirenum"
 )
 
 // sonarrV5APIv5 reads Sonarr 5.x over /api/v5. Its wire contract is Sonarr's develop
@@ -457,7 +458,7 @@ func (w *sonarrV5Command) command() Command {
 		Ended:     w.Ended,
 		Name:      w.Name,
 		Message:   w.Message,
-		SeriesIDs: idsOf(w.Body.SeriesIDs, w.Body.SeriesID),
+		SeriesIDs: wirenum.IDs(w.Body.SeriesIDs, w.Body.SeriesID),
 		ID:        w.ID,
 		Status:    arrenum.CommandStatus(string(w.Status)),
 		NewSeries: w.Body.IsNewSeries,
@@ -478,10 +479,10 @@ func (w *sonarrV5QueueItem) item() QueueItem {
 		DownloadClient: w.DownloadClient,
 		State:          arrenum.DownloadState(string(w.TrackedDownloadState)),
 		Messages:       msgs,
-		EpisodeIDs:     idsOf(w.EpisodeIDs, 0),
+		EpisodeIDs:     wirenum.IDs(w.EpisodeIDs, 0),
 		SeriesID:       w.SeriesID,
-		Size:           queueBytes(w.Size),
-		SizeLeft:       queueBytes(w.SizeLeft),
+		Size:           wirenum.Bytes(w.Size),
+		SizeLeft:       wirenum.Bytes(w.SizeLeft),
 	}
 }
 

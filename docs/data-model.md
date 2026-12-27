@@ -89,7 +89,7 @@ A `QueueItem` carries:
 - `SeriesID` and `EpisodeIDs` from Sonarr, `MovieID` from Radarr, each 0 or nil when the server matched the item to none.
 - `Size` and `SizeLeft` in bytes. `Size` is 0 when the client has not reported one.
 
-Each download is one item on every server, so you can key the queue by `DownloadID`. Sonarr 4 writes one row per episode of a download, and arrapi folds the rows that share a download client and a `DownloadID` into one item whose `EpisodeIDs` lists their episodes, as Sonarr 5 does. A held-back release has no `DownloadID` to fold on, so on Sonarr 4 it stays one item per episode, while Sonarr 5 lists it once.
+Each download is one item on every server, so you can key the items that have a `DownloadID` by `DownloadClient` and `DownloadID` together. Sonarr 4 writes one row per episode of a download, and arrapi folds the rows that share a download client and a `DownloadID` into one item whose `EpisodeIDs` lists their episodes, as Sonarr 5 does. A held-back release has no `DownloadID` to fold on, so on Sonarr 4 it stays one item per episode, while Sonarr 5 lists it once.
 
 The string fields are the server's text, unchecked: render them through an escaping template.
 

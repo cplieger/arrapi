@@ -1,9 +1,7 @@
 package sonarr
 
 import (
-	"math"
 	"reflect"
-	"slices"
 	"time"
 
 	"github.com/cplieger/arrapi/v4"
@@ -166,21 +164,6 @@ func (s *commandStatusToken) UnmarshalJSON(b []byte) error {
 	return err
 }
 
-// idsOf merges a command body's id list and single id: the list's ids in order without
-// repeats, then one when it is 1 or more and not listed; nil when that leaves none.
-func idsOf(list []int, one int) []int {
-	var out []int
-	for _, id := range list {
-		if !slices.Contains(out, id) {
-			out = append(out, id)
-		}
-	}
-	if one >= 1 && !slices.Contains(out, one) {
-		out = append(out, one)
-	}
-	return out
-}
-
 // QueueItem is one download in Sonarr's queue, or one release Sonarr holds back before
 // sending it to a download client. On Sonarr 4 a held-back release is one item per
 // episode; Sonarr 5 lists it once. The string fields hold the server's text.
@@ -206,18 +189,4 @@ func (s *downloadStateToken) UnmarshalJSON(b []byte) error {
 	v, err := stringToken(b, "trackedDownloadState", s.RefusalType())
 	*s = downloadStateToken(v)
 	return err
-}
-
-// queueBytes converts a queue size, a C# decimal decoded as float64, to bytes: 0 for
-// NaN and anything not above 0, math.MaxInt64 from 2^63 up, where int64(v) is
-// implementation-defined, else v rounded.
-func queueBytes(v float64) int64 {
-	switch {
-	case math.IsNaN(v) || v <= 0:
-		return 0
-	case v >= float64(math.MaxInt64):
-		return math.MaxInt64
-	default:
-		return int64(math.Round(v))
-	}
 }

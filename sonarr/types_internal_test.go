@@ -157,29 +157,3 @@ func TestMonitoredOverTheWire(t *testing.T) {
 		})
 	}
 }
-
-// The list's ids in order without repeats, then the single id when it is 1 or more and
-// not listed; nil when none.
-func TestIDsOf(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		list []int
-		want []int
-		one  int
-	}{
-		{"nothing", nil, nil, 0},
-		{"an empty list", []int{}, nil, 0},
-		{"a repeat", []int{41, 42, 41}, []int{41, 42}, 0},
-		{"the single id alone", nil, []int{41}, 41},
-		{"the single id listed", []int{41}, []int{41}, 41},
-		{"the single id after the list", []int{42}, []int{42, 41}, 41},
-		{"a negative single id", nil, nil, -1},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got := idsOf(tc.list, tc.one)
-			if !slices.Equal(got, tc.want) || (got == nil) != (tc.want == nil) {
-				t.Errorf("idsOf(%#v, %d) = %#v, want %#v", tc.list, tc.one, got, tc.want)
-			}
-		})
-	}
-}

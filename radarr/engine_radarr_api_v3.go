@@ -12,6 +12,7 @@ import (
 	"github.com/cplieger/arrapi/v4/internal/coverfile"
 	"github.com/cplieger/arrapi/v4/internal/joinedmedia"
 	"github.com/cplieger/arrapi/v4/internal/transport"
+	"github.com/cplieger/arrapi/v4/internal/wirenum"
 )
 
 // radarrAPIv3 reads Radarr over /api/v3. Its wire contract is Radarr's develop branch,
@@ -420,8 +421,8 @@ func (w *radarrQueueItem) item() QueueItem {
 		State:          arrenum.DownloadState(string(w.TrackedDownloadState)),
 		Messages:       msgs,
 		MovieID:        w.MovieID,
-		Size:           queueBytes(w.Size),
-		SizeLeft:       queueBytes(w.SizeLeft),
+		Size:           wirenum.Bytes(w.Size),
+		SizeLeft:       wirenum.Bytes(w.SizeLeft),
 	}
 }
 
@@ -432,7 +433,7 @@ func (w *radarrCommand) command() Command {
 		Ended:    w.Ended,
 		Name:     w.Name,
 		Message:  w.Message,
-		MovieIDs: idsOf(w.Body.MovieIDs, w.Body.MovieID),
+		MovieIDs: wirenum.IDs(w.Body.MovieIDs, w.Body.MovieID),
 		ID:       w.ID,
 		Status:   arrenum.CommandStatus(string(w.Status)),
 		NewMovie: w.Body.IsNewMovie,
