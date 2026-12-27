@@ -3,7 +3,7 @@ module github.com/cplieger/arrapi/v4
 go 1.27.5
 
 require (
-	github.com/cplieger/go/httpclient/v2 v2.0.0-dev.32
+	github.com/cplieger/go/httpclient/v2 v2.0.0-dev.34
 	github.com/cplieger/go/masked v1.1.0-dev.3
 	github.com/cplieger/go/textsafe v1.2.0-dev.3
 	github.com/dlclark/regexp2/v2 v2.17.0
@@ -11,7 +11,7 @@ require (
 )
 
 require (
-	github.com/cplieger/go/filesafe v1.3.0-dev.19 // indirect
+	github.com/cplieger/go/filesafe v1.3.0-dev.20 // indirect
 	github.com/cplieger/go/proxyrule v1.0.0-dev.1 // indirect
 	golang.org/x/net v0.65.0 // indirect
 )
