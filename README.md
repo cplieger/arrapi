@@ -10,7 +10,8 @@ It replaces the `net/http` calls, response types, version checks and retry loop 
 
 arrapi is built for Go tools that read, rescan and search a Sonarr or Radarr library.
 
-- It reads Sonarr 4 through `/api/v3`, Sonarr 5 through `/api/v5` and Radarr through `/api/v3`. A Sonarr 5 reachable only through `/api/v3` is refused, because it reports a series in another order as if it were aired order.
+- It supports Sonarr 4 and Radarr, both through `/api/v3`.
+- Support for Sonarr 5, through `/api/v5`, is experimental. Sonarr 5 has no stable release yet, so an update of Sonarr can change its API before arrapi follows. A Sonarr 5 reachable only through `/api/v3` is refused, because it reports a series in another order as if it were aired order.
 - Each client detects the API and returns one set of types for both Sonarr versions. `Info` reports which fields carry data.
 - Every data and command answer is checked against the detected server version before it is decoded, so an upgrade makes the client detect again.
 - Reads retry a 408, a 429, a 5xx other than 501, 505, 506, 508, 510 and 511, and transient network errors with jittered backoff. Commands are sent once.
