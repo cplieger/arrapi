@@ -139,7 +139,7 @@ func TestHistoryGrabFieldsOverTheWire(t *testing.T) {
 		{"id":4,"movieId":4,"eventType":"grabbed"},
 		{"id":5,"movieId":4,"eventType":"grabbed","data":{"releaseSource":"Unknown","message":null,"guid":null}},
 		{"id":6,"movieId":4,"eventType":"grabbed","data":{"releaseSource":"Search"}}]`))
-	got, err := c.HistorySince(t.Context(), time.Unix(0, 0))
+	got, err := c.HistorySince(t.Context(), time.Time{})
 	if err != nil {
 		t.Fatalf("HistorySince: %v", err)
 	}
@@ -167,7 +167,7 @@ func TestHistoryGrabFieldsOverTheWire(t *testing.T) {
 	}
 
 	f.on("GET /api/v3/history/since", ans(200, vRadarr, `[{"id":1,"eventType":"grabbed","data":{"guid":7}}]`))
-	_, err = c.HistorySince(t.Context(), time.Unix(0, 0))
+	_, err = c.HistorySince(t.Context(), time.Time{})
 	if _, ok := errors.AsType[*arrapi.DecodeError](err); !ok || !strings.Contains(err.Error(), "field data.guid") {
 		t.Errorf("HistorySince over a numeric data.guid = %v, want a *DecodeError naming field data.guid", err)
 	}

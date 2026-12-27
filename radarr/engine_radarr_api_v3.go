@@ -11,6 +11,7 @@ import (
 	"github.com/cplieger/arrapi/v4/internal/arrenum"
 	"github.com/cplieger/arrapi/v4/internal/coverfile"
 	"github.com/cplieger/arrapi/v4/internal/joinedmedia"
+	"github.com/cplieger/arrapi/v4/internal/sincedate"
 	"github.com/cplieger/arrapi/v4/internal/transport"
 	"github.com/cplieger/arrapi/v4/internal/wirenum"
 )
@@ -38,7 +39,7 @@ func (e radarrAPIv3) historySince(ctx context.Context, d *transport.Detection, s
 // historySincePath sends includeMovie=false, Radarr's default, so a changed default
 // cannot embed a movie in every record.
 func historySincePath(since time.Time) string {
-	return radarrPrefix + "/history/since?date=" + since.UTC().Format(time.RFC3339) + "&includeMovie=false"
+	return radarrPrefix + "/history/since?date=" + sincedate.Query(since) + "&includeMovie=false"
 }
 
 func (e radarrAPIv3) historyForMovie(ctx context.Context, d *transport.Detection, movieID int) ([]HistoryRecord, transport.Result) {
