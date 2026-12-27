@@ -194,9 +194,8 @@ func TestOnlyEpisodesWithFilesSendsItsFlag(t *testing.T) {
 // TestEpisodesWithFilesPersistent500IsStatus: Sonarr 5 before 5.0.0.2701 answers an
 // embedded-file episode read with a 500 while an episode names a file whose row is
 // gone (Sonarr#9162), written by its exception handler without X-Application-Version
-// (Sonarr#9161). docs/request-behavior.md "Retries": a cached read's header-less 5xx
-// moves once, then retries on that detection, for at most WithMaxAttempts sends
-// (default 3), and returns the 500.
+// (Sonarr#9161). docs/request-behavior.md "Retries": it is retried on the same
+// detection, for at most WithMaxAttempts sends (default 3), and returned.
 func TestEpisodesWithFilesPersistent500IsStatus(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const pre2701 = "5.0.0.2668"
@@ -214,8 +213,8 @@ func TestEpisodesWithFilesPersistent500IsStatus(t *testing.T) {
 		if n := count(f, episodes); n != 3 {
 			t.Errorf("sent %d episode reads, want 3", n)
 		}
-		if n := count(f, "GET /api"); n != 1 {
-			t.Errorf("made %d detections, want 1", n)
+		if n := count(f, "GET /api"); n != 0 {
+			t.Errorf("made %d detections, want none", n)
 		}
 		for _, uri := range f.requestURIs() {
 			if strings.HasPrefix(uri, episodes) && uri != episodes+"?seriesId=1&includeSubresources=episodeFile" {

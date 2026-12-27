@@ -103,7 +103,7 @@ func TestSessionAttributedErrorKeepsTheDetection(t *testing.T) {
 	}
 }
 
-func TestSessionHeaderlessErrorDetectsOnTheNextCall(t *testing.T) {
+func TestSessionHeaderlessErrorKeepsTheDetection(t *testing.T) {
 	for _, code := range []int{404, 400} {
 		t.Run(http.StatusText(code), func(t *testing.T) {
 			f := newFake()
@@ -119,7 +119,7 @@ func TestSessionHeaderlessErrorDetectsOnTheNextCall(t *testing.T) {
 			if err := s.Read(t.Context(), readSeries(&out)); err != nil {
 				t.Fatalf("next Read: %v", err)
 			}
-			wantRequests(t, f, "GET /api", "GET /api/v3/system/status", "GET "+series)
+			wantRequests(t, f, "GET "+series)
 		})
 	}
 }
@@ -142,7 +142,7 @@ func TestSessionFirstReadHeaderless503Then200(t *testing.T) {
 	if err := s.Read(t.Context(), readSeries(&out)); err != nil {
 		t.Fatalf("next Read: %v", err)
 	}
-	wantRequests(t, f, "GET /api", "GET /api/v3/system/status", "GET "+series)
+	wantRequests(t, f, "GET "+series)
 }
 
 func TestSessionHeaderlessSuccessIsNotSentAgain(t *testing.T) {
@@ -198,10 +198,10 @@ func TestSessionMutate(t *testing.T) {
 		}
 		wantRequests(t, f, "GET /api", "GET /api/v3/system/status", post)
 	})
-	t.Run("row 9 nothing is sent after a contradicting answer", func(t *testing.T) {
+	t.Run("nothing is sent after an answer of another version", func(t *testing.T) {
 		f := newFake()
 		serveSonarr4(f, v4)
-		f.on("GET /api/v3/tag", ans(500, "", ""))
+		f.on("GET /api/v3/tag", ans(500, "5.0.0.1", ""))
 		s := newSession(newClient(t, f, transport.Config{}))
 		err := s.Mutate(t.Context(), func(ctx context.Context, d *transport.Detection, e engine) transport.Result {
 			var out []any
@@ -215,18 +215,19 @@ func TestSessionMutate(t *testing.T) {
 	})
 }
 
-// TestCommandAnswerEndsCurrency: a command's 2xx that cannot be attributed is an
-// unknown outcome, and the next call detects before any data path.
-func TestCommandAnswerEndsCurrency(t *testing.T) {
+// A command's 2xx that cannot be attributed is an unknown outcome; only one that names
+// another version makes the next read detect first.
+func TestUnattributedCommandAnswer(t *testing.T) {
 	const post = "POST /api/v3/command"
 	unknown := map[string]struct {
 		post  step
+		next  string // the next read's first request
 		check func(t *testing.T, err error)
 	}{
-		"row 6 a header-less 2xx": {ans(201, "", "{}"), func(t *testing.T, err error) {
+		"a header-less 2xx": {ans(201, "", "{}"), "GET " + series, func(t *testing.T, err error) {
 			wantUnsupported(t, err, arrapi.ReasonNoVersionHeader)
 		}},
-		"row 11 a 2xx from another version": {ans(201, "5.0.0.1", "{}"), func(t *testing.T, err error) {
+		"a 2xx from another version": {ans(201, "5.0.0.1", "{}"), "GET /api", func(t *testing.T, err error) {
 			if e, ok := errors.AsType[*arrapi.ServerChangedError](err); !ok || e.To != "5.0.0.1" || e.Status != nil {
 				t.Errorf("error = %v, want a ServerChangedError to 5.0.0.1 without Status", err)
 			}
@@ -251,8 +252,8 @@ func TestCommandAnswerEndsCurrency(t *testing.T) {
 			if err := s.Read(t.Context(), readSeries(&out)); err != nil {
 				t.Fatalf("next Read: %v", err)
 			}
-			if got := f.requests(); got[0] != "GET /api" {
-				t.Errorf("next Read sent %q, want GET /api first", got)
+			if got := f.requests(); got[0] != tc.next {
+				t.Errorf("next Read sent %q, want %s first", got, tc.next)
 			}
 		})
 	}
@@ -307,8 +308,8 @@ func TestSessionCurrent(t *testing.T) {
 }
 
 // A pinned read's accept names the version of the detection it refuses,
-// whatever answer reached the client between the move and the check: a header-less
-// one, which leaves State.AppVersion "", or one from the pin's version again.
+// whatever reached the client between the move and the check: a success without a
+// version, or an answer from the pin's version again.
 func TestAdmitPinNamesTheRefusedDetection(t *testing.T) {
 	f := newFake()
 	serveSonarr4(f, v4)
@@ -324,7 +325,7 @@ func TestAdmitPinNamesTheRefusedDetection(t *testing.T) {
 		t.Errorf("admit(the pin's identity) = %v, want nil", err)
 	}
 	for name, since := range map[string]func(*testing.T){
-		"a header-less answer since": func(*testing.T) { c.MarkUnknown("/api/v3/tag", c.State().Epoch) },
+		"a success without a version since": func(*testing.T) { c.MarkUnknown("/api/v3/tag", c.State().Epoch) },
 		"an answer from the pinned version since": func(t *testing.T) {
 			serveSonarr4(f, v4)
 			if _, err := run(t, c, arrapi.AppSonarr); err != nil {

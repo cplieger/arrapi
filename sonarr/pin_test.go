@@ -113,7 +113,7 @@ func TestPinnedReadRetriesOnThePin(t *testing.T) {
 		wantFileFrom(t, got, "sonarr-4")
 		wantRequests(t, f, v4EpisodeFiles, v4EpisodeFiles)
 	})
-	t.Run("a header-less 503 re-detects the same version and continues", func(t *testing.T) {
+	t.Run("a header-less 503 retries on the pin with no detection", func(t *testing.T) {
 		f := newFake().sonarr4(v4)
 		c := newClient(t, f)
 		p := pin(t, c)
@@ -124,7 +124,7 @@ func TestPinnedReadRetriesOnThePin(t *testing.T) {
 			t.Fatalf("EpisodeFiles: %v", err)
 		}
 		wantFileFrom(t, got, "sonarr-4")
-		wantRequests(t, f, join([]string{v4EpisodeFiles}, detectV4, []string{v4EpisodeFiles})...)
+		wantRequests(t, f, v4EpisodeFiles, v4EpisodeFiles)
 	})
 }
 
@@ -237,9 +237,8 @@ func TestPinnedReadsAcrossAnABASwapReturnNothingFromB(t *testing.T) {
 	}
 }
 
-// An answer without X-Application-Version to another call ends the pin's epoch; the
-// next pinned read re-detects once and continues on the same version, so a deleted
-// series' header-less 404 never ends the pass.
+// An answer without X-Application-Version to another call, such as a deleted series'
+// header-less 404, costs a pinned read nothing.
 func TestPinSurvivesAHeaderlessAnswerToAnotherCall(t *testing.T) {
 	f := newFake().sonarr4(v4)
 	c := newClient(t, f)
@@ -254,7 +253,7 @@ func TestPinSurvivesAHeaderlessAnswerToAnotherCall(t *testing.T) {
 		t.Fatalf("Series after another call's header-less 404: %v", err)
 	}
 	wantTitle(t, got, "Sonarr Four Show")
-	wantRequests(t, f, join([]string{"GET /api/v3/tag"}, detectV4, []string{v4Series})...)
+	wantRequests(t, f, "GET /api/v3/tag", v4Series)
 }
 
 // A Sonarr 5 reached only over /api/v3 is refused, never pinned.
@@ -270,4 +269,20 @@ func TestPinRefusesSonarr5OverAPIv3(t *testing.T) {
 		t.Errorf("Pin = %+v, want nil", p)
 	}
 	wantUnsupported(t, err, arrapi.ReasonV5Unreachable)
+}
+
+// A Sonarr 5 that starts up answers everything with a 503 and its version: every pinned
+// read names the change, not only the first.
+func TestPinnedReadsNameTheChangeWhileTheNewServerStarts(t *testing.T) {
+	f := newFake().sonarr4(v4)
+	c := newClient(t, f)
+	p := pin(t, c)
+	f.sonarr5(v5)
+	for _, route := range []string{"GET /api", "GET /api/v5/system/status", v4Series} {
+		f.on(route, ans(503, v5, ""))
+	}
+	for range 3 {
+		_, err := p.Series(t.Context())
+		wantChangedTo(t, err, v5)
+	}
 }

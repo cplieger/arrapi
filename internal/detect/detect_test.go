@@ -283,8 +283,8 @@ func TestDetectStatus404Variants(t *testing.T) {
 			api: ans(200, vR, apiBody("v6", "v3")), status: "GET /api/v6/system/status", answer: ans(404, "", "blocked"), wantPath: masked,
 		},
 		{
-			name: "Sonarr with the API root hidden by a 404 of its version, then a v5 404 without the header", app: arrapi.AppSonarr,
-			api: ans(404, v5, ""), status: "GET /api/v5/system/status", answer: ans(404, "", "blocked"), wantPath: pathV5Status, wantFrom: v5, wantTo: "", wantChanged: true,
+			name: "Sonarr with the API root hidden by a 404 of its version, then a v5 and a v3 404 without the header", app: arrapi.AppSonarr,
+			api: ans(404, v5, ""), hiddenRootAndV5: true, status: "GET /api/v3/system/status", answer: ans(404, "", "blocked"), wantPath: pathV3Status,
 		},
 		{
 			name: "Sonarr announcing v4, a 404 without the header", app: arrapi.AppSonarr,
@@ -561,9 +561,6 @@ func TestDetectOtherGenerationPathCarriesNoToken(t *testing.T) {
 			if path != shownOtherStatus {
 				t.Errorf("the error's Path = %q, want %q", path, shownOtherStatus)
 			}
-			if p := c.State().Path; p != shownOtherStatus {
-				t.Errorf("State().Path = %q, want %q", p, shownOtherStatus)
-			}
 		})
 	}
 }
@@ -807,12 +804,13 @@ func TestDetectAnchorCheck(t *testing.T) {
 		c := newClient(t, f, transport.Config{})
 		other := installed(t, c, f, arrapi.AppSonarr)
 		f.on("GET /api/v3/system/status", then(func() {
-			f.on("GET /api/v3/tag", ans(500, "", "boom"))
+			f.on("GET /api/v3/tag", ans(500, "5.0.0.1", "boom"))
 			var out []any
 			c.GetJSON(t.Context(), other, "/api/v3/tag", transport.MaxListBytes, &out)
 		}, ans(200, v4, statusBody("Sonarr", v4))))
 		_, err := run(t, c, arrapi.AppSonarr)
 		e, ok := errors.AsType[*arrapi.ServerChangedError](err)
+		// The status answer names the run's version again, so To names none.
 		if !ok || e.From != v4 || e.To != "" {
 			t.Fatalf("error = %v, want ServerChangedError from %s with To \"\"", err, v4)
 		}
@@ -825,14 +823,14 @@ func TestDetectAnchorCheck(t *testing.T) {
 		serveSonarr4(f, v4)
 		c := newClient(t, f, transport.Config{})
 		other := installed(t, c, f, arrapi.AppSonarr)
-		f.on("GET /api/v3/tag", ans(500, "", ""))
+		f.on("GET /api/v3/tag", ans(500, "5.0.0.1", ""))
 		f.beforeDecode("GET /api", func() {
 			var out []any
 			c.GetJSON(t.Context(), other, "/api/v3/tag", transport.MaxListBytes, &out)
 		})
 		_, err := run(t, c, arrapi.AppSonarr)
-		if e, ok := errors.AsType[*arrapi.ServerChangedError](err); !ok || e.From != v4 || e.To != "" {
-			t.Fatalf("error = %v, want ServerChangedError from %s with To \"\"", err, v4)
+		if e, ok := errors.AsType[*arrapi.ServerChangedError](err); !ok || e.From != v4 || e.To != "5.0.0.1" {
+			t.Fatalf("error = %v, want ServerChangedError from %s to 5.0.0.1", err, v4)
 		}
 		wantRequests(t, f, "GET /api", "GET /api/v3/tag")
 	})
@@ -972,7 +970,7 @@ func TestDetectServerTextNeverCarriesTheKey(t *testing.T) {
 	}
 }
 
-func TestFailedDetectionAfterAnswerMarksUnknown(t *testing.T) {
+func TestAFailedDetectionKeepsWhatIsKnown(t *testing.T) {
 	timeout := func(w http.ResponseWriter, r *http.Request) error {
 		<-r.Context().Done()
 		return r.Context().Err()
@@ -980,13 +978,13 @@ func TestFailedDetectionAfterAnswerMarksUnknown(t *testing.T) {
 	arms := []struct {
 		serve func(f *fakeServer)
 		name  string
-		to    string // the version the run's own answer stored, which the refusal names
+		to    string // another version the run's answers named; "" when none did
 	}{
-		{name: "A' Sonarr v5 (API v5) announced, its v5 status blocked", serve: func(f *fakeServer) {
+		{name: "A' Sonarr v5 (API v5) announced, its v5 status blocked", to: v5, serve: func(f *fakeServer) {
 			serveSonarr5(f, v5)
 			f.on("GET /api/v5/system/status", ans(404, "", ""))
 		}},
-		{name: "F Sonarr v5 (API v5) over the fallback v3", serve: func(f *fakeServer) {
+		{name: "F Sonarr v5 (API v5) over the fallback v3", to: "5.0.0.1", serve: func(f *fakeServer) {
 			serveSonarr5(f, "5.0.0.1")
 			f.on("GET /api", ans(404, "", ""))
 			f.on("GET /api/v5/system/status", ans(404, "", ""))
@@ -1003,12 +1001,12 @@ func TestFailedDetectionAfterAnswerMarksUnknown(t *testing.T) {
 			serveSonarr4(f, v4)
 			f.on("GET /api/v3/system/status", ans(404, v4, ""))
 		}},
-		{name: "I Radarr", serve: func(f *fakeServer) { serveRadarr(f, "4.6.4.8481") }},
+		{name: "I Radarr", to: "4.6.4.8481", serve: func(f *fakeServer) { serveRadarr(f, "4.6.4.8481") }},
 		{name: "I' not the API", serve: func(f *fakeServer) {
 			serveSonarr4(f, v4)
 			f.on("GET /api/v3/system/status", ans(200, v4, "<html>"))
 		}},
-		{name: "J at another version", serve: func(f *fakeServer) {
+		{name: "J at another version", to: "6.0.0.1", serve: func(f *fakeServer) {
 			f.on("GET /api", ans(200, "6.0.0.1", apiBodyNoDeprecated("v6")))
 			f.on("GET /api/v6/system/status", ans(200, "6.0.0.1", statusBody("Sonarr", "6.0.0.1")))
 		}},
@@ -1048,9 +1046,6 @@ func TestFailedDetectionAfterAnswerMarksUnknown(t *testing.T) {
 					if err == nil {
 						t.Fatal("detection succeeded")
 					}
-					if c.Current() != nil {
-						t.Fatal("a usable detection is left after a failed detection that received an answer")
-					}
 					for _, r := range f.requests() {
 						if strings.HasPrefix(r, "POST ") {
 							t.Errorf("a command was sent after a failed detection: %q", r)
@@ -1058,21 +1053,25 @@ func TestFailedDetectionAfterAnswerMarksUnknown(t *testing.T) {
 					}
 					var out []any
 					res := c.GetJSON(t.Context(), old, series, transport.MaxListBytes, &out)
-					sce, ok := errors.AsType[*arrapi.ServerChangedError](res.Err)
-					if res.Verdict != transport.VerdictRefused || !ok {
-						t.Fatalf("a read on the old detection = (%v, %v), want refused", res.Verdict, res.Err)
-					}
-					if sce.To != arm.to || arm.to == "" && !strings.Contains(sce.Error(), base+": its version is no longer confirmed") ||
-						strings.Contains(sce.Error(), "/api") {
-						t.Errorf("refusal = %+v (%q), want To %q naming the origin and no path", sce, sce.Error(), arm.to)
+					first := "GET " + series
+					if arm.to == "" {
+						if c.Current() != old || !res.Sent {
+							t.Errorf("Current %p, a read on it sent %v; want the detection %p kept and used", c.Current(), res.Sent, old)
+						}
+					} else {
+						first = "GET /api"
+						sce, ok := errors.AsType[*arrapi.ServerChangedError](res.Err)
+						if c.Current() != nil || res.Verdict != transport.VerdictRefused || !ok || sce.To != arm.to || strings.Contains(sce.Error(), "/api") {
+							t.Errorf("Current %p, a read on the old detection = (%v, %v); want none and a refusal with To %q and no path", c.Current(), res.Verdict, res.Err, arm.to)
+						}
 					}
 					serveSonarr4(f, v4)
 					f.clearLog()
 					if err := s.Read(t.Context(), readSeries(&out)); err != nil {
 						t.Fatalf("next Read: %v", err)
 					}
-					if got := f.requests(); len(got) == 0 || got[0] != "GET /api" {
-						t.Errorf("next Read sent %q, want GET /api first", got)
+					if got := f.requests(); len(got) == 0 || got[0] != first {
+						t.Errorf("next Read sent %q, want %s first", got, first)
 					}
 				})
 			})
@@ -1180,9 +1179,8 @@ func TestObsoleteRunLeavesANewerInstallation(t *testing.T) {
 				case moved && (c.Current() != d || c.State().Epoch != d.Epoch || through != from):
 					t.Errorf("Current %p, State %+v, old outcome through %d; want the newer %p at epoch %d, through %d",
 						c.Current(), c.State(), through, d, d.Epoch, from)
-				case !moved && (c.State().Epoch != from+1 || through != from+1):
-					t.Errorf("State %+v, old outcome through %d; want the run's mark at epoch %d and the outcome through it",
-						c.State(), through, from+1)
+				case !moved && (c.State().Epoch != from || through != from):
+					t.Errorf("State %+v, old outcome through %d; want both at epoch %d", c.State(), through, from)
 				}
 			})
 		})
@@ -1192,8 +1190,7 @@ func TestObsoleteRunLeavesANewerInstallation(t *testing.T) {
 // TestUnanchoredRunPendingWindow holds a rescan's detection across header-less /api
 // answers: reads on the cached Sonarr 4 detection still leave in that window, are
 // answered by Sonarr 5 and never decoded, none leaves once the run identified the
-// server or failed, and the run's own probes stop once another answer contradicts
-// its anchor.
+// server, and the run's own probes stop once another answer contradicts its anchor.
 func TestUnanchoredRunPendingWindow(t *testing.T) {
 	stale := func(t *testing.T, c *transport.Client, d *transport.Detection) transport.Result {
 		t.Helper()
@@ -1233,7 +1230,7 @@ func TestUnanchoredRunPendingWindow(t *testing.T) {
 		}
 		wantRequests(t, f, "GET /api", "GET /api", "GET "+series, "GET /api", "GET /api/v5/system/status", "POST /api/v5/command")
 	})
-	t.Run("the run fails on header-less answers alone", func(t *testing.T) {
+	t.Run("a run that fails on header-less answers leaves the detection", func(t *testing.T) {
 		f := newFake()
 		serveSonarr4(f, v4)
 		c := newClient(t, f, transport.Config{})
@@ -1243,10 +1240,11 @@ func TestUnanchoredRunPendingWindow(t *testing.T) {
 		f.on("GET "+series, ans(200, v4, "[]"))
 		err := s.Mutate(t.Context(), rescan)
 		wantStatus(t, err, 503)
-		if res := stale(t, c, d); res.Verdict != transport.VerdictRefused || res.Sent {
-			t.Errorf("read after the failed run = (%v, sent %v), want refused unsent", res.Verdict, res.Sent)
+		var out []any
+		if res := c.GetJSON(t.Context(), d, series, transport.MaxListBytes, &out); res.Verdict != transport.VerdictAccept {
+			t.Errorf("read after the failed run = (%v, %v), want it accepted", res.Verdict, res.Err)
 		}
-		wantRequests(t, f, "GET /api", "GET /api", "GET /api")
+		wantRequests(t, f, "GET /api", "GET /api", "GET /api", "GET "+series)
 	})
 	t.Run("an answer after the run anchored refuses its redirect hop", func(t *testing.T) {
 		f := newFake()
@@ -1269,7 +1267,7 @@ func TestUnanchoredRunPendingWindow(t *testing.T) {
 		s := newSession(c)
 		d := installed(t, c, f, arrapi.AppSonarr)
 		serveSonarr5(f, v5)
-		f.on("GET "+series, then(func() { close(atSeries) }, held(hold, ans(404, "", ""))))
+		f.on("GET "+series, then(func() { close(atSeries) }, held(hold, ans(404, "5.0.0.9", ""))))
 		f.on("GET /api", func(w http.ResponseWriter, _ *http.Request) error {
 			w.Header().Set("X-Application-Version", v5)
 			w.Header().Set("Location", "/api/")
@@ -1286,8 +1284,8 @@ func TestUnanchoredRunPendingWindow(t *testing.T) {
 		if _, ok := errors.AsType[*arrapi.ServerChangedError](err); !ok {
 			t.Errorf("Mutate = %v, want *arrapi.ServerChangedError", err)
 		}
-		if staleRes.Verdict != transport.VerdictUnidentified {
-			t.Errorf("the stale read's header-less 404 = (%v, %v), want VerdictUnidentified", staleRes.Verdict, staleRes.Err)
+		if staleRes.Verdict != transport.VerdictChanged {
+			t.Errorf("the stale read's 404 of a third version = (%v, %v), want VerdictChanged", staleRes.Verdict, staleRes.Err)
 		}
 		wantRequests(t, f, "GET "+series, "GET /api")
 	})

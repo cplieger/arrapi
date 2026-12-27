@@ -557,10 +557,10 @@ func TestSonarrV5APIv5FixtureMissingParentIsStatus(t *testing.T) {
 	}
 }
 
-// TestSonarrV5APIv5HeaderlessMissingParentDetectsNext: a Sonarr 5 before 5.0.0.2701
-// wrote the same 404 without X-Application-Version (Sonarr#9161), which names no
-// server, so the call gets the 404 and the next call detects first.
-func TestSonarrV5APIv5HeaderlessMissingParentDetectsNext(t *testing.T) {
+// TestSonarrV5APIv5HeaderlessMissingParent: a Sonarr 5 before 5.0.0.2701 wrote the same
+// 404 without X-Application-Version (Sonarr#9161), which names no server, so it is not
+// attributed, and the next call goes on with the same detection.
+func TestSonarrV5APIv5HeaderlessMissingParent(t *testing.T) {
 	f := newFake().sonarr5(v5)
 	c := newClient(t, f)
 	cached(t, c, f)
@@ -573,5 +573,5 @@ func TestSonarrV5APIv5HeaderlessMissingParentDetectsNext(t *testing.T) {
 	if _, err := c.Tags(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	wantRequests(t, f, join([]string{"GET /api/v5/episodefile"}, detectV5, []string{"GET /api/v5/tag"})...)
+	wantRequests(t, f, "GET /api/v5/episodefile", "GET /api/v5/tag")
 }

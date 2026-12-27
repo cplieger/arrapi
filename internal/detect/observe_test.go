@@ -114,12 +114,12 @@ func TestObserverPairsEveryCall(t *testing.T) {
 			results: []transport.Result{rHeadered(502, transport.NextRetry), rOK()}, wantNumbers: []int{1, 2},
 		},
 		{
-			name: "a self-marked retry after a run", ran: true, attempts: 3,
-			results: []transport.Result{rHeaderless(2), rOK()}, wantNumbers: []int{1, 2},
+			name: "a header-less answer retried", attempts: 3,
+			results: []transport.Result{rHeaderless(), rOK()}, wantNumbers: []int{1, 2},
 		},
 		{
 			name: "a move that runs a detection", attempts: 3,
-			results: []transport.Result{rHeaderless(2), rOK()}, wantNumbers: []int{1, 2},
+			results: []transport.Result{rChanged(), rOK()}, wantNumbers: []int{1, 2},
 		},
 		{
 			name: "a move that reuses an installed detection", attempts: 3, installed: []*transport.Detection{inst},
@@ -131,7 +131,7 @@ func TestObserverPairsEveryCall(t *testing.T) {
 		},
 		{
 			name: "a move whose run fails", attempts: 3, runErr: runErr,
-			results: []transport.Result{rHeaderless(2)}, wantNumbers: []int{1},
+			results: []transport.Result{rChanged()}, wantNumbers: []int{1},
 		},
 		{
 			name: "a move a pinned read refuses", attempts: 3, installed: []*transport.Detection{inst},
@@ -140,7 +140,7 @@ func TestObserverPairsEveryCall(t *testing.T) {
 		},
 		{
 			name: "the budget exhausted on a move", attempts: 2,
-			results: []transport.Result{rHeaderless(2), rHeaderless(5)}, wantNumbers: []int{1, 2},
+			results: []transport.Result{rChanged(), rChanged()}, wantNumbers: []int{1, 2},
 		},
 	}
 	for _, tc := range tests {
@@ -288,24 +288,6 @@ func TestObserverWaits(t *testing.T) {
 			}
 			if !errors.Is(err, context.DeadlineExceeded) || w.outcomes[0].Err != err || w.outcomes[0].Attempts != 1 {
 				t.Errorf("call err = %v, outcome = %+v; want the context's error after one attempt", err, w.outcomes[0])
-			}
-		})
-	})
-	t.Run("zero on the last attempt when a failed detection followed its wait", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			runErr := errors.New("detection failed")
-			s := &script{results: []transport.Result{rHeaderless(2)}, start: time.Now()}
-			m := &scriptedMover{fromRun: fromRun, runErr: runErr, start: s.start}
-			start := time.Now()
-			w, err := watched(t.Context(), watchBudget(3), own, false, s, m.mover())
-			if !errors.Is(err, runErr) {
-				t.Fatalf("call err = %v, want the detection run's error", err)
-			}
-			if time.Since(start) == 0 {
-				t.Error("the call slept no time, want the wait it took before the move")
-			}
-			if got := w.waits(); !slices.Equal(got, []time.Duration{0}) {
-				t.Errorf("waits = %v, want [0]: no attempt followed that wait", got)
 			}
 		})
 	})

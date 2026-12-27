@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -44,6 +45,7 @@ func TestRescanDetectionProbeFollowsTheStatusRule(t *testing.T) {
 var failedDetections = map[string]struct {
 	serve func(*fake)
 	check func(*testing.T, error)
+	stays bool // no answer names another version
 }{
 	"arm F: a Sonarr v5 (API v5) reached only over the fallback v3": {
 		serve: func(f *fake) {
@@ -63,6 +65,7 @@ var failedDetections = map[string]struct {
 		check: func(t *testing.T, err error) { wantChanged(t, err) },
 	},
 	"arm J at the installed version": {
+		stays: true,
 		serve: func(f *fake) {
 			f.sonarr4(v4)
 			f.on("GET /api", ans(200, v4, apiBody("v6")))
@@ -71,6 +74,7 @@ var failedDetections = map[string]struct {
 		check: func(t *testing.T, err error) { wantUnsupported(t, err, arrapi.ReasonUnknownGeneration) },
 	},
 	"arm V: a status answer without the header": {
+		stays: true,
 		serve: func(f *fake) {
 			f.sonarr4(v4)
 			f.on("GET /api/v3/system/status", ans(200, "", statusBody("Sonarr", v4)))
@@ -79,7 +83,7 @@ var failedDetections = map[string]struct {
 	},
 }
 
-func TestFailedDetectionAfterAnswerMarksUnknown(t *testing.T) {
+func TestAFailedDetectionKeepsWhatIsKnown(t *testing.T) {
 	calls := map[string]func(context.Context, *Client) error{
 		"Info": func(ctx context.Context, c *Client) error { _, err := c.Info(ctx); return err },
 	}
@@ -97,13 +101,14 @@ func TestFailedDetectionAfterAnswerMarksUnknown(t *testing.T) {
 				f.clearLog()
 				_, _ = c.Series(t.Context())
 				got := f.requests()
-				if len(got) == 0 || got[0] != "GET /api" {
-					t.Errorf("the next Series sent %q, want a detection first", got)
-				}
-				for _, r := range got {
-					if r == v4Series || strings.HasPrefix(r, "POST ") {
-						t.Errorf("a request went out on the failed server: %q", got)
+				if arm.stays {
+					if !slices.Equal(got, []string{v4Series}) {
+						t.Errorf("the next Series sent %q, want it on the detection it had", got)
 					}
+					return
+				}
+				if len(got) == 0 || got[0] != "GET /api" || slices.Contains(got, v4Series) {
+					t.Errorf("the next Series sent %q, want a detection and nothing on the failed server", got)
 				}
 			})
 		}
@@ -155,9 +160,9 @@ func TestMutateNotSentAfterContradiction(t *testing.T) {
 			t.Errorf("sent %d commands after the contradiction", n)
 		}
 	}
-	t.Run("a stale read's header-less 404 before the end check", func(t *testing.T) {
+	t.Run("a stale read's 404 of another version before the end check", func(t *testing.T) {
 		f := newFake().sonarr4(v4)
-		c := newClient(t, f)
+		c := newClient(t, f, WithMaxAttempts(1))
 		cached(t, c, f)
 		hold, release := releaser(t)
 		atStatus := make(chan struct{})
@@ -165,19 +170,19 @@ func TestMutateNotSentAfterContradiction(t *testing.T) {
 		done := make(chan error, 1)
 		go func() { done <- c.RescanSeries(t.Context(), 1) }()
 		<-atStatus
-		f.on(v4Series, ans(404, "", ""))
+		f.on(v4Series, ans(404, v5, ""))
 		_, err := c.Series(t.Context())
-		wantStatus(t, err, 404)
+		wantChanged(t, err)
 		release()
 		wantChanged(t, <-done)
 		noCommand(t, f)
 	})
-	t.Run("a stale read's header-less 404 after the end check, before the POST", func(t *testing.T) {
+	t.Run("a stale read's 404 of another version after the end check, before the POST", func(t *testing.T) {
 		f := newFake().sonarr4(v4)
 		h := &onDetected{}
-		c := newClient(t, f, WithLogger(slog.New(h)))
+		c := newClient(t, f, WithMaxAttempts(1), WithLogger(slog.New(h)))
 		cached(t, c, f)
-		f.on(v4Series, ans(404, "", ""))
+		f.on(v4Series, ans(404, v5, ""))
 		h.fn = func() {
 			if _, err := c.Series(t.Context()); err == nil {
 				t.Error("the stale read succeeded")
@@ -188,38 +193,6 @@ func TestMutateNotSentAfterContradiction(t *testing.T) {
 		noCommand(t, f)
 		wantRequests(t, f, join(detectV4, []string{v4Series})...)
 	})
-	for name, answer := range map[string]step{
-		"header-less":         ans(404, "", ""),
-		"carrying 5.0.0.2635": ans(404, v5, ""),
-	} {
-		t.Run("a header-less 404 from Sonarr v4 (API v3), the rescan's anchor, then Sonarr v5 (API v5) "+name, func(t *testing.T) {
-			f := newFake().sonarr4(v4)
-			c := newClient(t, f, WithMaxAttempts(1))
-			cached(t, c, f)
-			holdB, releaseB := releaser(t)
-			atB := make(chan struct{})
-			f.on("GET /api/v3/tag", then(func() { close(atB) }, held(holdB, answer)))
-			doneB := make(chan error, 1)
-			go func() { _, err := c.Tags(t.Context()); doneB <- err }()
-			<-atB
-			f.on(v4Series, ans(404, "", ""))
-			_, err := c.Series(t.Context())
-			wantStatus(t, err, 404)
-			holdS, releaseS := releaser(t)
-			atStatus := make(chan struct{})
-			f.on("GET /api/v3/system/status", then(func() { close(atStatus) }, held(holdS, ans(200, v4, statusBody("Sonarr", v4)))))
-			done := make(chan error, 1)
-			go func() { done <- c.RescanSeries(t.Context(), 1) }()
-			<-atStatus
-			releaseB()
-			if err := <-doneB; err == nil {
-				t.Error("the stale Tags read succeeded")
-			}
-			releaseS()
-			wantChanged(t, <-done)
-			noCommand(t, f)
-		})
-	}
 	t.Run("two runs, the lazy leader answered by Sonarr v5 (API v5)", func(t *testing.T) {
 		f := newFake().sonarr4(v4)
 		c := newClient(t, f)
@@ -279,7 +252,7 @@ func TestUnanchoredRunPendingWindow(t *testing.T) {
 			)...)
 		})
 	})
-	t.Run("the run fails on header-less answers alone", func(t *testing.T) {
+	t.Run("a run that fails on header-less answers leaves the detection", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			f := newFake().sonarr4(v4)
 			c := newClient(t, f)
@@ -289,7 +262,7 @@ func TestUnanchoredRunPendingWindow(t *testing.T) {
 			if _, err := c.Series(t.Context()); err != nil {
 				t.Fatalf("Series after the failed run: %v", err)
 			}
-			wantRequests(t, f, join([]string{"GET /api", "GET /api", "GET /api"}, detectV4, []string{v4Series})...)
+			wantRequests(t, f, "GET /api", "GET /api", "GET /api", v4Series)
 		})
 	})
 	t.Run("an answer after the run anchored refuses its redirect hop", func(t *testing.T) {
@@ -308,16 +281,16 @@ func TestUnanchoredRunPendingWindow(t *testing.T) {
 			once()
 			return nil
 		}
-		c := newClient(t, f, WithHTTPClient(&http.Client{Transport: f, CheckRedirect: hook}))
+		c := newClient(t, f, WithMaxAttempts(1), WithHTTPClient(&http.Client{Transport: f, CheckRedirect: hook}))
 		cached(t, c, f)
 		f.sonarr5(v5)
-		f.on(v4Series, then(func() { close(atSeries) }, held(hold, ans(404, "", ""))))
+		f.on(v4Series, then(func() { close(atSeries) }, held(hold, ans(404, "5.0.0.9999", ""))))
 		f.on("GET /api", redirect(v5, "/api/"))
 		f.on("GET /api/", ans(200, v5, apiBody("v5", "v3")))
 		go func() { _, err := c.Series(t.Context()); seriesDone <- err }()
 		<-atSeries
 		wantChanged(t, c.RescanSeries(t.Context(), 1))
-		wantStatus(t, seriesErr, 404)
+		wantChanged(t, seriesErr)
 		wantRequests(t, f, v4Series, "GET /api")
 	})
 }

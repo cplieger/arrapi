@@ -10,10 +10,6 @@ import (
 
 // Pin runs a fresh detection, each request under WithMaxAttempts and WithBaseDelay and
 // bounded only by ctx, and returns a reader bound to the server version it found.
-// Cost: after an answer without X-Application-Version to any call of c (on Sonarr 4 and
-// Sonarr 5 before 5.0.0.2701, every error answer Sonarr's exception handler writes, such
-// as a list read naming a missing series), each later Pinned read first re-detects or
-// reuses a detection, within its own budget, and continues only on the pinned version.
 // Any version change, a minor upgrade included, fails every Pinned read until an answer
 // from the pinned version reaches c again.
 func (c *Client) Pin(ctx context.Context) (*Pinned, error) {

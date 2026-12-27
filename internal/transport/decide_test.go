@@ -67,21 +67,21 @@ func TestDecideTable(t *testing.T) {
 		{"row 3 unanchored probe 503 retried", unanchored, transport.CallProbe, answer(503, v4), transport.VerdictStatus, transport.NextRetry},
 		{"row 3 mutation 503 not retried", sonarr4, transport.CallMutation, answer(503, v4), transport.VerdictStatus, transport.NextDone},
 		{"row 3 mutation 302 is a failure", sonarr4, transport.CallMutation, answer(302, v4), transport.VerdictStatus, transport.NextDone},
-		{"row 4 read header-less 502 goes fresh", sonarr4, transport.CallRead, answer(502, ""), transport.VerdictUnidentified, transport.NextFresh},
-		{"row 4 read header-less 429 goes fresh", sonarr4, transport.CallRead, answer(429, ""), transport.VerdictUnidentified, transport.NextFresh},
-		{"row 4 read header-less 408 goes fresh", sonarr4, transport.CallRead, answer(408, ""), transport.VerdictUnidentified, transport.NextFresh},
-		{"row 4 by-id header-less 408 goes fresh", sonarr4, transport.CallReadByID, answer(408, ""), transport.VerdictUnidentified, transport.NextFresh},
+		{"row 4 read header-less 502 is retried", sonarr4, transport.CallRead, answer(502, ""), transport.VerdictUnidentified, transport.NextRetry},
+		{"row 4 read header-less 429 is retried", sonarr4, transport.CallRead, answer(429, ""), transport.VerdictUnidentified, transport.NextRetry},
+		{"row 4 read header-less 408 is retried", sonarr4, transport.CallRead, answer(408, ""), transport.VerdictUnidentified, transport.NextRetry},
+		{"row 4 by-id header-less 408 is retried", sonarr4, transport.CallReadByID, answer(408, ""), transport.VerdictUnidentified, transport.NextRetry},
 		{"row 4 read header-less 501 is done", sonarr4, transport.CallRead, answer(501, ""), transport.VerdictUnidentified, transport.NextDone},
 		{"row 4 read header-less 505 is done", sonarr4, transport.CallRead, answer(505, ""), transport.VerdictUnidentified, transport.NextDone},
 		{"row 4 by-id header-less 501 is done", sonarr4, transport.CallReadByID, answer(501, ""), transport.VerdictUnidentified, transport.NextDone},
 		{"row 4 by-id header-less 505 is done", sonarr4, transport.CallReadByID, answer(505, ""), transport.VerdictUnidentified, transport.NextDone},
-		{"row 4 unanchored probe header-less 408 retried", unanchored, transport.CallProbe, answer(408, ""), transport.VerdictStatus, transport.NextRetry},
-		{"row 4 unanchored probe header-less 501 done", unanchored, transport.CallProbe, answer(501, ""), transport.VerdictStatus, transport.NextDone},
+		{"row 4 unanchored probe header-less 408 retried", unanchored, transport.CallProbe, answer(408, ""), transport.VerdictUnidentified, transport.NextRetry},
+		{"row 4 unanchored probe header-less 501 done", unanchored, transport.CallProbe, answer(501, ""), transport.VerdictUnidentified, transport.NextDone},
 		{"row 4 read header-less 404 is done", sonarr4, transport.CallRead, answer(404, ""), transport.VerdictUnidentified, transport.NextDone},
 		{"row 4 by-id header-less 404 is never absent", sonarr4, transport.CallReadByID, answer(404, ""), transport.VerdictUnidentified, transport.NextDone},
-		{"row 4 unanchored probe header-less 502 retried", unanchored, transport.CallProbe, answer(502, ""), transport.VerdictStatus, transport.NextRetry},
-		{"row 4 unanchored probe header-less 404 done", unanchored, transport.CallProbe, answer(404, ""), transport.VerdictStatus, transport.NextDone},
-		{"row 4 anchored probe header-less 502 done", sonarr4, transport.CallProbe, answer(502, ""), transport.VerdictUnidentified, transport.NextDone},
+		{"row 4 unanchored probe header-less 502 retried", unanchored, transport.CallProbe, answer(502, ""), transport.VerdictUnidentified, transport.NextRetry},
+		{"row 4 unanchored probe header-less 404 done", unanchored, transport.CallProbe, answer(404, ""), transport.VerdictUnidentified, transport.NextDone},
+		{"row 4 anchored probe header-less 502 retried", sonarr4, transport.CallProbe, answer(502, ""), transport.VerdictUnidentified, transport.NextRetry},
 		{"row 4 mutation header-less 502 done", sonarr4, transport.CallMutation, answer(502, ""), transport.VerdictUnidentified, transport.NextDone},
 		{"row 5 read header-less 200", sonarr4, transport.CallRead, answer(200, ""), transport.VerdictNoHeader, transport.NextDone},
 		{"row 5 by-id header-less 200", sonarr4, transport.CallReadByID, answer(200, ""), transport.VerdictNoHeader, transport.NextDone},
@@ -111,8 +111,8 @@ func TestDecideTable(t *testing.T) {
 		{"search 503 from another version", sonarr4, transport.CallSearch, answer(503, v5), transport.VerdictChanged, transport.NextDone},
 		{"search not sent", sonarr4, transport.CallSearch, transport.End{Kind: transport.EndNotSent}, transport.VerdictRefused, transport.NextDone},
 	}
-	transportEnd := func(transient, hop bool) transport.End {
-		return transport.End{Kind: transport.EndTransport, Transient: transient, HopFailed: hop}
+	transportEnd := func(transient bool) transport.End {
+		return transport.End{Kind: transport.EndTransport, Transient: transient}
 	}
 	for _, call := range []struct {
 		name string
@@ -131,17 +131,10 @@ func TestDecideTable(t *testing.T) {
 			retry = transport.NextDone
 		}
 		rows = append(rows,
-			row{"row 13 " + call.name + " transient", call.sent, call.call, transportEnd(true, false), transport.VerdictTransport, retry},
-			row{"row 13 " + call.name + " not transient", call.sent, call.call, transportEnd(false, false), transport.VerdictTransport, transport.NextDone},
+			row{"row 13 " + call.name + " transient", call.sent, call.call, transportEnd(true), transport.VerdictTransport, retry},
+			row{"row 13 " + call.name + " not transient", call.sent, call.call, transportEnd(false), transport.VerdictTransport, transport.NextDone},
 		)
 	}
-	rows = append(rows,
-		row{"row 14 read transient goes fresh", sonarr4, transport.CallRead, transportEnd(true, true), transport.VerdictTransport, transport.NextFresh},
-		row{"row 14 by-id transient goes fresh", sonarr4, transport.CallReadByID, transportEnd(true, true), transport.VerdictTransport, transport.NextFresh},
-		row{"row 14 read not transient done", sonarr4, transport.CallRead, transportEnd(false, true), transport.VerdictTransport, transport.NextDone},
-		row{"row 14 anchored probe done", sonarr4, transport.CallProbe, transportEnd(true, true), transport.VerdictTransport, transport.NextDone},
-		row{"row 14 search done", sonarr4, transport.CallSearch, transportEnd(true, true), transport.VerdictTransport, transport.NextDone},
-	)
 	for _, tc := range rows {
 		t.Run(tc.name, func(t *testing.T) {
 			verdict, next := transport.Decide(tc.sent, tc.call, tc.end)

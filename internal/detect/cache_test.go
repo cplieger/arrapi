@@ -199,7 +199,7 @@ func TestLeaderCancelDoesNotSurface(t *testing.T) {
 }
 
 // TestJoinAfterDoomLeadsNextRun: a lazy run R1 anchors at epoch e; a read on a
-// detection fresh installed at e gets a header-less 503, whose mark dooms R1; the
+// detection fresh installed at e gets a 503 of another version, which dooms R1; the
 // read waits for R1 to end and then leads the next run, while R1's leader and a
 // waiter that joined before the 503 get R1's error.
 func TestJoinAfterDoomLeadsNextRun(t *testing.T) {
@@ -215,11 +215,7 @@ func TestJoinAfterDoomLeadsNextRun(t *testing.T) {
 		f.clearLog()
 		return f, c, s, d
 	}
-	retryAfter503 := func(w http.ResponseWriter, _ *http.Request) error {
-		w.Header().Set("Retry-After", "1")
-		w.WriteHeader(http.StatusServiceUnavailable)
-		return nil
-	}
+	otherVersion503 := ans(503, "5.0.0.1", "")
 	t.Run("a doomed run", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			f, c, s, _ := setup(t)
@@ -231,7 +227,7 @@ func TestJoinAfterDoomLeadsNextRun(t *testing.T) {
 					<-leaderDone
 					return ans(200, v4, statusBody("Sonarr", v4))(w, r)
 				})
-			f.on("GET "+series, retryAfter503, ans(200, v4, `[{"id":1}]`))
+			f.on("GET "+series, otherVersion503, ans(200, v4, `[{"id":1}]`))
 			var leaderErr, waiterErr error
 			go func() { _, leaderErr = s.cache.run(t.Context()); close(leaderDone) }()
 			synctest.Wait()
@@ -242,14 +238,12 @@ func TestJoinAfterDoomLeadsNextRun(t *testing.T) {
 			var out []any
 			go func() { readDone <- s.Read(t.Context(), readSeries(&out)) }()
 			synctest.Wait()
-			time.Sleep(time.Second)
-			synctest.Wait()
 			releaseR1()
 			<-leaderDone
 			<-waiterDone
 			for who, err := range map[string]error{"leader": leaderErr, "earlier waiter": waiterErr} {
 				e, ok := errors.AsType[*arrapi.ServerChangedError](err)
-				if !ok || e.To != "" {
+				if !ok || e.To != "" { // R1's own status answer names its version again
 					t.Errorf("%s = %v, want R1's ServerChangedError with To \"\"", who, err)
 				}
 			}
@@ -271,7 +265,7 @@ func TestJoinAfterDoomLeadsNextRun(t *testing.T) {
 			f, _, s, _ := setup(t)
 			r1API, releaseR1 := releaser(t)
 			f.on("GET /api", held(r1API, ans(200, v4, apiBodyNoDeprecated("v3"))))
-			f.on("GET "+series, retryAfter503, ans(200, v4, `[{"id":1}]`))
+			f.on("GET "+series, otherVersion503, ans(200, v4, `[{"id":1}]`))
 			var leaderErr, waiterErr error
 			leaderDone, waiterDone := make(chan struct{}), make(chan struct{})
 			go func() { _, leaderErr = s.cache.run(t.Context()); close(leaderDone) }()
@@ -281,8 +275,6 @@ func TestJoinAfterDoomLeadsNextRun(t *testing.T) {
 			readDone := make(chan error, 1)
 			var out []any
 			go func() { readDone <- s.Read(t.Context(), readSeries(&out)) }()
-			synctest.Wait()
-			time.Sleep(time.Second)
 			synctest.Wait()
 			releaseR1()
 			<-leaderDone
@@ -600,8 +592,8 @@ func TestCacheLateWaiterTakesTheReplacementItsPeerLed(t *testing.T) {
 		requests   []string
 	}{
 		{"a success", []step{sonarr}, false, pair},
-		{"a failure its own mark moved the epoch past", []step{radarr, sonarr}, false, pair},
-		{"that failure with a later mark", []step{radarr, sonarr}, true, slices.Concat(pair, pair)},
+		{"a failure", []step{radarr, sonarr}, false, pair},
+		{"that failure with a mark since", []step{radarr, sonarr}, true, slices.Concat(pair, pair)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -623,9 +615,6 @@ func TestCacheLateWaiterTakesTheReplacementItsPeerLed(t *testing.T) {
 				p := <-peer
 				if p.err != nil {
 					wantUnsupported(t, p.err, arrapi.ReasonWrongApp)
-					if e := c.State().Epoch; e != at+2 {
-						t.Errorf("epoch after the replacement failed = %d, want its own mark at %d", e, at+2)
-					}
 				}
 				if tc.movedAfter {
 					c.MarkUnknown(series, c.State().Epoch)

@@ -38,10 +38,9 @@ type ErrorAnswer struct {
 // GetError reads path on d as a probe of a run anchored at d, so Decide and the send
 // check judge it, and requires an error answer from d's server whose header presence
 // is header: an error path that starts or stops sending X-Application-Version fails
-// the recording instead of refusing a later read. A header-less answer ends d. The
-// body is the raw one, never the presented copy a key could have changed, so it holds
-// server text the Recording's rules and secret scan must clear: a body not read whole,
-// or not JSON, fails the recording.
+// the recording. The body is the raw one, never the presented copy a key could have
+// changed, so it holds server text the Recording's rules and secret scan must clear: a
+// body not read whole, or not JSON, fails the recording.
 func GetError(ctx context.Context, t *transport.Client, d *transport.Detection, path string, header bool) (ErrorAnswer, error) {
 	meta, r, body := t.ProbeError(ctx, transport.AnchoredRun(d), path)
 	if r.Verdict != transport.VerdictStatus && r.Verdict != transport.VerdictUnidentified {
