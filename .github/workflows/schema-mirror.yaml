@@ -126,6 +126,9 @@ jobs:
             'commit message records the exact upstream commits it mirrors. The files' \
             'sonarr-openapi.json and radarr-openapi.json, if present, are no longer' \
             'read or refreshed. Do not edit by hand.' \
+            '' \
+            'Sonarr and Radarr publish these documents under the GNU General Public' \
+            'License, version 3. LICENSE holds its text.' \
             >docs/README.md
           if ! cmp -s docs/README.md "${work}/README.md" 2>/dev/null; then
             cp docs/README.md "${work}/README.md"
