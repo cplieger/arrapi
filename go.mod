@@ -7,8 +7,6 @@ require (
 	github.com/cplieger/go/jsonx/v2 v2.0.0-dev.3
 	github.com/cplieger/go/masked v1.1.0-dev.4
 	github.com/cplieger/go/textsafe v1.2.0-dev.4
-	github.com/dlclark/regexp2/v2 v2.18.0
-	golang.org/x/text v0.45.0
 )
 
 require (
@@ -16,6 +14,7 @@ require (
 	github.com/cplieger/go/proxyrule v1.0.0-dev.2 // indirect
 	github.com/cplieger/go/urlform v1.3.0-dev.5 // indirect
 	golang.org/x/net v0.65.0 // indirect
+	golang.org/x/text v0.45.0 // indirect
 )
 
 // A rewrite that was taken back the same day, 25 December 2026. Use v4.0.0-dev.77 or later.

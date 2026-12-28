@@ -2,6 +2,15 @@
 
 This page lists, newest first, what a change asks of a caller. A version that asks nothing has no section here. To see the steps between two versions, run `git diff <old tag>..<new tag> -- docs/migrating.md` in a clone of this repository. Pin one exact dev tag of `github.com/cplieger/arrapi/v4`.
 
+## The release name parser is a library of its own
+
+The packages under `arrapi/v4/releasename` are gone. [releasename](https://github.com/cplieger/releasename) holds them now, with the same types, functions and patterns.
+
+- **If you read release names**, run `go get github.com/cplieger/releasename@v1.0.0-dev.1` and change the imports. `github.com/cplieger/arrapi/v4/releasename` is now `github.com/cplieger/releasename`, and `github.com/cplieger/arrapi/v4/releasename/upstream` is now `github.com/cplieger/releasename/upstream`. Nothing else in your code changes, and every name reads as before.
+- **If you import `releasename/upstream/episode`**, stay on v4.0.0-dev.94 of arrapi or copy the package under its license, GPL-3.0-or-later. No library holds it now.
+
+arrapi is all Apache-2.0 now. The code under the GPL left with the parser, and so did the dependency `regexp2`.
+
 ## `Info` and `Check` keep to your deadline
 
 - **If you call `Info` or `Check` with a context that has a deadline**, that deadline counts, also a longer one. They never ran longer than 5 seconds before. Without a deadline it stays at 5 seconds.
