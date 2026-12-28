@@ -19,7 +19,9 @@ import (
 func (c *Client) readRows(a *attempt, resp *http.Response) (readErr, err error) {
 	defer resp.Body.Close()
 	body := &rowReader{r: resp.Body, limit: a.limit, left: a.limit + 1, row: 2 * MaxObjectBytes}
-	fault := scanRows(jsontext.NewDecoder(body), body, a)
+	// decodeRow judges the names and the text of a row.
+	dec := jsontext.NewDecoder(body, jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true))
+	fault := scanRows(dec, body, a)
 	switch {
 	case body.over != 0:
 		return nil, &arrapi.ResponseTooLargeError{Path: a.shown, Limit: body.over}
@@ -81,9 +83,6 @@ func brokenAt(err error) error {
 	e := &jsonx.Error{Kind: jsonx.Malformed, Offset: -1}
 	if at, ok := errors.AsType[*jsontext.SyntacticError](err); ok {
 		e.Offset = at.ByteOffset
-	}
-	if errors.Is(err, jsontext.ErrDuplicateName) {
-		e.Kind = jsonx.DuplicateName
 	}
 	return e
 }

@@ -23,6 +23,7 @@ func TestGetLibraryAnswersAsGetListDoes(t *testing.T) {
 		`[`, `[{"id":1}`, `[{"id":1},`, `[{"id":1},]`, `[{"id":1}{"id":2}]`, `[{"id":1}] x`, `[{"id":1}] []`,
 		`[null]`, `[{"id":1}, null]`, `[{"id":1,"tags":[4,null]}]`, `[{"id":1},{"id":2,"seasons":[null]}]`,
 		`[{"id":"1"}]`, `[{"id":1,"tags":{}}]`, `[{"id":1,"title":"\q"}]`,
+		`[{"id":1,"id":2}]`, "[{\"id\":1,\"title\":\"\xff\"}]",
 		`[{}]`, `[{"id":1},{"id":0}]`, `[{"id":1},{"id":2},{"id":-3}]`,
 	} {
 		t.Run(body, func(t *testing.T) {

@@ -195,6 +195,10 @@ func TestDecodeFailureCutJSON(t *testing.T) {
 			"JSON of another shape", key, "application/json", `[1]`, false,
 		},
 		{
+			func(de *arrapi.DecodeError) bool { return kind(de) == jsonx.DuplicateName },
+			"JSON of another program with a name twice", key, "application/json", `{"service":"proxy","service":"proxy"}`, false,
+		},
+		{
 			func(de *arrapi.DecodeError) bool { return de.ContentType == "application/problem+json" && syntax(de) },
 			"cut problem JSON", key, "application/problem+json", `{"title":"Not`, true,
 		},

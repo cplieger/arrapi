@@ -189,7 +189,7 @@ func decodeJSON(data []byte, out any) error {
 // isBroken reports an answer that is not valid JSON, whatever type reads it.
 func isBroken(err error) bool {
 	e, ok := errors.AsType[*jsonx.Error](err)
-	return ok && e.Kind != jsonx.WrongType && e.Kind != jsonx.NullItem && e.Kind != jsonx.TooDeep
+	return ok && (e.Kind == jsonx.Malformed || e.Kind == jsonx.InvalidUTF8 || e.Kind == jsonx.TrailingData)
 }
 
 // readLimited reads at most a.limit bytes of resp's body, mapping httpclient's
