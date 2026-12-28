@@ -2,6 +2,15 @@
 
 This page lists, newest first, what a change asks of a caller. A version that asks nothing has no section here. To see the steps between two versions, run `git diff <old tag>..<new tag> -- docs/migrating.md` in a clone of this repository. Pin one exact dev tag of `github.com/cplieger/arrapi/v4`.
 
+## The release name parser is a library of its own
+
+`arrapi/v4/releasename` and `arrapi/v4/releasename/upstream` moved to [releasename](https://github.com/cplieger/releasename), with the same functions and patterns. The names in Sonarr's and Radarr's own tests read the same with both.
+
+- **If you read release names**, run `go get github.com/cplieger/releasename@v1.0.0-dev.1` and change the imports. `github.com/cplieger/arrapi/v4/releasename` is now `github.com/cplieger/releasename`, and `github.com/cplieger/arrapi/v4/releasename/upstream` is now `github.com/cplieger/releasename/upstream`. `Cut` and `Codec` are `uint32` now, so widen a field or a column that stores one. If another module you use takes these types, update both together.
+- **If you import `releasename/upstream/episode`**, it is gone and has no successor. Stay on v4.0.0-dev.94 of arrapi, or copy the `.go` files of that folder without its tests, together with the `LICENSE` and `THIRD_PARTY_NOTICES.md` of `releasename/upstream`.
+
+All code in arrapi is under Apache-2.0 now. The code under the GPL left with the parser, and so did the dependency `regexp2`.
+
 ## `Info` and `Check` keep to your deadline
 
 - **If you call `Info` or `Check` with a context that has a deadline**, that deadline counts, also a longer one. They never ran longer than 5 seconds before. Without a deadline it stays at 5 seconds.

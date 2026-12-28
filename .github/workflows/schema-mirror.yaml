@@ -81,6 +81,11 @@ jobs:
           mirror sonarr-v4-api-v3-openapi.json Sonarr/Sonarr v4-develop src/Sonarr.Api.V3/openapi.json
           mirror sonarr-v5-api-v5-openapi.json Sonarr/Sonarr develop src/Sonarr.Api.V5/openapi.json
           mirror radarr-api-v3-openapi.json Radarr/Radarr develop src/Radarr.Api.V3/openapi.json
+          # Sonarr's LICENSE.md is the same license in Markdown.
+          curl --fail --silent --show-error --location \
+            --retry 3 --retry-delay 2 --max-time 60 --max-filesize 1048576 \
+            --user-agent 'arrapi-schema-mirror (+https://github.com/cplieger/arrapi)' \
+            --output docs/LICENSE "https://raw.githubusercontent.com/Radarr/Radarr/${sha}/LICENSE"
 
       - name: Push to schema-mirror on change
         env:
@@ -104,7 +109,7 @@ jobs:
             git -C "$work" checkout -q --orphan schema-mirror
           fi
 
-          changed='' files=(README.md) commits=''
+          changed='' files=(README.md LICENSE) commits=''
           while read -r file commit; do
             files+=("$file")
             commits="${commits}${commits:+ }${commit}"
@@ -126,11 +131,16 @@ jobs:
             'commit message records the exact upstream commits it mirrors. The files' \
             'sonarr-openapi.json and radarr-openapi.json, if present, are no longer' \
             'read or refreshed. Do not edit by hand.' \
+            '' \
+            'Sonarr and Radarr publish these documents under the GNU General Public' \
+            'License, version 3. LICENSE holds its text.' \
             >docs/README.md
-          if ! cmp -s docs/README.md "${work}/README.md" 2>/dev/null; then
-            cp docs/README.md "${work}/README.md"
-            changed="${changed}${changed:+, }readme"
-          fi
+          for file in README.md LICENSE; do
+            if ! cmp -s "docs/${file}" "${work}/${file}" 2>/dev/null; then
+              cp "docs/${file}" "${work}/"
+              changed="${changed}${changed:+, }${file}"
+            fi
+          done
           if [ -z "$changed" ]; then
             echo 'mirror already current'
             exit 0
