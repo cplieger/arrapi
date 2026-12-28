@@ -19,7 +19,7 @@ type Info struct {
 	Features     Features
 }
 
-// Info runs a fresh detection, one attempt per probe and at most 5 s in total, and
+// Info runs a fresh detection, one attempt per probe, until ctx's deadline or for 5 s without one, and
 // reports what it found. Later calls use that detection, or an equal one already
 // installed, while it remains current.
 func (c *Client) Info(ctx context.Context) (Info, error) {

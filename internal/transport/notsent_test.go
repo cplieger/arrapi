@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -25,9 +26,8 @@ var commandBody = map[string]any{"name": "RescanSeries", "seriesId": 41}
 type dialFailure func(network string) (net.Conn, error)
 
 // testDialer dials for real until a test installs a failure, after which every dial
-// meets it. net/http's own transport dials through it, so an attempt reports the
-// httptrace events the not-sent witness reads; a caller RoundTripper standing in for
-// the server reports none.
+// meets it. net/http's own transport dials through it, so httpclient's witness sees the
+// attempt; it cannot see into a caller RoundTripper standing in for the server.
 type testDialer struct{ fail atomic.Pointer[dialFailure] }
 
 func (d *testDialer) set(f dialFailure) { d.fail.Store(&f) }
@@ -50,19 +50,31 @@ func refused(network string) (net.Conn, error) {
 	return nil, &net.OpError{Op: "dial", Net: network, Err: syscall.ECONNREFUSED}
 }
 
-func cut(string) (net.Conn, error) { return &cutConn{}, nil }
+func cut(string) (net.Conn, error) { return &cutConn{wrote: make(chan struct{})}, nil }
 
 // cutConn takes its first write and fails every one after it, as a peer closing the
 // socket while the request is still going out does.
-type cutConn struct{ wrote atomic.Bool }
+type cutConn struct {
+	wrote chan struct{}
+	once  sync.Once
+}
 
-func (*cutConn) Read([]byte) (int, error) { return 0, io.EOF }
+// Read waits for the first write: an earlier end is a connection nothing went out on.
+func (c *cutConn) Read([]byte) (int, error) {
+	<-c.wrote
+	return 0, io.EOF
+}
 
 func (c *cutConn) Write(p []byte) (int, error) {
-	if c.wrote.CompareAndSwap(false, true) {
-		return len(p), nil
+	err := error(syscall.EPIPE)
+	c.once.Do(func() {
+		close(c.wrote)
+		err = nil
+	})
+	if err != nil {
+		return 0, err
 	}
-	return 0, syscall.EPIPE
+	return len(p), nil
 }
 
 func (*cutConn) Close() error                     { return nil }
@@ -114,6 +126,19 @@ func TestCommandSentVerdict(t *testing.T) {
 				c := newClient(t, f.srv.URL, transport.Config{HTTPClient: d.client()})
 				det := detect(t, c, f, v4)
 				d.set(refused)
+				return c.Post(t.Context(), det, cmdPath, commandBody)
+			},
+		},
+		"a dial that the caller's client gives up": {
+			notSent: true,
+			send: func(t *testing.T, f *fake) transport.Result {
+				d := &testDialer{}
+				hc := d.client()
+				hc.Timeout = time.Second
+				c := newClient(t, f.srv.URL, transport.Config{HTTPClient: hc})
+				det := detect(t, c, f, v4)
+				ended := t.Context().Done()
+				d.set(func(string) (net.Conn, error) { <-ended; return nil, net.ErrClosed })
 				return c.Post(t.Context(), det, cmdPath, commandBody)
 			},
 		},
@@ -189,7 +214,7 @@ func TestCommandSentVerdict(t *testing.T) {
 				return answeredCommand(t, f, reply(http.StatusCreated, v5, `{"id":77}`))
 			},
 		},
-		"a transport that reports no httptrace event": {
+		"a transport the witness cannot see into": {
 			unknown: true,
 			send: func(t *testing.T, f *fake) transport.Result {
 				next := &http.Transport{DisableKeepAlives: true}

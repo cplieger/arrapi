@@ -10,11 +10,9 @@ import (
 	"net/http"
 	"reflect"
 	"strings"
-	"time"
 
 	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/arrapi/v4/internal/grabfail"
-	"github.com/cplieger/arrapi/v4/internal/statushook"
 	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/jsonx/v2"
 	"github.com/cplieger/go/textsafe"
@@ -45,11 +43,10 @@ const (
 // captured is a failure answer as capture read it: the public error, and the facts
 // and raw text read before presentation.
 type captured struct {
-	err        *arrapi.StatusError
-	raw        string // the body as read, at most the read window
-	whole      bool   // raw is the whole body: read without error and within the window
-	retryAfter time.Duration
-	grab       arrapi.GrabReason
+	err   *arrapi.StatusError
+	raw   string // the body as read, at most the read window
+	whole bool   // raw is the whole body: read without error and within the window
+	grab  arrapi.GrabReason
 }
 
 // capture reads a failure's body into the *arrapi.StatusError the caller receives.
@@ -59,9 +56,8 @@ type captured struct {
 // and Body are presented. resp nil is a redirect net/http discarded, which leaves no
 // body; end's header still carries its Retry-After.
 func (c *Client) capture(mode captureMode, end End, resp *http.Response, path string, attributed bool) captured {
-	got := captured{err: &arrapi.StatusError{Code: end.Code, Path: path, Attributed: attributed}}
-	got.retryAfter = clampWait(httpclient.ParseRetryAfter(end.Header.Get("Retry-After")))
-	statushook.SetRetryAfter(got.err, got.retryAfter)
+	wait := clampWait(httpclient.ParseRetryAfter(end.Header.Get("Retry-After")))
+	got := captured{err: &arrapi.StatusError{Code: end.Code, Path: path, RetryAfter: wait, Attributed: attributed}}
 	if resp == nil {
 		return got
 	}

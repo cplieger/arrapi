@@ -6,18 +6,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cplieger/arrapi/v4/internal/statushook"
 	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/textsafe"
 )
-
-func init() {
-	statushook.SetRetryAfter = func(err error, d time.Duration) {
-		if e, ok := errors.AsType[*StatusError](err); ok {
-			e.retryAfter = min(max(d, 0), httpclient.RetryAfterCap)
-		}
-	}
-}
 
 // StatusError is an answer that is not a success, detection probes included: any status
 // but 200 to a GET, any non-2xx to a command.
@@ -29,7 +20,7 @@ type StatusError struct {
 	Body       string // the capture: key redacted, sanitized keeping CR and LF (safe for a sink that escapes them), at most 64 KiB, ending in "..." when cut
 	Path       string // the request path without its query; a detection probe of an announced generation arrapi does not declare reads /api/{current}/system/status
 	Code       int
-	retryAfter time.Duration
+	RetryAfter time.Duration // how long the server asks to wait, at most httpclient.RetryAfterCap; 0 when it does not say
 	// Attributed reports that the answer carried the X-Application-Version of the
 	// detection the request was sent on, which a proxy can copy. It is false for a
 	// detection probe's answer, for the Status inside a *ServerChangedError and for an
@@ -62,8 +53,8 @@ func (e *StatusError) IsTransient() bool {
 	return se.IsTransient()
 }
 
-// RetryAfterHint is the answer's capped Retry-After; 0 when it carried none.
-func (e *StatusError) RetryAfterHint() time.Duration { return e.retryAfter }
+// RetryAfterHint is RetryAfter, for httpclient's retry loops.
+func (e *StatusError) RetryAfterHint() time.Duration { return e.RetryAfter }
 
 // GrabReason is why an arr refused a grab, read from its status and its own message.
 type GrabReason int
@@ -335,22 +326,18 @@ var ErrConfig = errors.New("arrapi: invalid configuration")
 
 // ErrCommandOutcomeUnknown is the fail-open verdict: it is wrapped by a command's
 // error when the command may have run, and it was not re-sent: a 2xx from another
-// version or without the header, a header-less 502, 504,
-// 520 or 524, and a transport failure
-// with no proof that the request never left (a reply lost after it went out, a write
-// cut short, an attempt through a caller's http.Client whose RoundTripper reports no
-// connection event, since no observation is not a proof). Any other non-success
-// answer carries neither verdict: its *StatusError or *ServerChangedError is the outcome.
+// version or without the header, a header-less 502, 504, 520 or 524, and a transport
+// failure with no proof that the request never left (a reply lost after it went out, a
+// write cut short, an attempt through a caller's Transport that hides what it sent). Any
+// other non-success answer carries neither verdict: its
+// *StatusError or *ServerChangedError is the outcome.
 var ErrCommandOutcomeUnknown = errors.New("arrapi: the command's outcome is unknown and it was not re-sent")
 
-// ErrCommandNotSent is wrapped by a command's error only on positive proof that the
-// request never left the process, so the command certainly did not run: either nothing
-// was handed to a round tripper (a command whose detection went stale is refused so,
-// wrapping a *ServerChangedError), or the connection hooks fired for a dial that
-// produced no connection. A request that may have reached the server is never
-// classified this way, however unlikely its delivery, and neither is one whose
-// transport reported nothing either way; ErrCommandOutcomeUnknown is both of those
-// cases.
+// ErrCommandNotSent is wrapped by a command's error only on positive proof that no
+// server can have run it: either nothing was handed to a round tripper (a command whose
+// detection went stale is refused so, wrapping a *ServerChangedError), or net/http's
+// transport got no connection, or lost it before the request's first header was written.
+// Whatever is not proven is ErrCommandOutcomeUnknown.
 var ErrCommandNotSent = errors.New("arrapi: the command was not sent")
 
 // CheckReason says what a failed connection check found to fix. A check takes the first
@@ -367,7 +354,7 @@ const (
 	CheckBasePath
 	// CheckURL: New refuses the URL, a *StatusError has code 400, which a TLS port can send
 	// to a plain http:// request, or no other reason holds: a dial, DNS, TLS or redirect
-	// failure, a sign-in portal on another origin, or the 5 s bound ending before the
+	// failure, a sign-in portal on another origin, or the check's time ending before the
 	// failing probe's answer arrived.
 	CheckURL
 	// CheckWrongApp: ReasonWrongApp.
@@ -378,7 +365,7 @@ const (
 	CheckNotArrAPI
 	// CheckServer: ReasonDamagedAnswer, a *ServerChangedError, a *StatusError with a code
 	// other than 400, 401, 403 and 404, or a failure to read an accepted (200) probe
-	// answer's body, the 5 s bound ending mid-body included.
+	// answer's body, the check's time ending mid-body included.
 	CheckServer
 )
 

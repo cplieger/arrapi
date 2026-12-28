@@ -11,7 +11,6 @@ import (
 
 	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/arrapi/v4/arrtest"
-	"github.com/cplieger/arrapi/v4/internal/fixturegen"
 )
 
 // The bodies below are synthetic: every field of the Radarr (API v3) resource the
@@ -203,19 +202,18 @@ func fixtureMovieID(t *testing.T, file string) int {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join("..", "arrtest", "recorded", dirRadarrAPIv3, file))
 	if err != nil {
-		t.Fatalf("%v; %s", err, reRecord)
+		t.Fatalf("%v", err)
 	}
-	v, err := fixturegen.Decode(b)
-	obj, ok := v.(map[string]any)
-	if err != nil || !ok {
-		t.Fatalf("%s is not a JSON object; %s", file, reRecord)
+	var one struct {
+		ID int `json:"id"`
 	}
-	id, ok := fixturegen.Int(obj["id"])
-	if !ok {
-		t.Fatalf("%s records no integer id; %s", file, reRecord)
+	if err := json.Unmarshal(b, &one); err != nil || one.ID == 0 {
+		t.Fatalf("%s holds no id: %v", file, err)
 	}
-	return int(id)
+	return one.ID
 }
+
+const dirRadarrAPIv3 = "radarr/api-v3"
 
 // recordedCommand is one item of the recorded commands.json, read without the engine.
 type recordedCommand struct {
@@ -227,22 +225,21 @@ func recordedCommands(t *testing.T) []recordedCommand {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join("..", "arrtest", "recorded", dirRadarrAPIv3, "commands.json"))
 	if err != nil {
-		t.Fatalf("%v; %s", err, reRecord)
+		t.Fatalf("%v", err)
 	}
-	v, err := fixturegen.Decode(b)
-	items, ok := v.([]any)
-	if err != nil || !ok || len(items) == 0 {
-		t.Fatalf("commands.json is not a non-empty JSON list; %s", reRecord)
+	var items []struct {
+		Name string `json:"name"`
+		ID   int    `json:"id"`
+	}
+	if err := json.Unmarshal(b, &items); err != nil || len(items) == 0 {
+		t.Fatalf("commands.json lists no command: %v", err)
 	}
 	out := make([]recordedCommand, 0, len(items))
 	for _, it := range items {
-		obj, _ := it.(map[string]any)
-		id, okID := fixturegen.Int(obj["id"])
-		name, okName := obj["name"].(string)
-		if !okID || !okName {
-			t.Fatalf("commands.json holds an item without an integer id and a name; %s", reRecord)
+		if it.ID == 0 || it.Name == "" {
+			t.Fatal("commands.json holds a command without an id and a name")
 		}
-		out = append(out, recordedCommand{name: name, id: int(id)})
+		out = append(out, recordedCommand{name: it.Name, id: it.ID})
 	}
 	return out
 }
@@ -253,18 +250,18 @@ func recordedDownloadIDs(t *testing.T) []string {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join("..", "arrtest", "recorded", dirRadarrAPIv3, "queue.json"))
 	if err != nil {
-		t.Fatalf("%v; %s", err, reRecord)
+		t.Fatalf("%v", err)
 	}
-	v, err := fixturegen.Decode(b)
-	items, ok := v.([]any)
-	if err != nil || !ok {
-		t.Fatalf("queue.json is not a JSON list; %s", reRecord)
+	var items []struct {
+		DownloadID string `json:"downloadId"`
+	}
+	if err := json.Unmarshal(b, &items); err != nil {
+		t.Fatal(err)
 	}
 	var out []string
 	for _, it := range items {
-		obj, _ := it.(map[string]any)
-		if id, _ := obj["downloadId"].(string); id != "" {
-			out = append(out, id)
+		if it.DownloadID != "" {
+			out = append(out, it.DownloadID)
 		}
 	}
 	slices.Sort(out)

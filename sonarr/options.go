@@ -23,7 +23,9 @@ type options struct{ cfg transport.Config }
 // origin, httpclient's default hop cap) and c.CheckRedirect, when set, allows; a command
 // follows none. c's Transport must not follow redirects itself (the http.RoundTripper
 // contract): one that does hides a redirect from arrapi and can turn a command into a GET
-// that reads as success. The context deadline and WithTimeout still bound each attempt. A
+// that reads as success. The context deadline, WithTimeout and
+// c's Timeout bound each attempt. Behind a Transport that is no *http.Transport, a command
+// is [arrapi.ErrCommandNotSent] only if that one sends through [httpclient.WitnessSend]. A
 // non-nil WithProxy beside it is refused at construction: set the proxy on c's transport.
 func WithHTTPClient(c *http.Client) Option {
 	return func(o *options) {

@@ -2,6 +2,17 @@
 
 This page lists, newest first, what a change asks of a caller. A version that asks nothing has no section here. To see the steps between two versions, run `git diff <old tag>..<new tag> -- docs/migrating.md` in a clone of this repository. Pin one exact dev tag of `github.com/cplieger/arrapi/v4`.
 
+## `Info` and `Check` keep to your deadline
+
+- **If you call `Info` or `Check` with a context that has a deadline**, that deadline counts, also a longer one. They never ran longer than 5 seconds before. Without a deadline it stays at 5 seconds.
+- **If you handle a `Check` that ran out of time**, look for the `*arrapi.CheckError`. A passed deadline is one now, with `CheckURL` when no answer came. Only a canceled context gives its own error.
+
+New beside it: `RetryAfter` of a `*arrapi.StatusError` holds how long the server asks to wait. A test can set it.
+
+## A command counts as not sent only when that is proven
+
+- **If you pass a client whose `Transport` is a type of your own**, one for logs or traces for example, put `httpclient.WitnessSend` around the `*http.Transport` inside it. Without it, a command that found no connection now says `arrapi.ErrCommandOutcomeUnknown`, because nothing shows what your type did with the request.
+
 ## An answer that does not decode names the exact place
 
 arrapi decodes with `jsonx` from `github.com/cplieger/go/jsonx/v2` now.

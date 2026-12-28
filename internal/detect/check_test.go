@@ -99,7 +99,15 @@ func TestCheckFailure(t *testing.T) {
 			t.Fatalf("CheckFailure = %#v, want a CheckKey *CheckError wrapping the cause", err)
 		}
 	})
-	t.Run("an ended context", func(t *testing.T) {
+	t.Run("a deadline that passed", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 0)
+		defer cancel()
+		err := CheckFailure(ctx, context.DeadlineExceeded)
+		if ce, ok := errors.AsType[*arrapi.CheckError](err); !ok || ce.Reason != arrapi.CheckURL {
+			t.Errorf("CheckFailure = %v, want a CheckURL *CheckError", err)
+		}
+	})
+	t.Run("a canceled context", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		err := CheckFailure(ctx, cause)

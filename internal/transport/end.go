@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptrace"
 	"strings"
 	"time"
 
@@ -179,18 +178,29 @@ func limitBody(verdict Verdict, a *attempt, cancel func()) (stop func()) {
 	return func() { t.Stop() }
 }
 
+// bound is ctx within an attempt's own limits: Config.Timeout where ctx has no deadline,
+// and the Timeout of the caller's client.
+func (c *Client) bound(ctx context.Context) (context.Context, context.CancelFunc) {
+	actx, stop := httpclient.ContextWithDefaultTimeout(ctx, c.cfg.Timeout)
+	var cancel context.CancelFunc
+	if c.ownTimeout > 0 {
+		actx, cancel = context.WithTimeout(actx, c.ownTimeout)
+	} else {
+		actx, cancel = context.WithCancel(actx)
+	}
+	return actx, func() { cancel(); stop() }
+}
+
 func (c *Client) send(ctx context.Context, a *attempt) (Meta, Result) {
 	t := newTag(a.shown, a.det, a.run)
-	actx, stop := httpclient.ContextWithDefaultTimeout(ctx, c.cfg.Timeout)
-	defer stop()
-	actx, cancel := context.WithCancel(actx)
+	actx, cancel := c.bound(ctx)
 	defer cancel()
 
 	var body io.Reader = http.NoBody
 	if a.body != nil {
 		body = bytes.NewReader(a.body)
 	}
-	req, err := http.NewRequestWithContext(httptrace.WithClientTrace(withTag(actx, t), t.trace()), a.method, c.base+a.path, body)
+	req, err := http.NewRequestWithContext(withTag(actx, t), a.method, c.base+a.path, body)
 	if err != nil {
 		// net/url's parse error quotes the whole URL, the key a caller-built path can carry included.
 		err = c.leaving(fmt.Errorf("arrapi: build request %s: %w", t.path, httpclient.LogSafeError(err)))
@@ -279,7 +289,7 @@ func (c *Client) answerErr(a *attempt, verdict Verdict, end End, resp *http.Resp
 	if a.kept != nil {
 		*a.kept = ErrorBody{Raw: []byte(got.raw), Whole: got.whole}
 	}
-	r.Err, r.Status, r.RetryAfter = got.err, end.Code, got.retryAfter
+	r.Err, r.Status, r.RetryAfter = got.err, end.Code, got.err.RetryAfter
 	if got.grab != 0 {
 		r.Err = &arrapi.GrabError{Err: got.err, Reason: got.grab}
 	}
@@ -307,7 +317,7 @@ func (c *Client) changedErr(a *attempt, sent Identity, end End, resp *http.Respo
 			mode = captureNested
 		}
 		got := c.capture(mode, end, resp, r.Path, false)
-		e.Status, r.Status, r.RetryAfter = got.err, end.Code, got.retryAfter
+		e.Status, r.Status, r.RetryAfter = got.err, end.Code, got.err.RetryAfter
 	case resp != nil:
 		discardBody(resp)
 	}
@@ -347,13 +357,13 @@ func (c *Client) endAttempt(ctx, actx context.Context, t *tag, resp *http.Respon
 		return End{Kind: EndAnswer, Code: resp.StatusCode, Header: resp.Header}, resp, failure{}
 	}
 	if ns, ok := errors.AsType[*notSentError](err); ok {
-		return End{Kind: EndNotSent, Unsent: t.unsent()}, nil, failure{err: ns.err}
+		return End{Kind: EndNotSent, Unsent: t.unsent(err)}, nil, failure{err: ns.err}
 	}
 	switch {
 	case resp != nil:
 		// net/http returns the closed 3xx with the policy's refusal, which is never
 		// worth sending again.
-		return End{Kind: EndTransport, Unsent: t.unsent()}, nil, failure{
+		return End{Kind: EndTransport, Unsent: t.unsent(err)}, nil, failure{
 			cause: httpclient.CauseOf(err), retryAfter: retryAfterOf(err), err: c.safeDoError(t.path, err),
 		}
 	case t.rec != nil && !t.rec.forwarded && actx.Err() == nil:
@@ -362,7 +372,7 @@ func (c *Client) endAttempt(ctx, actx context.Context, t *tag, resp *http.Respon
 		return End{Kind: EndAnswer, Code: t.rec.code, Header: t.rec.header}, nil, failure{}
 	}
 	f := c.fail(ctx, actx, t.path, err, false)
-	return End{Kind: EndTransport, Transient: f.transient, Unsent: t.unsent()}, nil, f
+	return End{Kind: EndTransport, Transient: f.transient, Unsent: t.unsent(err)}, nil, f
 }
 
 // bodyReadError marks the failure to read the body of an answer the attempt accepted.
@@ -390,11 +400,6 @@ type failure struct {
 // marks both the classified and the returned error; once the caller's context has
 // ended no error is transient.
 func (c *Client) fail(ctx, actx context.Context, path string, raw error, body bool) failure {
-	// A caller can end ctx with a cause, such as another call's error, and net/http hands
-	// that over as this call's.
-	if ended := ctx.Err(); ended != nil && context.Cause(ctx) != ended { //nolint:errorlint // Cause is Err itself without a cause of the caller's
-		raw = ended
-	}
 	mark := func(err error) error { return err }
 	if actx.Err() != nil && ctx.Err() == nil {
 		mark = httpclient.AttemptTimeout
