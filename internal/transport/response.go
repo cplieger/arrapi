@@ -40,13 +40,11 @@ const (
 	captureNested                    // a grab's failure answer inside a *arrapi.ServerChangedError: masked, never classified
 )
 
-// captured is a failure answer as capture read it: the public error, and the facts
-// and raw text read before presentation.
+// captured is a failure answer as capture read it: the public error and, of a grab, why
+// the server refused.
 type captured struct {
-	err   *arrapi.StatusError
-	raw   string // the body as read, at most the read window
-	whole bool   // raw is the whole body: read without error and within the window
-	grab  arrapi.GrabReason
+	err  *arrapi.StatusError
+	grab arrapi.GrabReason
 }
 
 // capture reads a failure's body into the *arrapi.StatusError the caller receives.
@@ -65,7 +63,6 @@ func (c *Client) capture(mode captureMode, end End, resp *http.Response, path st
 	if err != nil {
 		return got
 	}
-	got.raw, got.whole = raw, !lost
 	message := rawMessage(raw)
 	if mode == captureGrab && !lost && len(raw) <= maxErrorBodyBytes {
 		got.grab = grabfail.Reason(end.Code, strings.TrimSpace(message))
@@ -111,9 +108,9 @@ func (c *Client) redactErrorBody(raw string, lost bool) (s string, cut bool) {
 	return s, false
 }
 
-// ErrorDoc is every member of an error answer arrapi reads: the Sonarr error model's
+// errorDoc is every member of an error answer arrapi reads: the Sonarr error model's
 // message and ProblemDetails' title.
-type ErrorDoc struct {
+type errorDoc struct {
 	Message json.RawMessage `json:"message"`
 	Title   json.RawMessage `json:"title"`
 }
@@ -122,7 +119,7 @@ type ErrorDoc struct {
 // else its title, decoded from its JSON string, so it can span lines; "" when raw
 // does not decode or neither holds non-blank text.
 func rawMessage(raw string) string {
-	var doc ErrorDoc
+	var doc errorDoc
 	if json.Unmarshal([]byte(raw), &doc) != nil {
 		return ""
 	}

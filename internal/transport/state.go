@@ -33,12 +33,6 @@ type ProbeRun struct {
 // NewProbeRun returns an unanchored run: its first identified answer anchors it.
 func NewProbeRun() *ProbeRun { return &ProbeRun{} }
 
-// AnchoredRun returns a run anchored at d's Identity and epoch, for reads judged as
-// probes on a detection that already exists.
-func AnchoredRun(d *Detection) *ProbeRun {
-	return &ProbeRun{identity: d.Identity, epoch: d.Epoch, anchored: true}
-}
-
 // Anchor reports the epoch the run anchored at, ok false when no answer identified a
 // server. Read it only after the run returned.
 func (r *ProbeRun) Anchor() (epoch uint64, ok bool) { return r.epoch, r.anchored }

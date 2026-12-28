@@ -27,9 +27,8 @@ type attempt struct {
 	row    func(i int, row []byte) error // GetLibrary's: takes each row of the list; nil for an answer read whole
 	det    *Detection
 	run    *ProbeRun
-	kept   *ErrorBody // ProbeError's: the raw bytes of the failure answer; nil for every other call
-	path   string     // with its query
-	shown  string     // the path every error and the State carry, without the query
+	path   string // with its query
+	shown  string // the path every error and the State carry, without the query
 	method string
 	media  string // a file read's media type; "" for a JSON body
 	body   []byte
@@ -44,23 +43,6 @@ type attempt struct {
 // server's token, so the caller passes a shown path that holds none.
 func (c *Client) Probe(ctx context.Context, r *ProbeRun, path, shown string, out any) (Meta, Result) {
 	return c.send(ctx, &attempt{call: CallProbe, run: r, path: path, shown: stripQuery(shown), method: http.MethodGet, limit: MaxObjectBytes, out: out})
-}
-
-// ErrorBody is the raw body of the failure answer ProbeError met.
-type ErrorBody struct {
-	Raw   []byte // as read, at most the error window; nil when the read failed
-	Whole bool   // Raw is the whole body: false for a body past the window or a failed read
-}
-
-// ProbeError is Probe of a path the caller expects a failure answer to, reading a
-// success into a value it drops, that also returns the failure answer's raw body. The
-// raw bytes are server text, never presented: they can hold the client's key and
-// anything else the server wrote, so a caller that keeps them redacts them itself.
-func (c *Client) ProbeError(ctx context.Context, r *ProbeRun, path string) (Meta, Result, ErrorBody) {
-	var body ErrorBody
-	var discard json.RawMessage
-	meta, res := c.send(ctx, &attempt{call: CallProbe, run: r, path: path, shown: stripQuery(path), method: http.MethodGet, limit: MaxObjectBytes, out: &discard, kept: &body})
-	return meta, res, body
 }
 
 // GetJSON sends one attempt and decodes into out only when Decide accepts it; on any other verdict out is left untouched.
@@ -286,9 +268,6 @@ func (c *Client) answerErr(a *attempt, verdict Verdict, end End, resp *http.Resp
 		mode = captureGrab
 	}
 	got := c.capture(mode, end, resp, r.Path, attributed(verdict, a.call))
-	if a.kept != nil {
-		*a.kept = ErrorBody{Raw: []byte(got.raw), Whole: got.whole}
-	}
 	r.Err, r.Status, r.RetryAfter = got.err, end.Code, got.err.RetryAfter
 	if got.grab != 0 {
 		r.Err = &arrapi.GrabError{Err: got.err, Reason: got.grab}

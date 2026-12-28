@@ -23,9 +23,8 @@ const (
 )
 
 const (
-	dirSonarrV4APIv3  = "sonarr/v4-api-v3"
-	dirSonarrV5APIv5  = "sonarr/v5-api-v5"
-	dirSonarrV5Refuse = "sonarr/v5-api-v3-refusal"
+	dirSonarrV4APIv3 = "sonarr/v4-api-v3"
+	dirSonarrV5APIv5 = "sonarr/v5-api-v5"
 )
 
 // sonarrShape is what differs between the two Sonarr recordings.
