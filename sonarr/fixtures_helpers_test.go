@@ -1,6 +1,7 @@
 package sonarr
 
 import (
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"os"
@@ -12,13 +13,36 @@ import (
 
 	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/arrapi/v4/arrtest"
-	"github.com/cplieger/arrapi/v4/internal/fixturegen"
 )
+
+// The recorded series, by public TVDB id, and an id no server has.
+const (
+	tvdbCodeGeass  = 79525
+	tvdbFirefly    = 78874
+	absentSeriesID = 99999999
+)
+
+const (
+	dirSonarrV4APIv3  = "sonarr/v4-api-v3"
+	dirSonarrV5APIv5  = "sonarr/v5-api-v5"
+	dirSonarrV5Refuse = "sonarr/v5-api-v3-refusal"
+)
+
+// sonarrShape is what differs between the two Sonarr recordings.
+type sonarrShape struct{ label, dir, prefix, filesQuery string }
+
+func sonarrV4APIv3Shape() sonarrShape {
+	return sonarrShape{label: "Sonarr v4 (API v3)", dir: dirSonarrV4APIv3, prefix: sonarrV4Prefix, filesQuery: "&includeEpisodeFile=true"}
+}
+
+func sonarrV5APIv5Shape() sonarrShape {
+	return sonarrShape{label: "Sonarr v5 (API v5)", dir: dirSonarrV5APIv5, prefix: sonarrV5Prefix, filesQuery: "&includeSubresources=episodeFile"}
+}
 
 // fixtureSince is the time the replay tests pass to HistorySince.
 var fixtureSince = time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
 
-// fixtureDir is the committed fixture directory dir, as the recorder names it.
+// fixtureDir is the recording dir of arrtest.
 func fixtureDir(dir string) string {
 	return filepath.Join("..", "arrtest", "recorded", filepath.FromSlash(dir))
 }
@@ -328,22 +352,21 @@ func recordedCommands(t *testing.T, dir string) []recordedCommand {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join(fixtureDir(dir), "commands.json"))
 	if err != nil {
-		t.Fatalf("%v; %s", err, reRecord)
+		t.Fatalf("%v", err)
 	}
-	v, err := fixturegen.Decode(b)
-	items, ok := v.([]any)
-	if err != nil || !ok || len(items) == 0 {
-		t.Fatalf("%s/commands.json is not a non-empty JSON list; %s", dir, reRecord)
+	var items []struct {
+		Name string `json:"name"`
+		ID   int    `json:"id"`
+	}
+	if err := json.Unmarshal(b, &items); err != nil || len(items) == 0 {
+		t.Fatalf("commands.json lists no command: %v", err)
 	}
 	out := make([]recordedCommand, 0, len(items))
 	for _, it := range items {
-		obj, _ := it.(map[string]any)
-		id, okID := fixturegen.Int(obj["id"])
-		name, okName := obj["name"].(string)
-		if !okID || !okName {
-			t.Fatalf("%s/commands.json holds an item without an integer id and a name; %s", dir, reRecord)
+		if it.ID == 0 || it.Name == "" {
+			t.Fatal("commands.json holds a command without an id and a name")
 		}
-		out = append(out, recordedCommand{name: name, id: int(id)})
+		out = append(out, recordedCommand{name: it.Name, id: it.ID})
 	}
 	return out
 }
@@ -366,18 +389,18 @@ func recordedDownloadIDs(t *testing.T, dir string) []string {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join(dir, "queue.json"))
 	if err != nil {
-		t.Fatalf("%v; %s", err, reRecord)
+		t.Fatalf("%v", err)
 	}
-	v, err := fixturegen.Decode(b)
-	items, ok := v.([]any)
-	if err != nil || !ok {
-		t.Fatalf("%s/queue.json is not a JSON list; %s", dir, reRecord)
+	var items []struct {
+		DownloadID string `json:"downloadId"`
+	}
+	if err := json.Unmarshal(b, &items); err != nil {
+		t.Fatal(err)
 	}
 	var out []string
 	for _, it := range items {
-		obj, _ := it.(map[string]any)
-		if id, _ := obj["downloadId"].(string); id != "" {
-			out = append(out, id)
+		if it.DownloadID != "" {
+			out = append(out, it.DownloadID)
 		}
 	}
 	slices.Sort(out)

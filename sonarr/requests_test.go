@@ -320,11 +320,11 @@ func TestHistorySinceDecodeErrorNamesTheField(t *testing.T) {
 func TestSeriesDecodeErrorIsTyped(t *testing.T) {
 	recorded, err := os.ReadFile(filepath.Join(fixtureDir("sonarr/v4-api-v3"), "series-codegeass.json"))
 	if err != nil {
-		t.Fatalf("%v; %s", err, reRecord)
+		t.Fatalf("%v", err)
 	}
 	body := strings.Replace(string(recorded), `"tvdbId": 79525`, `"tvdbId": "79525"`, 1)
 	if body == string(recorded) {
-		t.Fatalf("series-codegeass.json holds no tvdbId 79525; %s", reRecord)
+		t.Fatal("series-codegeass.json holds no tvdbId 79525")
 	}
 	f := newFake().sonarr4(v4)
 	f.on(v4Series, ans(200, v4, body))

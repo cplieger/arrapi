@@ -741,11 +741,11 @@ func TestHistorySinceDecodeErrorNamesTheField(t *testing.T) {
 func TestMoviesDecodeErrorIsTyped(t *testing.T) {
 	recorded, err := os.ReadFile(filepath.Join("..", "arrtest", "recorded", "radarr", "api-v3", "movies.json"))
 	if err != nil {
-		t.Fatalf("%v; %s", err, reRecord)
+		t.Fatalf("%v", err)
 	}
 	body := strings.Replace(string(recorded), `"tmdbId": 2,`, `"tmdbId": "2",`, 1)
 	if body == string(recorded) {
-		t.Fatalf("movies.json holds no tmdbId 2; %s", reRecord)
+		t.Fatal("movies.json holds no tmdbId 2")
 	}
 	f := newFake().radarr(vRadarr)
 	f.on(movies, ans(200, vRadarr, body))

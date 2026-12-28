@@ -145,7 +145,7 @@ func readCodeGeass(t *testing.T, sh sonarrShape) codeGeass {
 		}
 	}
 	if cg.series.ID == 0 {
-		t.Fatalf("%s lists no Code Geass; %s", sh.label, reRecord)
+		t.Fatalf("%s lists no Code Geass", sh.label)
 	}
 	if cg.episodes, err = c.EpisodesWithFiles(t.Context(), cg.series.ID); err != nil {
 		t.Fatalf("%s EpisodesWithFiles: %v", sh.label, err)
@@ -170,7 +170,7 @@ func TestEngineEquivalenceCodeGeass(t *testing.T) {
 	v4 := readCodeGeass(t, sonarrV4APIv3Shape())
 	v5 := readCodeGeass(t, sonarrV5APIv5Shape())
 	if len(v4.episodes) == 0 || len(v4.files) == 0 {
-		t.Fatalf("the recordings hold %d episodes and %d files; %s", len(v4.episodes), len(v4.files), reRecord)
+		t.Fatalf("the recordings hold %d episodes and %d files", len(v4.episodes), len(v4.files))
 	}
 	for _, d := range v4.differences(v5, equivalenceExcluded) {
 		t.Error(d)
