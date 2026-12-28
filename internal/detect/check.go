@@ -19,12 +19,12 @@ func (s *Session[E]) Check(ctx context.Context) (*transport.Detection, error) {
 }
 
 // CheckFailure is a connection check's error for err, a failure of transport.New or of
-// the check's detection: ctx's own error once ctx has ended, since the check did not
-// finish; err itself when New refused two options given together, a fault of the
+// the check's detection: ctx's own error once the caller canceled it, since the check did
+// not finish; err itself when New refused two options given together, a fault of the
 // caller's code that no CheckReason names; else a *arrapi.CheckError wrapping err.
 func CheckFailure(ctx context.Context, err error) error {
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return ctxErr
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return ctx.Err()
 	}
 	if transport.IsOptionConflict(err) {
 		return err

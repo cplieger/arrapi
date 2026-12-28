@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/cplieger/arrapi/v4"
-	"github.com/cplieger/arrapi/v4/internal/statushook"
 	"github.com/cplieger/arrapi/v4/internal/transport"
 )
 
@@ -100,9 +99,7 @@ func (m *scriptedMover) mover() *mover {
 }
 
 func statusErr(code int, retryAfter time.Duration) *arrapi.StatusError {
-	e := &arrapi.StatusError{Code: code, Path: series}
-	statushook.SetRetryAfter(e, retryAfter)
-	return e
+	return &arrapi.StatusError{Code: code, Path: series, RetryAfter: retryAfter}
 }
 
 func changedErr(to string) *arrapi.ServerChangedError {

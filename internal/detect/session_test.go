@@ -271,24 +271,33 @@ func TestSessionInfo(t *testing.T) {
 		wantStatus(t, err, 503)
 		wantRequests(t, f, "GET /api", "GET /api/v3/system/status")
 	})
-	t.Run("bounded at 5 seconds", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			f := newFake()
-			serveSonarr4(f, v4)
-			f.on("GET /api/v3/system/status", func(_ http.ResponseWriter, r *http.Request) error {
-				<-r.Context().Done()
-				return r.Context().Err()
+	for name, given := range map[string]time.Duration{"5 seconds without a deadline": 0, "a shorter deadline": 2 * time.Second, "a longer deadline": 9 * time.Second} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newFake()
+				serveSonarr4(f, v4)
+				f.on("GET /api/v3/system/status", func(_ http.ResponseWriter, r *http.Request) error {
+					<-r.Context().Done()
+					return r.Context().Err()
+				})
+				s := newSession(newClient(t, f, transport.Config{}))
+				start := time.Now()
+				ctx, want := t.Context(), 5*time.Second
+				if given > 0 {
+					var stop context.CancelFunc
+					ctx, stop = context.WithTimeout(ctx, given)
+					defer stop()
+					want = given
+				}
+				if _, err := s.Info(ctx); err == nil {
+					t.Fatal("Info succeeded against a stalled server")
+				}
+				if took := time.Since(start); took != want {
+					t.Errorf("Info took %v, want %v", took, want)
+				}
 			})
-			s := newSession(newClient(t, f, transport.Config{}))
-			start := time.Now()
-			if _, err := s.Info(t.Context()); err == nil {
-				t.Fatal("Info succeeded against a stalled server")
-			}
-			if took := time.Since(start); took != 5*time.Second {
-				t.Errorf("Info took %v, want 5s", took)
-			}
 		})
-	})
+	}
 }
 
 func TestSessionCurrent(t *testing.T) {

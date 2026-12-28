@@ -289,7 +289,7 @@ func (c *Client) answerErr(a *attempt, verdict Verdict, end End, resp *http.Resp
 	if a.kept != nil {
 		*a.kept = ErrorBody{Raw: []byte(got.raw), Whole: got.whole}
 	}
-	r.Err, r.Status, r.RetryAfter = got.err, end.Code, got.retryAfter
+	r.Err, r.Status, r.RetryAfter = got.err, end.Code, got.err.RetryAfter
 	if got.grab != 0 {
 		r.Err = &arrapi.GrabError{Err: got.err, Reason: got.grab}
 	}
@@ -317,7 +317,7 @@ func (c *Client) changedErr(a *attempt, sent Identity, end End, resp *http.Respo
 			mode = captureNested
 		}
 		got := c.capture(mode, end, resp, r.Path, false)
-		e.Status, r.Status, r.RetryAfter = got.err, end.Code, got.retryAfter
+		e.Status, r.Status, r.RetryAfter = got.err, end.Code, got.err.RetryAfter
 	case resp != nil:
 		discardBody(resp)
 	}

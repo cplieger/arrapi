@@ -43,11 +43,11 @@ The type's doc comments say which error `Err` holds and which server text stays 
 
 Any other answer to a detection request is returned as it came. A 401 is a 401 `*arrapi.StatusError`, and a URL where every detection request answers 404 gives a 404 `*arrapi.StatusError`.
 
-`Info` runs a fresh detection every time, sends one attempt per request and takes at most 5 seconds, so it suits a connection test. `Pin` also detects fresh, under the read budget ([Reads from one server version](#reads-from-one-server-version)). Every other call uses the client's current detection, or detects first when it has none.
+`Info` runs a fresh detection every time, sends one attempt per request and ends with your context's deadline, or after 5 seconds without one, so it suits a connection test. `Pin` also detects fresh, under the read budget ([Reads from one server version](#reads-from-one-server-version)). Every other call uses the client's current detection, or detects first when it has none.
 
 ## Connection check
 
-`sonarr.Check` and `radarr.Check` test a URL and key a setup form has not saved. Each validates them as `New` does, runs the detection `Info` runs (one attempt per request, at most 5 seconds) and returns the same `Info`. It sends nothing beyond the detection, keeps no client, and closes its connections unless you passed `WithHTTPClient`. `WithMaxAttempts`, `WithBaseDelay` and `WithTimeout` have no effect on it.
+`sonarr.Check` and `radarr.Check` test a URL and key a setup form has not saved. Each validates them as `New` does, runs the detection `Info` runs (one attempt per request, until your context's deadline or for 5 seconds without one) and returns the same `Info`. It sends nothing beyond the detection, keeps no client, and closes its connections unless you passed `WithHTTPClient`. `WithMaxAttempts`, `WithBaseDelay` and `WithTimeout` have no effect on it.
 
 A failure is an `*arrapi.CheckError`. Its `Reason` says what to fix, and `errors.Is` and `errors.As` reach the failure it met. [`CheckReason`](https://pkg.go.dev/github.com/cplieger/arrapi/v4#CheckReason)'s doc comments state which failures give each reason and the order a check tries them in:
 
@@ -134,7 +134,7 @@ Setting it does not touch an observer you installed on your own transport: dropp
 - When a server sends an error's status and then hangs, arrapi waits one second for the body and returns the error without its text. After an accepted command whose answer nobody needs, it waits no longer either. A grab's refusal is read to its end, because its text gives the reason.
 - When your context has no deadline, `WithTimeout` (default 120s) bounds each attempt, including the decode of its body. The attempt count then bounds the total.
 - A zero or negative `WithTimeout` or `WithBaseDelay` falls back to its default.
-- `Info` sets its own 5-second bound. A shorter deadline on your context wins.
+- `Info` and `Check` end with your context's deadline, or after 5 seconds without one.
 
 ## Commands
 

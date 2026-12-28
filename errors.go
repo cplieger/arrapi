@@ -6,18 +6,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cplieger/arrapi/v4/internal/statushook"
 	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/textsafe"
 )
-
-func init() {
-	statushook.SetRetryAfter = func(err error, d time.Duration) {
-		if e, ok := errors.AsType[*StatusError](err); ok {
-			e.retryAfter = min(max(d, 0), httpclient.RetryAfterCap)
-		}
-	}
-}
 
 // StatusError is an answer that is not a success, detection probes included: any status
 // but 200 to a GET, any non-2xx to a command.
@@ -29,7 +20,7 @@ type StatusError struct {
 	Body       string // the capture: key redacted, sanitized keeping CR and LF (safe for a sink that escapes them), at most 64 KiB, ending in "..." when cut
 	Path       string // the request path without its query; a detection probe of an announced generation arrapi does not declare reads /api/{current}/system/status
 	Code       int
-	retryAfter time.Duration
+	RetryAfter time.Duration // how long the server asks to wait, at most httpclient.RetryAfterCap; 0 when it does not say
 	// Attributed reports that the answer carried the X-Application-Version of the
 	// detection the request was sent on, which a proxy can copy. It is false for a
 	// detection probe's answer, for the Status inside a *ServerChangedError and for an
@@ -62,8 +53,8 @@ func (e *StatusError) IsTransient() bool {
 	return se.IsTransient()
 }
 
-// RetryAfterHint is the answer's capped Retry-After; 0 when it carried none.
-func (e *StatusError) RetryAfterHint() time.Duration { return e.retryAfter }
+// RetryAfterHint is RetryAfter, for httpclient's retry loops.
+func (e *StatusError) RetryAfterHint() time.Duration { return e.RetryAfter }
 
 // GrabReason is why an arr refused a grab, read from its status and its own message.
 type GrabReason int
@@ -363,7 +354,7 @@ const (
 	CheckBasePath
 	// CheckURL: New refuses the URL, a *StatusError has code 400, which a TLS port can send
 	// to a plain http:// request, or no other reason holds: a dial, DNS, TLS or redirect
-	// failure, a sign-in portal on another origin, or the 5 s bound ending before the
+	// failure, a sign-in portal on another origin, or the check's time ending before the
 	// failing probe's answer arrived.
 	CheckURL
 	// CheckWrongApp: ReasonWrongApp.
@@ -374,7 +365,7 @@ const (
 	CheckNotArrAPI
 	// CheckServer: ReasonDamagedAnswer, a *ServerChangedError, a *StatusError with a code
 	// other than 400, 401, 403 and 404, or a failure to read an accepted (200) probe
-	// answer's body, the 5 s bound ending mid-body included.
+	// answer's body, the check's time ending mid-body included.
 	CheckServer
 )
 
