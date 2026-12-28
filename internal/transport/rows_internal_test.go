@@ -14,9 +14,9 @@ func TestReadRowsCapsTheAnswer(t *testing.T) {
 	const answer = `[{"id":1},{"id":2},{"id":3}]`
 	for limit, whole := range map[int64]bool{int64(len(answer)): true, int64(len(answer)) - 1: false, 20: false} {
 		rows := 0
-		a := &attempt{path: "/api/v3/series", shown: "/api/v3/series", limit: limit, out: new([]*struct{}), row: func(int, []byte) (decodeFault, bool) {
+		a := &attempt{path: "/api/v3/series", shown: "/api/v3/series", limit: limit, out: new([]*struct{}), row: func(int, []byte) error {
 			rows++
-			return decodeFault{}, false
+			return nil
 		}}
 		readErr, err := internalClient(t, "test-key").readRows(a, &http.Response{Body: io.NopCloser(strings.NewReader(answer))})
 		if readErr != nil {

@@ -58,8 +58,8 @@ func FuzzRedactionLeavesNoKey(f *testing.F) {
 
 // FuzzDecodeErrorLeavesNoKey: whatever body and Content-Type a server answers, with an
 // echo of an accepted key in both, the DecodeError's ContentType and Err hold no key,
-// ContentType is one line within its cap, and Error() does not depend on the key the
-// client holds (FuzzDecodeErrorTextIsArrapis pins that it is arrapi's own sentence).
+// ContentType is one line within its cap, and an Err that stays does not depend on the
+// key the client holds (FuzzDecodeErrorTextIsArrapis pins the text).
 func FuzzDecodeErrorLeavesNoKey(f *testing.F) {
 	f.Add("x", `{`, "application/json", 1)
 	f.Add("date", `[{"date":1}]`, "text/html; charset=", 3)
@@ -94,7 +94,7 @@ func FuzzDecodeErrorLeavesNoKey(f *testing.F) {
 			t.Fatalf("key %q: body %q gave an Err rendering it: %v", key, body, de.Err)
 		}
 		_, _, other := decodeBody(internalClient(t, "unrelated-client-key"), []byte(body), contentType, &otherOut)
-		if other == nil || other.Error() != de.Error() {
+		if other == nil || de.Err != nil && other.Error() != de.Error() {
 			t.Fatalf("key %q: body %q gave Error() %q, but %v under another key", key, body, de.Error(), other)
 		}
 	})

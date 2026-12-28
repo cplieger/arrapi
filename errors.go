@@ -3,9 +3,9 @@ package arrapi
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
-	"github.com/cplieger/arrapi/v4/internal/decodehook"
 	"github.com/cplieger/arrapi/v4/internal/statushook"
 	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/textsafe"
@@ -15,12 +15,6 @@ func init() {
 	statushook.SetRetryAfter = func(err error, d time.Duration) {
 		if e, ok := errors.AsType[*StatusError](err); ok {
 			e.retryAfter = min(max(d, 0), httpclient.RetryAfterCap)
-		}
-	}
-	decodehook.New = func(f decodehook.Fields) error {
-		return &DecodeError{
-			Err: f.Err, Method: f.Method, Path: f.Path, ContentType: f.ContentType,
-			field: f.Field, reason: f.Reason, Status: f.Status,
 		}
 	}
 }
@@ -172,42 +166,31 @@ func (e *RedirectRefusedError) Error() string {
 
 // DecodeError is an answer arrapi accepted whose body did not decode into the type the
 // call reads or, for a file read, an answer that is empty or not the media type the
-// call reads. Its own fields and its Error text hold no byte of the body: Error renders
-// arrapi's own sentence, naming the path, a field the type declares and the Go type.
-// Err is the one exception: when it is a *json.SyntaxError, its text quotes the one
-// invalid character or escape sequence, at most 12 bytes, escaped by Go's quoting. No
-// Offset reaches Err, since an answer's bytes or a field type can choose it.
+// call reads. Its own fields and its Error text hold no byte of the body.
 type DecodeError struct {
-	Err    error  // the decoder's error as Unwrap describes it, or nil
+	// Err is what is wrong: a [*jsonx.Error] with the kind of the fault, its byte and
+	// its path, "list item 3: " before it for a row of the library list, or a sentence
+	// of arrapi's own. An error below the *jsonx.Error can quote the value. It is nil
+	// where it would render the client's key.
+	Err    error
 	Method string // the request method; "GET" on every DecodeError arrapi returns; a logged one from a command's answer says "POST"
 	Path   string // the request path relative to the base URL, without its query, as StatusError.Path carries it
 	// ContentType is the answer's Content-Type media type for display: parameters
 	// dropped, case kept, key redacted, single-line, at most 64 bytes; "" when absent.
 	ContentType string
-	field       string
-	reason      string
 	Status      int // the answer's HTTP status; 200 for every DecodeError arrapi returns, since a read or probe accepts only 200
 }
 
-// Error renders "arrapi: decode <path>: [field <field>: ]<reason>" on one line, with
-// "the answer does not decode" as the reason of a value built outside arrapi. It
-// never renders Err.
+// Error renders "arrapi: decode <path>: <what is wrong>" on one line.
 func (e *DecodeError) Error() string {
-	reason := e.reason
-	if reason == "" {
-		reason = "the answer does not decode"
+	what := "the answer does not decode"
+	if e.Err != nil {
+		what = strings.Replace(textsafe.SanitizeSingleLine(e.Err.Error()), "jsonx: ", "", 1)
 	}
-	path := textsafe.SanitizeSingleLine(e.Path)
-	if e.field != "" {
-		return "arrapi: decode " + path + ": field " + e.field + ": " + reason
-	}
-	return "arrapi: decode " + path + ": " + reason
+	return "arrapi: decode " + textsafe.SanitizeSingleLine(e.Path) + ": " + what
 }
 
-// Unwrap returns Err: a *json.SyntaxError with its text and no offset, a
-// *json.UnmarshalTypeError rebuilt from its kind word, the declared field path and a
-// Go type the call's target declares, or nil: for any other decoder error, a null
-// answer or item, a refused file, and whenever its text would render the client's key.
+// Unwrap returns Err.
 func (e *DecodeError) Unwrap() error { return e.Err }
 
 // UnsupportedReason says why arrapi cannot read the server that answered. Detection

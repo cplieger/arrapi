@@ -15,7 +15,9 @@ func TestConcurrentReadsAreSafe(t *testing.T) {
 	f.set(reply(200, v4, `[{"id":1}]`))
 	const n = 16
 	var wg sync.WaitGroup
-	results := make([][]struct{ ID int }, n)
+	results := make([][]struct {
+		ID int `json:"id"`
+	}, n)
 	errs := make([]error, n)
 	for i := range n {
 		wg.Go(func() {

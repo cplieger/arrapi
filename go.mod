@@ -4,6 +4,7 @@ go 1.27.5
 
 require (
 	github.com/cplieger/go/httpclient/v2 v2.0.0-dev.37
+	github.com/cplieger/go/jsonx/v2 v2.0.0-dev.3
 	github.com/cplieger/go/masked v1.1.0-dev.3
 	github.com/cplieger/go/textsafe v1.2.0-dev.3
 	github.com/dlclark/regexp2/v2 v2.18.0

@@ -2,6 +2,14 @@
 
 This page lists, newest first, what a change asks of a caller. A version that asks nothing has no section here. To see the steps between two versions, run `git diff <old tag>..<new tag> -- docs/migrating.md` in a clone of this repository. Pin one exact dev tag of `github.com/cplieger/arrapi/v4`.
 
+## An answer that does not decode names the exact place
+
+arrapi decodes with `jsonx` from `github.com/cplieger/go/jsonx/v2` now.
+
+- **If you look for a `*json.SyntaxError` or a `*json.UnmarshalTypeError` under an `*arrapi.DecodeError`**, look for the `*jsonx.Error` instead. Its `Kind` says what is wrong, such as `jsonx.Malformed` or `jsonx.WrongType`. Its `Offset` and `Path(nil)` say where.
+- **If a test compares the text of a decode error**, change the text. `field tags: item 1 is null` is now `null item at byte 18 in [0].tags[1]`.
+- **If your tests answer with JSON of their own**, write every name as Sonarr and Radarr write it, `tvdbId` and not `TvdbId`. A name in another case is no longer read. A name that comes twice in one object, and text that is not valid UTF-8, are errors.
+
 ## The address is read as in the other libraries
 
 `New` and `Check` read the server's address with httpclient's `ParseBaseURL`. The error for a wrong one holds an `*httpclient.BaseURLError`, whose `Reason` is one word for your settings page.
@@ -121,26 +129,6 @@ if pce, ok := httpclient.ProxyConnectErrorOf(err); ok {
 ```
 
 Check: point `WithProxy` at a proxy that answers `CONNECT` with 407 and expect the reason `proxy_auth_required`.
-
-## Upgrading from v4.0.0-dev.1
-
-### A decode error names no byte position
-
-`DecodeError.Error()` reads `invalid JSON` where it read `invalid JSON at byte N`, and the `*json.SyntaxError` and `*json.UnmarshalTypeError` that `Unwrap` returns carry an `Offset` of 0, since the answer's bytes choose that position. This reaches a caller that renders `Offset` or reads the byte position out of the text.
-
-```go
-// Before.
-if se, ok := errors.AsType[*json.SyntaxError](err); ok {
-	log.Printf("invalid JSON at byte %d", se.Offset)
-}
-
-// Now: Offset is always 0, so leave it out.
-if _, ok := errors.AsType[*json.SyntaxError](err); ok {
-	log.Print("invalid JSON")
-}
-```
-
-Check: point a read at a server whose answer is not JSON and expect `invalid JSON` with no byte position.
 
 ## Upgrading from v3 to v4
 

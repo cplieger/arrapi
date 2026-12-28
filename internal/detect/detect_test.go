@@ -722,7 +722,7 @@ func TestDetectMalformedGenerationTokens(t *testing.T) {
 }
 
 func TestDetectPresentationIsBounded(t *testing.T) {
-	hostile := "Ra\r\ndarr\u202e" + strings.Repeat("\xff", 300) + strings.Repeat("y", 400<<10)
+	hostile := "Ra\r\ndarr\u202e" + strings.Repeat("\ufffd", 100) + strings.Repeat("y", 400<<10)
 	bounded := func(t *testing.T, what, s string) {
 		t.Helper()
 		if len(s) > 64 || strings.ContainsAny(s, "\r\n\u202e") || !utf8.ValidString(s) {

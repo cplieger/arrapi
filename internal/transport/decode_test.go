@@ -12,6 +12,7 @@ import (
 
 	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/arrapi/v4/internal/transport"
+	"github.com/cplieger/go/jsonx/v2"
 	"github.com/cplieger/go/masked"
 )
 
@@ -43,39 +44,9 @@ func (s *shapeToken) UnmarshalJSON(b []byte) error {
 
 var _ json.Unmarshaler = (*shapeToken)(nil)
 
-// wantCause is the Err a DecodeError carries: kind "syntax" with no offset, kind
-// "type" with its kind word, field and Go type, or kind "" for nil.
-type wantCause struct {
-	kind, value, field, goType string
-}
-
-func checkCause(t *testing.T, got error, want wantCause) {
-	t.Helper()
-	switch want.kind {
-	case "syntax":
-		se, ok := got.(*json.SyntaxError)
-		if !ok || se.Offset != 0 {
-			t.Errorf("Err = %#v, want a *json.SyntaxError with no offset", got)
-		}
-	case "type":
-		te, ok := got.(*json.UnmarshalTypeError)
-		if !ok {
-			t.Errorf("Err = %#v, want a *json.UnmarshalTypeError", got)
-			return
-		}
-		if te.Value != want.value || te.Field != want.field || te.Type == nil || te.Type.String() != want.goType || te.Err != nil {
-			t.Errorf("Err = %#v, want Value %q, Field %q, Type %s and no Err", te, want.value, want.field, want.goType)
-		}
-	default:
-		if got != nil {
-			t.Errorf("Err = %#v, want nil", got)
-		}
-	}
-}
-
 // TestDecodeErrorAtEverySite pins, for each place an accepted answer fails to decode,
 // the *arrapi.DecodeError a read returns: GET, the path without its query, status
-// 200, arrapi's sentence and the scrubbed decoder error.
+// 200 and what is wrong.
 func TestDecodeErrorAtEverySite(t *testing.T) {
 	const path = "/api/v3/episode"
 	list := func(ctx context.Context, c *transport.Client, d *transport.Detection) error {
@@ -85,22 +56,22 @@ func TestDecodeErrorAtEverySite(t *testing.T) {
 	for _, tc := range []struct {
 		name, body, want string
 		read             func(context.Context, *transport.Client, *transport.Detection) error
-		cause            wantCause
+		kind             jsonx.Kind
 	}{
-		{"invalid JSON", `[{"id":1}`, "invalid JSON", list, wantCause{kind: "syntax"}},
-		{"a type error at the top level", `"x"`, "a JSON string cannot decode into int", func(ctx context.Context, c *transport.Client, d *transport.Detection) error {
+		{"invalid JSON", `[{"id":1}`, "malformed at byte 9", list, jsonx.Malformed},
+		{"a type error at the top level", `"x"`, "wrong type at byte 0: want number, got string", func(ctx context.Context, c *transport.Client, d *transport.Detection) error {
 			var n int
 			return c.GetJSON(ctx, d, path+"?seriesId=1", transport.MaxObjectBytes, &n).Err
-		}, wantCause{kind: "type", value: "string", goType: "int"}},
-		{"a type error under a declared field", `[{"id":"x"}]`, "field id: a JSON string cannot decode into int", list, wantCause{kind: "type", value: "string", field: "id", goType: "int"}},
-		{"a date that is not RFC 3339", `[{"date":"x"}]`, "a date-time is not RFC 3339", list, wantCause{}},
-		{"a value its own type refuses", `[{"shape":{}}]`, "the answer does not match the expected shape", list, wantCause{}},
-		{"a null answer", `null`, "the answer is null", list, wantCause{}},
-		{"a null item of a declared array", `[{"id":1,"tags":[null]}]`, "field tags: item 0 is null", list, wantCause{}},
+		}, jsonx.WrongType},
+		{"a type error under a declared field", `[{"id":"x"}]`, "wrong type at byte 7 in [0].id: want number, got string", list, jsonx.WrongType},
+		{"a date that is not RFC 3339", `[{"date":"x"}]`, "wrong type at byte 9 in [0].date", list, jsonx.WrongType},
+		{"a value its own type refuses", `[{"shape":{}}]`, "wrong type at byte 10 in [0].shape", list, jsonx.WrongType},
+		{"a null answer", `null`, "the answer is null", list, ""},
+		{"a null item of a declared array", `[{"id":1,"tags":[null]}]`, "null item at byte 17 in [0].tags[0]", list, jsonx.NullItem},
 		{"a null item of the list", `[{"id":1},null]`, "list item 1 is null", func(ctx context.Context, c *transport.Client, d *transport.Detection) error {
 			_, res := transport.GetList(ctx, c, d, path+"?seriesId=1", func(r *siteRecord) int { return r.ID })
 			return res.Err
-		}, wantCause{}},
+		}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFake(t, nil)
@@ -118,7 +89,9 @@ func TestDecodeErrorAtEverySite(t *testing.T) {
 			if de.Method != http.MethodGet || de.Path != path || de.Status != http.StatusOK {
 				t.Errorf("DecodeError = {Method %q, Path %q, Status %d}, want {GET, %s, 200}", de.Method, de.Path, de.Status, path)
 			}
-			checkCause(t, de.Err, tc.cause)
+			if got := transport.DecodeKind(t, err); got != tc.kind {
+				t.Errorf("Err is of kind %q, want %q", got, tc.kind)
+			}
 			if errors.Unwrap(de) != de.Err {
 				t.Errorf("Unwrap() = %v, want Err %v", errors.Unwrap(de), de.Err)
 			}
@@ -318,8 +291,7 @@ func TestNeverADecodeError(t *testing.T) {
 }
 
 // TestDecodeErrorRedactsTheKey pins that a key the server echoes into a body reaches
-// neither the DecodeError's text nor its Err, and that a cause whose text would
-// render a short hand-set key is dropped while the error keeps its type and text.
+// neither the DecodeError's text nor its Err: a cause that would render it is dropped.
 func TestDecodeErrorRedactsTheKey(t *testing.T) {
 	const path = "/api/v3/history/since"
 	decode := func(t *testing.T, key, body string, out any) *arrapi.DecodeError {
@@ -346,10 +318,9 @@ func TestDecodeErrorRedactsTheKey(t *testing.T) {
 			M map[string]int `json:"m"`
 		}
 		de := decode(t, key, `{"m":{"`+key+`":"x"}}`, &out)
-		if want := "arrapi: decode " + path + ": a JSON string cannot decode into int"; de.Error() != want {
+		if want := "arrapi: decode " + path + ": wrong type at byte 26 in m[*]: want number, got string"; de.Error() != want {
 			t.Errorf("Error() = %q, want %q", de.Error(), want)
 		}
-		checkCause(t, de.Err, wantCause{kind: "type", value: "string", goType: "int"})
 	})
 	t.Run("a date holding the key", func(t *testing.T) {
 		const key = "2024-date-echo-key-77"
@@ -357,15 +328,14 @@ func TestDecodeErrorRedactsTheKey(t *testing.T) {
 			D time.Time `json:"d"`
 		}
 		de := decode(t, key, `{"d":"`+key+`"}`, &out)
-		if want := "arrapi: decode " + path + ": a date-time is not RFC 3339"; de.Error() != want {
+		if want := "arrapi: decode " + path + ": the answer does not decode"; de.Error() != want {
 			t.Errorf("Error() = %q, want %q", de.Error(), want)
 		}
-		checkCause(t, de.Err, wantCause{})
 	})
-	t.Run("a 1-byte key the syntax error quotes", func(t *testing.T) {
+	t.Run("a key the error's text holds", func(t *testing.T) {
 		var out []siteRecord
-		de := decode(t, "x", `{x`, &out)
-		if want := "arrapi: decode " + path + ": invalid JSON"; de.Error() != want {
+		de := decode(t, "malformed", `{x`, &out)
+		if want := "arrapi: decode " + path + ": the answer does not decode"; de.Error() != want {
 			t.Errorf("Error() = %q, want %q", de.Error(), want)
 		}
 		if de.Err != nil || de.Status != http.StatusOK || de.Path != path {

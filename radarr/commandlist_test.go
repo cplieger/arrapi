@@ -122,7 +122,7 @@ func TestCommandsStatusOverTheWire(t *testing.T) {
 	}
 	f.on("GET /api/v3/command", ans(200, vRadarr, `[{"id":1,"status":{}}]`))
 	_, err = c.Commands(t.Context())
-	if want := "arrapi: decode /api/v3/command: field status: a JSON object cannot decode into arrapi.CommandStatus"; err == nil || err.Error() != want {
+	if want := "arrapi: decode /api/v3/command: wrong type at byte 18 in [0].status"; err == nil || err.Error() != want {
 		t.Errorf("Commands over an object status = %v, want %q", err, want)
 	}
 }

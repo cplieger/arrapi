@@ -1,8 +1,8 @@
 package sonarr
 
 import (
-	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/go/jsonx/v2"
 )
 
 // engineCase is one engine's server shape and the bodies its paths answer.
@@ -297,7 +298,7 @@ func TestHistoryForSeriesMissingSeriesIsStatusError(t *testing.T) {
 }
 
 // TestHistorySinceDecodeErrorNamesTheField pins the decode error a caller sees for a
-// record of a kind no server writes: the field and the type, none of the value.
+// record of a kind no server writes: the place, none of the value.
 func TestHistorySinceDecodeErrorNamesTheField(t *testing.T) {
 	for name, ec := range engineCases() {
 		t.Run(name, func(t *testing.T) {
@@ -305,7 +306,7 @@ func TestHistorySinceDecodeErrorNamesTheField(t *testing.T) {
 			f.on("GET "+ec.prefix+"/history/since", ans(200, ec.version,
 				`[{"id":1,"seriesId":1,"date":"2001-01-01T00:00:01Z","eventType":{"token":"grabbed-7f3a"}}]`))
 			_, err := c.HistorySince(t.Context(), time.Unix(0, 0))
-			want := "arrapi: decode " + ec.prefix + "/history/since: field eventType: a JSON object cannot decode into sonarr.EventType"
+			want := "arrapi: decode " + ec.prefix + "/history/since: wrong type at byte 64 in [0].eventType"
 			if err == nil || err.Error() != want {
 				t.Errorf("HistorySince = %v, want %q", err, want)
 			}
@@ -339,14 +340,14 @@ func TestSeriesDecodeErrorIsTyped(t *testing.T) {
 	if !ok {
 		t.Fatalf("Series error = %v (%T), want an *arrapi.DecodeError", err, err)
 	}
-	if want := "arrapi: decode /api/v3/series: field tvdbId: a JSON string cannot decode into int"; de.Error() != want {
-		t.Errorf("Error() = %q, want %q", de.Error(), want)
+	if got := de.Error(); !strings.HasPrefix(got, "arrapi: decode /api/v3/series: list item 0: wrong type at byte ") || !strings.HasSuffix(got, " in tvdbId: want number, got string") {
+		t.Errorf("Error() = %q, want the place and the two kinds", got)
 	}
 	if de.Method != http.MethodGet || de.Path != "/api/v3/series" || de.Status != http.StatusOK {
 		t.Errorf("DecodeError = {Method %q, Path %q, Status %d}, want {GET, /api/v3/series, 200}", de.Method, de.Path, de.Status)
 	}
-	if te, ok := de.Err.(*json.UnmarshalTypeError); !ok || te.Value != "string" || te.Field != "tvdbId" {
-		t.Errorf("Err = %#v, want a *json.UnmarshalTypeError of a string at tvdbId", de.Err)
+	if e, ok := errors.AsType[*jsonx.Error](de); !ok || e.Kind != jsonx.WrongType || e.Path(nil) != "tvdbId" {
+		t.Errorf("Err = %v, want a wrong type at tvdbId", de.Err)
 	}
 	if n := count(f, v4Series); n != 1 {
 		t.Errorf("Series sent %d series requests, want 1", n)
@@ -475,11 +476,12 @@ func TestNestedNullItemIsRejected(t *testing.T) {
 				path := ec.prefix + n.route
 				f.on("GET "+path, ans(200, ec.version, n.body))
 				err := n.read(c)
-				idx := "0"
-				if strings.Contains(n.body, ",null]") {
-					idx = "1"
+				text, at := ": null item at byte %d in [0].%s[%d]", strings.Index(n.body, "null")
+				if n.route == "/series" { // read row by row
+					text, at = ": list item 0: null item at byte %d in %s[%d]", at-1
 				}
-				want := "arrapi: decode " + path + ": field " + n.field + ": item " + idx + " is null"
+				want := fmt.Sprintf(text, at, n.field, strings.Count(n.body, ",null"))
+				want = "arrapi: decode " + path + want
 				if err == nil || err.Error() != want {
 					t.Errorf("err = %v, want %q", err, want)
 				}

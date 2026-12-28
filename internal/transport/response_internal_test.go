@@ -1,7 +1,6 @@
 package transport
 
 import (
-	"reflect"
 	"strings"
 	"testing"
 )
@@ -122,16 +121,5 @@ func TestStatusErrorBodyOfExactlyTheWindowIsNotLost(t *testing.T) {
 	se := captureBody(t, body, key)
 	if se.Message != "m" || strings.HasSuffix(se.Body, cutMarker) {
 		t.Errorf("Message = %q, Body ends %q; want m and no cut", se.Message, se.Body[len(se.Body)-8:])
-	}
-}
-
-func TestDeclaredNamesReadsPastAnUndecodedField(t *testing.T) {
-	type dto struct {
-		hidden int
-		Skip   int `json:"-"`
-		Kept   int `json:"kept"`
-	}
-	if names := declaredNames(reflect.TypeFor[dto]()); !names["kept"] || names["Skip"] || names["hidden"] {
-		t.Errorf("declaredNames = %v, want kept only", names)
 	}
 }

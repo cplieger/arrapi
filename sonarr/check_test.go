@@ -3,7 +3,6 @@ package sonarr
 import (
 	"context"
 	"crypto/tls"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -11,7 +10,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"reflect"
 	"strings"
 	"sync"
 	"syscall"
@@ -21,6 +19,7 @@ import (
 
 	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/arrapi/v4/arrtest"
+	"github.com/cplieger/go/jsonx/v2"
 	"github.com/cplieger/go/masked"
 )
 
@@ -431,12 +430,12 @@ func TestCheckServer(t *testing.T) {
 	for _, tc := range []struct {
 		name, key, ct, body string
 		wantContentType     string
-		wantCause           reflect.Type
+		wantCause           jsonx.Kind
 	}{
-		{"cut JSON", testKeyText, "application/json; charset=utf-8", `{"appName":"Son`, "application/json", reflect.TypeFor[*json.SyntaxError]()},
-		{"cut problem JSON", testKeyText, "application/problem+json", `{"a`, "application/problem+json", reflect.TypeFor[*json.SyntaxError]()},
-		{"a key the media type holds", "json", "application/json", `{"appName":"Son`, "application/[redacted]", reflect.TypeFor[*json.SyntaxError]()},
-		{"a key the syntax error holds", "end", "application/json", `{"appName":"Son`, "application/json", nil},
+		{"cut JSON", testKeyText, "application/json; charset=utf-8", `{"appName":"Son`, "application/json", jsonx.Malformed},
+		{"cut problem JSON", testKeyText, "application/problem+json", `{"a`, "application/problem+json", jsonx.Malformed},
+		{"a key the media type holds", "json", "application/json", `{"appName":"Son`, "application/[redacted]", ""},
+		{"a key the error's text holds", "jsonx", "application/json", `{"appName":"Son`, "application/json", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFake().sonarr4(v4)
@@ -457,8 +456,12 @@ func TestCheckServer(t *testing.T) {
 			if de.ContentType != tc.wantContentType {
 				t.Errorf("DecodeError.ContentType = %q, want %q", de.ContentType, tc.wantContentType)
 			}
-			if got := reflect.TypeOf(de.Err); got != tc.wantCause {
-				t.Errorf("DecodeError.Err is a %v, want a %v", got, tc.wantCause)
+			var got jsonx.Kind
+			if e, ok := errors.AsType[*jsonx.Error](de); ok {
+				got = e.Kind
+			}
+			if got != tc.wantCause {
+				t.Errorf("DecodeError.Err = %v, want kind %q", de.Err, tc.wantCause)
 			}
 			for _, e := range errorTree(err) {
 				if strings.Contains(e.Error(), tc.key) {

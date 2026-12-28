@@ -2,8 +2,8 @@ package sonarr
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
-	"reflect"
 	"time"
 
 	"github.com/cplieger/arrapi/v4"
@@ -76,13 +76,10 @@ type HistoryRecord struct {
 // eventToken is a wire eventType: its string token, else 0.
 type eventToken EventType
 
-// RefusalType is the type a refused value names: EventType.
-func (*eventToken) RefusalType() reflect.Type { return reflect.TypeFor[EventType]() }
-
 // UnmarshalJSON maps an unknown token, a number and null to 0.
 func (e *eventToken) UnmarshalJSON(b []byte) error {
 	*e = 0
-	s, err := stringToken(b, "eventType", e.RefusalType())
+	s, err := stringToken(b)
 	if s == "" {
 		return err
 	}
@@ -94,9 +91,8 @@ func (e *eventToken) UnmarshalJSON(b []byte) error {
 // number or null. Sonarr registers JsonStringEnumConverter with allowIntegerValues
 // (NzbDrone.Common/Serializer/System.Text.Json/STJson.cs), so a value outside the enum
 // is written as a number, and one such item must not fail the whole read. No server
-// writes another kind, which is refused naming field and typ: encoding/json returns an
-// UnmarshalJSON method's error with no field path of its own.
-func stringToken(b []byte, field string, typ reflect.Type) (string, error) {
+// writes another kind, which is refused.
+func stringToken(b []byte) (string, error) {
 	switch c := b[0]; {
 	case c == '"':
 		var s string
@@ -104,18 +100,8 @@ func stringToken(b []byte, field string, typ reflect.Type) (string, error) {
 		return s, err
 	case c == 'n', c == '-', c >= '0' && c <= '9':
 		return "", nil
-	default:
-		return "", &json.UnmarshalTypeError{Value: tokenKind(c), Type: typ, Field: field}
 	}
+	return "", errTokenKind
 }
 
-// tokenKind names the JSON kind a value opening with c has, among those stringToken refuses.
-func tokenKind(c byte) string {
-	switch c {
-	case '{':
-		return "object"
-	case '[':
-		return "array"
-	}
-	return "bool"
-}
+var errTokenKind = errors.New("neither a string nor a number")

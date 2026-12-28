@@ -93,7 +93,7 @@ func TestGetSucceedsOnlyOn200(t *testing.T) {
 				if res.Err != nil {
 					t.Fatalf("GetJSON 200: %v", res.Err)
 				}
-				if len(out) != 1 || out[0]["id"] != float64(1) {
+				if len(out) != 1 || out[0]["id"] != json.Number("1") {
 					t.Errorf("GetJSON 200 decoded %v", out)
 				}
 				return
@@ -260,15 +260,15 @@ func TestGetJSONDecodeErrorCarriesNoServerText(t *testing.T) {
 	tests := []struct {
 		name, key, body, want string
 	}{
-		{"a key echoed into a date field", testKeyText, `[{"date":"` + testKeyText + `"}]`, "a date-time is not RFC 3339"},
+		{"a key echoed into a date field", testKeyText, `[{"date":"` + testKeyText + `"}]`, "the answer does not decode"},
 		{
 			"a digit-prefixed key echoed into a date field", "20241f3c9a7b4e2d8c6a5b3f1e0d9c8b", // gitleaks:allow
-			`[{"date":"20241f3c9a7b4e2d8c6a5b3f1e0d9c8b"}]`, "a date-time is not RFC 3339", // gitleaks:allow
+			`[{"date":"20241f3c9a7b4e2d8c6a5b3f1e0d9c8b"}]`, "the answer does not decode", // gitleaks:allow
 		},
-		{"a key echoed escaped, which decoding rebuilds", testKeyText, `[{"date":"` + strings.ReplaceAll(testKeyText, "-", `\u002d`) + `"}]`, "a date-time is not RFC 3339"},
-		{"a digits key echoed as a number", "20241234567890123456789012345678", `[{"id":20241234567890123456789012345678}]`, "field id: a JSON number cannot decode into int"},
-		{"a long multi-line value", testKeyText, `[{"date":"` + strings.Repeat(`x\n\u202e`, 20000) + `"}]`, "a date-time is not RFC 3339"},
-		{"malformed JSON", testKeyText, `{not json`, "invalid JSON"},
+		{"a key echoed escaped, which decoding rebuilds", testKeyText, `[{"date":"` + strings.ReplaceAll(testKeyText, "-", `\u002d`) + `"}]`, "the answer does not decode"},
+		{"a digits key echoed as a number", "20241234567890123456789012345678", `[{"id":20241234567890123456789012345678}]`, "wrong type at byte 7 in [0].id"},
+		{"a long multi-line value", testKeyText, `[{"date":"` + strings.Repeat(`x\n\u202e`, 20000) + `"}]`, "wrong type at byte 9 in [0].date"},
+		{"malformed JSON", testKeyText, `{not json`, "malformed at byte 2"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -288,7 +288,6 @@ func TestGetJSONDecodeErrorCarriesNoServerText(t *testing.T) {
 			if want := "arrapi: decode " + path + ": " + tc.want; res.Err == nil || res.Err.Error() != want {
 				t.Fatalf("error = %v, want %q", res.Err, want)
 			}
-			transport.AssertDecodeCause(t, res.Err)
 			assertChainClean(t, res.Err, tc.key, tc.key[4:])
 		})
 	}
@@ -316,7 +315,9 @@ func TestLargeStreamedListDecodes(t *testing.T) {
 		_, _ = bw.WriteString("]")
 		_ = bw.Flush()
 	})
-	var out []struct{ ID int }
+	var out []struct {
+		ID int `json:"id"`
+	}
 	if res := c.GetJSON(t.Context(), d, "/api/v3/series", transport.MaxListBytes, &out); res.Err != nil {
 		t.Fatalf("GetJSON: %v", res.Err)
 	}

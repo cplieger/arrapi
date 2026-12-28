@@ -1,13 +1,15 @@
 package transport
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"reflect"
 
 	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/go/jsonx/v2"
 )
 
 // readRows reads a list answer row by row and gives each row's JSON to a.row, so the
@@ -17,13 +19,13 @@ import (
 func (c *Client) readRows(a *attempt, resp *http.Response) (readErr, err error) {
 	defer resp.Body.Close()
 	body := &rowReader{r: resp.Body, limit: a.limit, left: a.limit + 1, row: 2 * MaxObjectBytes}
-	fault, bad := scanRows(json.NewDecoder(body), body, a)
+	fault := scanRows(jsontext.NewDecoder(body), body, a)
 	switch {
 	case body.over != 0:
 		return nil, &arrapi.ResponseTooLargeError{Path: a.shown, Limit: body.over}
 	case body.err != nil:
 		return body.err, nil
-	case bad:
+	case fault != nil:
 		return nil, c.decodeFailure(a, resp, fault)
 	}
 	return nil, nil
@@ -31,81 +33,73 @@ func (c *Client) readRows(a *attempt, resp *http.Response) (readErr, err error) 
 
 // scanRows gives a.row each row of the list dec reads. body's own failure can end the
 // scan as a fault, so its caller judges body first.
-func scanRows(dec *json.Decoder, body *rowReader, a *attempt) (f decodeFault, bad bool) {
-	list := reflect.TypeOf(a.out)
-	first, err := dec.Token()
-	if err != nil {
-		return newDecodeError(list, cutAsSyntax(err)), true
+func scanRows(dec *jsontext.Decoder, body *rowReader, a *attempt) error {
+	switch kind := dec.PeekKind(); kind {
+	case '[':
+	case 'n':
+		return errNullAnswer
+	case jsontext.KindInvalid:
+		_, err := dec.ReadToken()
+		return brokenAt(err)
+	default:
+		got := map[jsontext.Kind]string{'{': "object", '"': "string", '0': "number", 't': "boolean", 'f': "boolean"}[kind]
+		return &jsonx.Error{Kind: jsonx.WrongType, Want: "array", Got: got, Offset: -1}
 	}
-	if first != json.Delim('[') {
-		return notAList(a.out, first), true
+	if _, err := dec.ReadToken(); err != nil {
+		return brokenAt(err)
 	}
 	for i := 0; ; i++ {
 		body.row = 2 * MaxObjectBytes
-		if !dec.More() {
+		if dec.PeekKind() == ']' {
 			break
 		}
-		var row json.RawMessage
-		if err := dec.Decode(&row); err != nil {
-			return newDecodeError(list, cutAsSyntax(err)), true
+		row, err := dec.ReadValue()
+		if err != nil {
+			return brokenAt(err)
 		}
 		if len(row) > MaxObjectBytes {
 			body.over = MaxObjectBytes
-			return f, true
+			return nil
 		}
-		if f, bad := a.row(i, row); bad {
-			return f, true
+		if err := a.row(i, row); err != nil {
+			return err
 		}
 	}
-	if _, err := dec.Token(); err != nil {
-		return newDecodeError(list, cutAsSyntax(err)), true
+	if _, err := dec.ReadToken(); err != nil {
+		return brokenAt(err)
 	}
 	body.row = body.left + 1 // no row: only blanks can follow
-	switch _, err := dec.Token(); {
-	case err == nil:
-		return newDecodeError(list, json.Unmarshal([]byte("[] []"), new(any))), true
-	case !errors.Is(err, io.EOF):
-		return newDecodeError(list, err), true
+	end := dec.InputOffset()
+	if _, err := dec.ReadToken(); !errors.Is(err, io.EOF) {
+		return &jsonx.Error{Kind: jsonx.TrailingData, Offset: end}
 	}
-	return decodeFault{}, false
+	return nil
 }
 
-// cutAsSyntax is err, or json.Unmarshal's error for the same cut answer where the
-// decoder reports the end of its input.
-func cutAsSyntax(err error) error {
-	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-		return json.Unmarshal([]byte("["), new(any))
+// brokenAt is the fault of a list whose text dec refused with err.
+func brokenAt(err error) error {
+	e := &jsonx.Error{Kind: jsonx.Malformed, Offset: -1}
+	if at, ok := errors.AsType[*jsontext.SyntacticError](err); ok {
+		e.Offset = at.ByteOffset
 	}
-	return err
-}
-
-// notAList is the fault of an answer that starts with first in place of a list.
-func notAList(out any, first json.Token) decodeFault {
-	if first == nil {
-		return decodeFault{reason: "the answer is null"}
+	if errors.Is(err, jsontext.ErrDuplicateName) {
+		e.Kind = jsonx.DuplicateName
 	}
-	value := []byte("{}")
-	if _, object := first.(json.Delim); !object {
-		value, _ = json.Marshal(first)
-	}
-	return newDecodeError(reflect.TypeOf(out), json.Unmarshal(value, out))
+	return e
 }
 
 // decodeRow decodes row i of a list into w, a pointer to its wire type.
-func decodeRow(i int, row []byte, w any) (f decodeFault, bad bool) {
+func decodeRow(i int, row []byte, w any) error {
 	if string(row) == "null" {
-		return decodeFault{reason: listItem(i) + " is null"}, true
+		return fmt.Errorf("list item %d is null", i)
 	}
-	if err := json.Unmarshal(row, w); err != nil {
-		return newDecodeError(reflect.TypeOf(w), err), true
-	}
-	if field, at, found := nullItem(row, reflect.TypeOf(w)); found {
-		return nullItemFault(field, at), true
+	if err := decodeJSON(row, w); err != nil {
+		return fmt.Errorf("list item %d: %w", i, err)
 	}
 	if lacksID(reflect.ValueOf(w).Elem()) {
-		return decodeFault{reason: listItem(i) + " has no id of 1 or more"}, true
+		return itemWithoutID(i)
 	}
-	return decodeFault{}, false
+	return nil
 }
 
 // rowReader reads r within the bytes left for the current row and for the answer.

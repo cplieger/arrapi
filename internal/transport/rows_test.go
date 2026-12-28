@@ -3,7 +3,6 @@ package transport_test
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"reflect"
@@ -39,21 +38,18 @@ func TestGetLibraryAnswersAsGetListDoes(t *testing.T) {
 			if !reflect.DeepEqual(got, want) {
 				t.Errorf("GetLibrary = %#v, want %#v", got, want)
 			}
-			if fmt.Sprintf("%T", errors.Unwrap(res.Err)) != fmt.Sprintf("%T", errors.Unwrap(wantRes.Err)) {
-				t.Errorf("GetLibrary's error wraps %T, want %T", errors.Unwrap(res.Err), errors.Unwrap(wantRes.Err))
+			if (res.Err == nil) != (wantRes.Err == nil) || res.Verdict != wantRes.Verdict || res.Next != wantRes.Next {
+				t.Fatalf("GetLibrary = (%v, %v, %v), want (%v, %v, %v)", res.Err, res.Verdict, res.Next, wantRes.Err, wantRes.Verdict, wantRes.Next)
 			}
-			if errText(res.Err) != errText(wantRes.Err) || res.Verdict != wantRes.Verdict || res.Next != wantRes.Next {
-				t.Errorf("GetLibrary = (%q, %v, %v), want (%q, %v, %v)", errText(res.Err), res.Verdict, res.Next, errText(wantRes.Err), wantRes.Verdict, wantRes.Next)
+			if res.Err == nil {
+				return
+			}
+			kind, wantKind := transport.DecodeKind(t, res.Err), transport.DecodeKind(t, wantRes.Err)
+			if kind != wantKind || kind == "" && res.Err.Error() != wantRes.Err.Error() {
+				t.Errorf("GetLibrary's error is %q (%v), want %q (%v)", kind, res.Err, wantKind, wantRes.Err)
 			}
 		})
 	}
-}
-
-func errText(err error) string {
-	if err == nil {
-		return ""
-	}
-	return err.Error()
 }
 
 // A library over the cap of the other lists is read; a row over the cap of one resource

@@ -2,8 +2,6 @@ package sonarr
 
 import (
 	"encoding/json"
-	"errors"
-	"reflect"
 	"testing"
 )
 
@@ -63,9 +61,8 @@ func FuzzSeriesTypeToken(f *testing.F) {
 				t.Errorf("seriesType %s decoded to %q, want the type of that exact code", data, got)
 			}
 		default:
-			te, ok := errors.AsType[*json.UnmarshalTypeError](err)
-			if !ok || te.Value != kind || te.Field != "seriesType" || te.Type != reflect.TypeFor[SeriesType]() {
-				t.Errorf("seriesType %s (a %s): error %v, want a *json.UnmarshalTypeError naming %s at seriesType", data, kind, err, kind)
+			if err == nil {
+				t.Errorf("seriesType %s (a %s): no error, want one", data, kind)
 			}
 		}
 	})

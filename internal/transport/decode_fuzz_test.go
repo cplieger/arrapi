@@ -13,12 +13,14 @@ import (
 	"github.com/cplieger/go/masked"
 )
 
+// decodeTextGrammar is every text of a decode error: a path holds only names decodeProbe
+// declares and indices.
 var decodeTextGrammar = regexp.MustCompile(`^arrapi: decode ` + regexp.QuoteMeta(decodePath) + `: (` +
-	`invalid JSON` +
-	`|a date-time is not RFC 3339` +
-	`|the answer does not match the expected shape` +
-	`|(field (date|id|size|hasFile|ids|nested|eventType|count)(\.(count))?: )?` +
-	`a JSON (value|string|number|bool|array|object) cannot decode into [][*.A-Za-z0-9_]+` +
+	`the answer is null` +
+	`|list item [0-9]+ (is null|has no id of 1 or more)` +
+	`|(malformed|invalid utf8|duplicate name|trailing data|wrong type|null item|too deep, over 64)( at byte [0-9]+)?` +
+	`( in (\[[0-9*]+\]|\.?(date|id|size|hasFile|ids|nested|eventType|byName|count))+)?` +
+	`(: want [a-z]+, got [a-z]+)?` +
 	`)$`)
 
 // decodeContentTypes are the answers' Content-Type headers the decode fuzz target
@@ -58,7 +60,6 @@ func FuzzDecodeErrorTextIsArrapis(f *testing.F) {
 		if !decodeTextGrammar.MatchString(err.Error()) {
 			t.Fatalf("decode error %q is not one of arrapi's sentences", err)
 		}
-		AssertDecodeCause(t, err)
 		if de, _ := errors.AsType[*arrapi.DecodeError](err); de.ContentType != ct.want {
 			t.Fatalf("Content-Type %q gave ContentType %q, want %q", ct.header, de.ContentType, ct.want)
 		}

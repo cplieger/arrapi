@@ -3,7 +3,7 @@ package radarr
 import (
 	"context"
 	"encoding/json"
-	"reflect"
+	"errors"
 	"strconv"
 	"time"
 
@@ -262,11 +262,7 @@ var radarrFlagNames = map[string]IndexerFlags{
 const radarrFlagsAll = FlagFreeleech | FlagHalfleech | FlagDoubleUpload | FlagPTPGolden | FlagPTPApproved |
 	FlagInternal | FlagAHDInternal | FlagScene | FlagFreeleech75 | FlagFreeleech25 | FlagAHDUserRelease | FlagNuked
 
-// RefusalType is the type a refused value names: IndexerFlags.
-func (*radarrIndexerFlags) RefusalType() reflect.Type { return reflect.TypeFor[IndexerFlags]() }
-
 func (f *radarrIndexerFlags) UnmarshalJSON(b []byte) error {
-	var kind string
 	switch c := b[0]; {
 	case c == 'n':
 		return nil
@@ -290,13 +286,8 @@ func (f *radarrIndexerFlags) UnmarshalJSON(b []byte) error {
 			*f = radarrIndexerFlags(IndexerFlags(n) & radarrFlagsAll)
 			return nil
 		}
-		kind = "number"
-	case c == '"':
-		kind = "string"
-	default:
-		kind = tokenKind(c)
 	}
-	return &json.UnmarshalTypeError{Value: kind, Type: f.RefusalType(), Field: "indexerFlags"}
+	return errors.New("neither flag names nor their sum")
 }
 
 func (w *radarrRelease) release() Release {
