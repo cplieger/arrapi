@@ -134,7 +134,7 @@ arrapi reads a library, checks the connection, queues rescans and searches, and 
 - Sonarr 3, and Sonarr 5 through its deprecated `/api/v3`.
 - Quality profiles, custom formats, indexer, download-client and notification settings.
 - The calendar, statistics, disk-space, health and wanted endpoints.
-- What a release name states, such as its source, height or release group. [releasename](https://github.com/cplieger/releasename) reads that.
+- Reading a release name itself, for its source, height or release group. [releasename](https://github.com/cplieger/releasename) does that.
 - TheTVDB's aired order for a series in another order. Neither Sonarr API reports it, so a caller that needs it reads it from the metadata source.
 
 ## Documentation
