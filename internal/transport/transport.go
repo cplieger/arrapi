@@ -8,7 +8,6 @@ package transport
 
 import (
 	"net/http"
-	"net/url"
 	"sync/atomic"
 	"time"
 
@@ -38,6 +37,7 @@ type Client struct {
 	basePath     string // its escaped path without a trailing slash; one mask when the path holds the key
 	origin       string // scheme://host[:port] of base, presented
 	cfg          Config
+	ownTimeout   time.Duration // of the caller's HTTPClient: net/http tells its own timeout from the caller's deadline reliably only right over an *http.Transport
 }
 
 // New reads baseURL with httpclient.ParseBaseURL, http allowed, and checks key (not empty or whitespace; only letters,
@@ -66,7 +66,13 @@ func New(baseURL string, key masked.Secret, cfg Config) (*Client, error) {
 
 	base := c.cfg.HTTPClient
 	if base == nil {
-		base = &http.Client{Transport: pooledTransport(c.cfg.Proxy)}
+		// No http.Client.Timeout: each attempt's context bounds it. No environment proxy:
+		// it would see the API key of every request to an http base URL.
+		pooled, err := httpclient.CredentialTransport(httpclient.CredentialConfig{Proxy: c.cfg.Proxy, MaxIdlePerHost: 5})
+		if err != nil {
+			return nil, err
+		}
+		base = &http.Client{Transport: pooled}
 	}
 	next := base.Transport
 	if next == nil {
@@ -76,10 +82,11 @@ func New(baseURL string, key masked.Secret, cfg Config) (*Client, error) {
 		if c.cfg.HTTPClient == nil {
 			next = httpclient.StallTimeout(next, bodyStallTimeout)
 		}
-		return &observer{next: next, c: c}
+		return &observer{next: httpclient.WitnessSend(next), c: c}
 	}
 	obs := observed(next)
 	data, cmd := *base, *base
+	c.ownTimeout, data.Timeout, cmd.Timeout = base.Timeout, 0, 0
 	data.Transport, cmd.Transport = obs, obs
 	data.CheckRedirect = readRedirectPolicy(base.CheckRedirect)
 	search := data
@@ -96,20 +103,6 @@ func New(baseURL string, key masked.Secret, cfg Config) (*Client, error) {
 // one read of it may wait. net/http unpacks gzip 32 KB at a time, so it accepts about
 // 1 KB a second. A variable so a test can shorten it.
 var bodyStallTimeout = 30 * time.Second
-
-// pooledTransport is sized for a single server. The client it serves sets no
-// http.Client.Timeout: each attempt is bounded by its own context. It sends through
-// proxy, or direct when proxy is nil, and never through the environment's proxy: a
-// proxy sees the API key of every request to an http base URL. A proxy's refusal of a
-// tunnel is an *httpclient.ProxyConnectError.
-func pooledTransport(proxy func(*http.Request) (*url.URL, error)) *http.Transport {
-	// Never a clone of http.DefaultTransport: a program that wraps or retunes the global
-	// neither fails New nor changes arrapi's TLS settings.
-	t := httpclient.Transport(httpclient.WithProxy(proxy))
-	t.MaxIdleConns, t.MaxIdleConnsPerHost = 20, 5
-	t.IdleConnTimeout, t.TLSHandshakeTimeout = 90*time.Second, 10*time.Second
-	return t
-}
 
 // freshConns is next with a connection of its own for every request. net/http sends a
 // GET again when a kept HTTP/1.1 connection breaks before the answer, never when a new

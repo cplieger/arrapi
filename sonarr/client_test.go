@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
@@ -20,6 +21,36 @@ import (
 	"github.com/cplieger/arrapi/v4/arrtest"
 	"github.com/cplieger/go/masked"
 )
+
+// A proxy that restarts takes the connection and closes it before the TLS handshake ends.
+func TestAHangUpInTheHandshakeIsAskedAgain(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	var asked atomic.Int32
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			asked.Add(1)
+			_, _ = c.Read(make([]byte, 4096)) // closing over unread bytes would send a reset
+			_ = c.Close()
+		}
+	}()
+	c, err := New("https://"+l.Addr().String(), testKey, WithMaxAttempts(3), WithBaseDelay(time.Millisecond))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(c.Close)
+	_, err = c.Tags(t.Context())
+	if n := asked.Load(); err == nil || n != 3 {
+		t.Errorf("asked %d times, err %v, want 3 times and an error", n, err)
+	}
+}
 
 func TestNewMakesNoRequest(t *testing.T) {
 	var hits atomic.Int32

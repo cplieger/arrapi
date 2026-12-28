@@ -23,10 +23,6 @@ func TestDefaultClientShape(t *testing.T) {
 			t.Fatalf("%s client Transport is %T, want the observer", name, hc.Transport)
 		}
 	}
-	if pool := pooledTransport(nil); pool.MaxIdleConns != 20 || pool.MaxIdleConnsPerHost != 5 || pool.IdleConnTimeout != 90*time.Second ||
-		pool.TLSHandshakeTimeout != 10*time.Second || pool.Proxy != nil {
-		t.Errorf("pool = %#v, want 20 idle connections, 5 for a host, 90 s idle, 10 s for TLS and no proxy", pool)
-	}
 	if c.data.Transport != c.cmd.Transport {
 		t.Error("data and cmd clients do not share one observer")
 	}
@@ -90,8 +86,8 @@ func TestCallerClientCopiesKeepItsPolicy(t *testing.T) {
 	if err := c.data.CheckRedirect(other, via); err == nil || asked != 1 {
 		t.Errorf("data client let the caller's policy follow another origin (err %v, asked %d)", err, asked)
 	}
-	if obs := c.data.Transport.(*observer); obs.next != http.DefaultTransport {
-		t.Errorf("a caller client without a Transport wraps %T, want http.DefaultTransport", obs.next)
+	if obs := c.data.Transport.(*observer); obs.next != httpclient.WitnessSend(http.DefaultTransport) {
+		t.Errorf("a caller client without a Transport wraps %#v, want http.DefaultTransport", obs.next)
 	}
 }
 

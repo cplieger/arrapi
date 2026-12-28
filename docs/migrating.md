@@ -2,6 +2,10 @@
 
 This page lists, newest first, what a change asks of a caller. A version that asks nothing has no section here. To see the steps between two versions, run `git diff <old tag>..<new tag> -- docs/migrating.md` in a clone of this repository. Pin one exact dev tag of `github.com/cplieger/arrapi/v4`.
 
+## A command counts as not sent only when that is proven
+
+- **If you pass a client whose `Transport` is a type of your own**, one for logs or traces for example, put `httpclient.WitnessSend` around the `*http.Transport` inside it. Without it, a command that found no connection now says `arrapi.ErrCommandOutcomeUnknown`, because nothing shows what your type did with the request.
+
 ## An answer that does not decode names the exact place
 
 arrapi decodes with `jsonx` from `github.com/cplieger/go/jsonx/v2` now.

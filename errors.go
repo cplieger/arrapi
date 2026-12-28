@@ -335,22 +335,18 @@ var ErrConfig = errors.New("arrapi: invalid configuration")
 
 // ErrCommandOutcomeUnknown is the fail-open verdict: it is wrapped by a command's
 // error when the command may have run, and it was not re-sent: a 2xx from another
-// version or without the header, a header-less 502, 504,
-// 520 or 524, and a transport failure
-// with no proof that the request never left (a reply lost after it went out, a write
-// cut short, an attempt through a caller's http.Client whose RoundTripper reports no
-// connection event, since no observation is not a proof). Any other non-success
-// answer carries neither verdict: its *StatusError or *ServerChangedError is the outcome.
+// version or without the header, a header-less 502, 504, 520 or 524, and a transport
+// failure with no proof that the request never left (a reply lost after it went out, a
+// write cut short, an attempt through a caller's Transport that hides what it sent). Any
+// other non-success answer carries neither verdict: its
+// *StatusError or *ServerChangedError is the outcome.
 var ErrCommandOutcomeUnknown = errors.New("arrapi: the command's outcome is unknown and it was not re-sent")
 
-// ErrCommandNotSent is wrapped by a command's error only on positive proof that the
-// request never left the process, so the command certainly did not run: either nothing
-// was handed to a round tripper (a command whose detection went stale is refused so,
-// wrapping a *ServerChangedError), or the connection hooks fired for a dial that
-// produced no connection. A request that may have reached the server is never
-// classified this way, however unlikely its delivery, and neither is one whose
-// transport reported nothing either way; ErrCommandOutcomeUnknown is both of those
-// cases.
+// ErrCommandNotSent is wrapped by a command's error only on positive proof that no
+// server can have run it: either nothing was handed to a round tripper (a command whose
+// detection went stale is refused so, wrapping a *ServerChangedError), or net/http's
+// transport got no connection, or lost it before the request's first header was written.
+// Whatever is not proven is ErrCommandOutcomeUnknown.
 var ErrCommandNotSent = errors.New("arrapi: the command was not sent")
 
 // CheckReason says what a failed connection check found to fix. A check takes the first

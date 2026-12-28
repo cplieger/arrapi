@@ -141,7 +141,7 @@ Setting it does not touch an observer you installed on your own transport: dropp
 The commands are `RescanSeries`, `SeriesSearch`, `SeasonSearch` and `EpisodeSearch` on `sonarr.Client`, `RescanMovie` and `MoviesSearch` on `radarr.Client`, and `Grab` on both. Each runs a fresh detection, then sends its command once. They never retry and never follow a redirect, because Go turns a `POST` answered with a 301, 302 or 303 into a `GET`, whose 2xx would read as the command's success.
 
 - Any 2xx that carries the detected version is success.
-- [`arrapi.ErrCommandNotSent`](https://pkg.go.dev/github.com/cplieger/arrapi/v4#ErrCommandNotSent) and [`arrapi.ErrCommandOutcomeUnknown`](https://pkg.go.dev/github.com/cplieger/arrapi/v4#ErrCommandOutcomeUnknown) say whether the server may have run a failed command; each one's doc comment lists the failures that give it.
+- [`arrapi.ErrCommandNotSent`](https://pkg.go.dev/github.com/cplieger/arrapi/v4#ErrCommandNotSent) and [`arrapi.ErrCommandOutcomeUnknown`](https://pkg.go.dev/github.com/cplieger/arrapi/v4#ErrCommandOutcomeUnknown) say whether the server may have run a failed command; each one's doc comment lists the failures that give it. If the `Transport` of a client of your own is not an `*http.Transport`, a command counts as not sent only when yours sends through `httpclient.WitnessSend`.
 - A redirect answer is an `*arrapi.StatusError` with its 3xx code. Sonarr answers 307 to a URL that lacks its base path, so a command through such a URL fails while reads follow the redirect.
 - An argument a command refuses, such as a series id below 1 or an empty id list, returns an error before any request, the detection included.
 
