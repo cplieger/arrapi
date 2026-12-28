@@ -36,19 +36,15 @@ func (c *Client) readRows(a *attempt, resp *http.Response) (readErr, err error) 
 // scanRows gives a.row each row of the list dec reads. body's own failure can end the
 // scan as a fault, so its caller judges body first.
 func scanRows(dec *jsontext.Decoder, body *rowReader, a *attempt) error {
-	switch kind := dec.PeekKind(); kind {
-	case '[':
-	case 'n':
+	first, err := dec.ReadToken()
+	switch kind := first.Kind(); {
+	case err != nil:
+		return brokenAt(err)
+	case kind == 'n':
 		return errNullAnswer
-	case jsontext.KindInvalid:
-		_, err := dec.ReadToken()
-		return brokenAt(err)
-	default:
+	case kind != '[':
 		got := map[jsontext.Kind]string{'{': "object", '"': "string", '0': "number", 't': "boolean", 'f': "boolean"}[kind]
-		return &jsonx.Error{Kind: jsonx.WrongType, Want: "array", Got: got, Offset: -1}
-	}
-	if _, err := dec.ReadToken(); err != nil {
-		return brokenAt(err)
+		return &jsonx.Error{Kind: jsonx.WrongType, Want: "array", Got: got}
 	}
 	for i := 0; ; i++ {
 		body.row = 2 * MaxObjectBytes

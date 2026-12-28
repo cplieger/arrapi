@@ -169,7 +169,7 @@ func (e *RedirectRefusedError) Error() string {
 // call reads. Its own fields and its Error text hold no byte of the body.
 type DecodeError struct {
 	// Err is what is wrong: a [*jsonx.Error] with the kind of the fault, its byte and
-	// its path, "list item 3: " before it for a row of the library list, or a sentence
+	// its path, "list item 3: " before it for an item of the library list, or a sentence
 	// of arrapi's own. An error below the *jsonx.Error can quote the value. It is nil
 	// where it would render the client's key.
 	Err    error
@@ -229,7 +229,7 @@ const (
 	ReasonNoVersionHeader
 	// ReasonDamagedAnswer: the 200 body, as sent, has a JSON media type (application/json,
 	// or a type/name+json with a non-empty name; ASCII case folded, parameters ignored),
-	// was read whole within the cap, and has a JSON syntax error, whatever its
+	// was read whole within the cap, and is not valid JSON or not valid UTF-8, whatever its
 	// *DecodeError's ContentType and Err show.
 	ReasonDamagedAnswer
 )

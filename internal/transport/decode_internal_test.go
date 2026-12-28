@@ -49,7 +49,7 @@ var _ json.Unmarshaler = (*quotingType)(nil)
 
 // decodeBody runs readInto over an accepted 200 GET of decodePath answering body with
 // the given Content-Type.
-func decodeBody(c *Client, body []byte, contentType string, out any) (cutJSON bool, readErr, err error) {
+func decodeBody(c *Client, body []byte, contentType string, out any) (broken bool, readErr, err error) {
 	a := &attempt{method: http.MethodGet, path: decodePath, shown: decodePath, limit: MaxListBytes, out: out}
 	resp := &http.Response{
 		StatusCode: http.StatusOK,
@@ -150,9 +150,9 @@ func TestIsJSONMediaType(t *testing.T) {
 	}
 }
 
-// TestDecodeFailureCutJSON pins that readInto's cut-JSON verdict reads the answer as
+// TestDecodeFailureOfBrokenJSON pins that readInto's broken verdict reads the answer as
 // sent; each row first asserts what the presented error shows, its premise.
-func TestDecodeFailureCutJSON(t *testing.T) {
+func TestDecodeFailureOfBrokenJSON(t *testing.T) {
 	const key = "unrelated-client-key"
 	long := "application/vnd." + strings.Repeat("x", ServerTextBytes) + "+json"
 	kind := func(de *arrapi.DecodeError) jsonx.Kind {
@@ -214,7 +214,7 @@ func TestDecodeFailureCutJSON(t *testing.T) {
 			var out struct {
 				AppName string `json:"appName"`
 			}
-			cutJSON, readErr, err := decodeBody(internalClient(t, tc.key), []byte(tc.body), tc.ct, &out)
+			broken, readErr, err := decodeBody(internalClient(t, tc.key), []byte(tc.body), tc.ct, &out)
 			de, ok := errors.AsType[*arrapi.DecodeError](err)
 			if readErr != nil || !ok {
 				t.Fatalf("readInto = %v, %v; want a *arrapi.DecodeError", readErr, err)
@@ -222,8 +222,8 @@ func TestDecodeFailureCutJSON(t *testing.T) {
 			if !tc.premise(de) {
 				t.Fatalf("the presented error does not show the row's premise: ContentType %q, Err %#v", de.ContentType, de.Err)
 			}
-			if cutJSON != tc.want {
-				t.Errorf("cutJSON = %v, want %v", cutJSON, tc.want)
+			if broken != tc.want {
+				t.Errorf("broken = %v, want %v", broken, tc.want)
 			}
 		})
 	}

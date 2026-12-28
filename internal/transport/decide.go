@@ -67,7 +67,7 @@ const (
 
 // Result is one attempt's outcome. Err is the public error: nil on Accept and Absent,
 // except an accepted body over its cap or one that does not decode; a body that fails
-// to read ends as VerdictTransport. Status, RetryAfter, Cause and CutJSON are facts
+// to read ends as VerdictTransport. Status, RetryAfter, Cause and BrokenJSON are facts
 // Err's presentation can drop.
 type Result struct {
 	Err  error
@@ -85,8 +85,8 @@ type Result struct {
 	// the attempt's error; CauseUnknown otherwise.
 	Cause httpclient.Cause
 	Sent  bool // the call's budget charges this attempt
-	// CutJSON is readInto's cutJSON verdict.
-	CutJSON bool
+	// BrokenJSON is readInto's broken verdict.
+	BrokenJSON bool
 }
 
 // Decide judges how one attempt ended, as transport selected it (an answer net/http

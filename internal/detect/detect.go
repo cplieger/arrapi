@@ -173,7 +173,7 @@ func (p *prober) status(o *probeOutcome, st StatusDoc, shown string, ev evidence
 	switch {
 	case o.err != nil || st.AppName == "" || st.Version == "":
 		reason := arrapi.ReasonNotAPI
-		if o.last.CutJSON {
+		if o.last.BrokenJSON {
 			reason = arrapi.ReasonDamagedAnswer
 		}
 		return nil, &arrapi.UnsupportedAPIError{Reason: reason, Want: p.app, Path: shown, Err: o.err}

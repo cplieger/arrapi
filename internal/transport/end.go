@@ -218,13 +218,13 @@ func (c *Client) send(ctx context.Context, a *attempt) (Meta, Result) {
 			c.acceptCommand(a, resp, sent, t.path)
 			break
 		}
-		cutJSON, readErr, err := c.readInto(a, resp)
+		broken, readErr, err := c.readInto(a, resp)
 		if readErr != nil {
 			read := c.fail(ctx, actx, t.path, readErr, true)
 			r.Verdict, r.Next = Decide(sent, a.call, End{Kind: EndTransport, Transient: read.transient})
 			err, r.Cause, r.RetryAfter = read.err, read.cause, read.retryAfter
 		}
-		r.Err, r.CutJSON = err, cutJSON
+		r.Err, r.BrokenJSON = err, broken
 	case VerdictAbsent:
 		discardBody(resp)
 	case VerdictStatus, VerdictUnidentified:

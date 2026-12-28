@@ -6,7 +6,7 @@ This page lists, newest first, what a change asks of a caller. A version that as
 
 arrapi decodes with `jsonx` from `github.com/cplieger/go/jsonx/v2` now.
 
-- **If you look for a `*json.SyntaxError` or a `*json.UnmarshalTypeError` under an `*arrapi.DecodeError`**, look for the `*jsonx.Error` instead. Its `Kind` says what is wrong, such as `jsonx.Malformed` or `jsonx.WrongType`. Its `Offset` and `Path(nil)` say where. A `null` item, an item without an ID and an empty file have a sentence of arrapi's own and no `*jsonx.Error`.
+- **If you look for a `*json.SyntaxError` or a `*json.UnmarshalTypeError` under an `*arrapi.DecodeError`**, look for the `*jsonx.Error` instead. Its `Kind` says what is wrong, such as `jsonx.Malformed` or `jsonx.WrongType`. Its `Offset` and `Path(nil)` say where. The answer `null`, a `null` item of the list itself, an item without an ID, an empty file and a file of another type have a sentence of arrapi's own and no `*jsonx.Error`. A `null` deeper inside is `jsonx.NullItem`.
 - **If a test compares the text of a decode error**, change the text. `field tags: item 1 is null` is now `null item at byte 18 in [0].tags[1]`.
 - **If your tests answer with JSON of their own**, write every name as Sonarr and Radarr write it, `tvdbId` and not `TvdbId`. A name in another case is no longer read. A name that comes twice in one object, and text that is not valid UTF-8, are errors.
 

@@ -19,7 +19,7 @@ func TestGetLibraryAnswersAsGetListDoes(t *testing.T) {
 	type list func(context.Context, *transport.Client, *transport.Detection, string, func(*wireNested) wireNested) ([]wireNested, transport.Result)
 	for _, body := range []string{
 		`[]`, ` [ {"id":3} , {"id":1} ] `, `[{"id":1,"seasons":[{"number":1}],"tags":[2]}]`,
-		`null`, `{}`, `{"message":"no"}`, `"x"`, `5`, `true`, ``, `<html>`, `[1]`, `[[]]`,
+		`null`, `{}`, `{"message":"no"}`, `"x"`, `5`, `true`, ``, `<html>`, `not found`, `try again`, `"cut`, `[1]`, `[[]]`,
 		`[`, `[{"id":1}`, `[{"id":1},`, `[{"id":1},]`, `[{"id":1}{"id":2}]`, `[{"id":1}] x`, `[{"id":1}] []`,
 		`[null]`, `[{"id":1}, null]`, `[{"id":1,"tags":[4,null]}]`, `[{"id":1},{"id":2,"seasons":[null]}]`,
 		`[{"id":"1"}]`, `[{"id":1,"tags":{}}]`, `[{"id":1,"title":"\q"}]`,
