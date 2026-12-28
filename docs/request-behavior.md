@@ -43,11 +43,11 @@ The type's doc comments say which error `Err` holds and which server text stays 
 
 Any other answer to a detection request is returned as it came. A 401 is a 401 `*arrapi.StatusError`, and a URL where every detection request answers 404 gives a 404 `*arrapi.StatusError`.
 
-`Info` runs a fresh detection every time, sends one attempt per request and takes at most 5 seconds, so it suits a connection test. `Pin` also detects fresh, under the read budget ([Reads from one server version](#reads-from-one-server-version)). Every other call uses the client's current detection, or detects first when it has none.
+`Info` runs a fresh detection every time, sends one attempt per request and ends with your context's deadline, or after 5 seconds without one, so it suits a connection test. `Pin` also detects fresh, under the read budget ([Reads from one server version](#reads-from-one-server-version)). Every other call uses the client's current detection, or detects first when it has none.
 
 ## Connection check
 
-`sonarr.Check` and `radarr.Check` test a URL and key a setup form has not saved. Each validates them as `New` does, runs the detection `Info` runs (one attempt per request, at most 5 seconds) and returns the same `Info`. It sends nothing beyond the detection, keeps no client, and closes its connections unless you passed `WithHTTPClient`. `WithMaxAttempts`, `WithBaseDelay` and `WithTimeout` have no effect on it.
+`sonarr.Check` and `radarr.Check` test a URL and key a setup form has not saved. Each validates them as `New` does, runs the detection `Info` runs (one attempt per request, until your context's deadline or for 5 seconds without one) and returns the same `Info`. It sends nothing beyond the detection, keeps no client, and closes its connections unless you passed `WithHTTPClient`. `WithMaxAttempts`, `WithBaseDelay` and `WithTimeout` have no effect on it.
 
 A failure is an `*arrapi.CheckError`. Its `Reason` says what to fix, and `errors.Is` and `errors.As` reach the failure it met. [`CheckReason`](https://pkg.go.dev/github.com/cplieger/arrapi/v4#CheckReason)'s doc comments state which failures give each reason and the order a check tries them in:
 
@@ -134,14 +134,14 @@ Setting it does not touch an observer you installed on your own transport: dropp
 - When a server sends an error's status and then hangs, arrapi waits one second for the body and returns the error without its text. After an accepted command whose answer nobody needs, it waits no longer either. A grab's refusal is read to its end, because its text gives the reason.
 - When your context has no deadline, `WithTimeout` (default 120s) bounds each attempt, including the decode of its body. The attempt count then bounds the total.
 - A zero or negative `WithTimeout` or `WithBaseDelay` falls back to its default.
-- `Info` sets its own 5-second bound. A shorter deadline on your context wins.
+- `Info` and `Check` end with your context's deadline, or after 5 seconds without one.
 
 ## Commands
 
 The commands are `RescanSeries`, `SeriesSearch`, `SeasonSearch` and `EpisodeSearch` on `sonarr.Client`, `RescanMovie` and `MoviesSearch` on `radarr.Client`, and `Grab` on both. Each runs a fresh detection, then sends its command once. They never retry and never follow a redirect, because Go turns a `POST` answered with a 301, 302 or 303 into a `GET`, whose 2xx would read as the command's success.
 
 - Any 2xx that carries the detected version is success.
-- [`arrapi.ErrCommandNotSent`](https://pkg.go.dev/github.com/cplieger/arrapi/v4#ErrCommandNotSent) and [`arrapi.ErrCommandOutcomeUnknown`](https://pkg.go.dev/github.com/cplieger/arrapi/v4#ErrCommandOutcomeUnknown) say whether the server may have run a failed command; each one's doc comment lists the failures that give it.
+- [`arrapi.ErrCommandNotSent`](https://pkg.go.dev/github.com/cplieger/arrapi/v4#ErrCommandNotSent) and [`arrapi.ErrCommandOutcomeUnknown`](https://pkg.go.dev/github.com/cplieger/arrapi/v4#ErrCommandOutcomeUnknown) say whether the server may have run a failed command; each one's doc comment lists the failures that give it. If the `Transport` of a client of your own is not an `*http.Transport`, a command counts as not sent only when yours sends through `httpclient.WitnessSend`.
 - A redirect answer is an `*arrapi.StatusError` with its 3xx code. Sonarr answers 307 to a URL that lacks its base path, so a command through such a URL fails while reads follow the redirect.
 - An argument a command refuses, such as a series id below 1 or an empty id list, returns an error before any request, the detection included.
 
@@ -272,7 +272,7 @@ A version change is an [`*arrapi.ServerChangedError`](https://pkg.go.dev/github.
 
 arrapi adds `arrapi.ErrCommandNotSent` and `arrapi.ErrCommandOutcomeUnknown` only to a command's attempt ([Commands](#commands)); an error your own transport returns can carry its own.
 
-A data answer that does not decode returns an [`*arrapi.DecodeError`](https://pkg.go.dev/github.com/cplieger/arrapi/v4#DecodeError), whose doc comments describe what it holds. A list item without an ID of 1 or more is such an error too, and its text names the place in the list, as in `arrapi: decode /api/v3/movie: list item 17 has no id of 1 or more`. The first item is 0. A call you make with an ID below 1 fails before arrapi sends anything. Detection wraps a status answer that does not decode in an `*arrapi.UnsupportedAPIError`, and an `/api` answer that does not decode sends it to the status paths ([Detection](#detection)).
+A data answer that does not decode returns an [`*arrapi.DecodeError`](https://pkg.go.dev/github.com/cplieger/arrapi/v4#DecodeError), whose doc comments describe what it holds. Its text names the byte and the place, as in `arrapi: decode /api/v3/history/since: wrong type at byte 46 in [0].data.guid: want string, got number`. `Series` and `Movies` read the answer one item at a time, so there the text begins with the item, `list item 3:`, and the bytes count from that item. Where the JSON itself is broken, no item is named and the bytes count from the start of the answer. A list item without an ID of 1 or more is such an error too, and its text names the place in the list, as in `arrapi: decode /api/v3/movie: list item 17 has no id of 1 or more`. The first item is 0. A call you make with an ID below 1 fails before arrapi sends anything. Detection wraps a status answer that does not decode in an `*arrapi.UnsupportedAPIError`, and an `/api` answer that does not decode sends it to the status paths ([Detection](#detection)).
 
 Every error is safe to log:
 

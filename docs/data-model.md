@@ -125,7 +125,7 @@ A release holds no download or magnet link. The server's answer carries both, an
 ## Answers arrapi refuses to decode
 
 - A `null` answer, a `null` item of a list, and a `null` item of an array inside a resource, such as `seasons: [null]`, are decode errors. Decoding them would hand you a zero-value series, season or tag ID. No Sonarr or Radarr route sends one. Arrays arrapi does not read are not checked.
-- An `*arrapi.DecodeError` names the request path and, where it applies, the field and the item's index. Its text never quotes a value the server sent; the one exception, in the decoder's error it wraps, is in [Request behavior: Errors](request-behavior.md#errors).
+- An `*arrapi.DecodeError` names the request path and, where it applies, the place in the answer. Its text never quotes a value the server sent. The `*jsonx.Error` it holds can hold an error of its own, and that one's text can quote the value.
 
 ## How the types stay in line with upstream
 

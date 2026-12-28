@@ -23,13 +23,13 @@ func GetLibrary[W, T any](ctx context.Context, c *Client, d *Detection, path str
 	out := []T{}
 	_, r := c.send(ctx, &attempt{
 		call: CallRead, det: d, path: path, shown: stripQuery(path), method: http.MethodGet, limit: maxLibraryBytes, out: new([]*W),
-		row: func(i int, row []byte) (decodeFault, bool) {
+		row: func(i int, row []byte) error {
 			w := new(W)
-			f, bad := decodeRow(i, row, w)
-			if !bad {
-				out = append(out, m(w))
+			if err := decodeRow(i, row, w); err != nil {
+				return err
 			}
-			return f, bad
+			out = append(out, m(w))
+			return nil
 		},
 	})
 	if !r.Accepted() {

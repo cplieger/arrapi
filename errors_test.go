@@ -432,12 +432,11 @@ func TestErrCommandOutcomeUnknownWrapsItsCause(t *testing.T) {
 	}
 }
 
-// TestDecodeErrorCallerBuilt pins Error for a value built outside arrapi, whose
-// unexported fields are empty: the path on one line, the generic reason, never Err.
+// TestDecodeErrorCallerBuilt pins Error for a value built outside arrapi: one line.
 func TestDecodeErrorCallerBuilt(t *testing.T) {
-	cause := errors.New("cause text " + hostile[:20])
+	cause := errors.New("cause\r\ntext")
 	e := &arrapi.DecodeError{Err: cause, Method: "GET", Path: "/api/v3/series\r\nforged", Status: 200}
-	const want = "arrapi: decode /api/v3/series  forged: the answer does not decode"
+	const want = "arrapi: decode /api/v3/series  forged: cause  text"
 	if got := e.Error(); got != want {
 		t.Errorf("Error() = %q, want %q", got, want)
 	}

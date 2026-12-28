@@ -171,7 +171,7 @@ func TestQueueStateOverTheWire(t *testing.T) {
 
 			f.on("GET "+ec.prefix+"/queue/details", ans(200, ec.version, `[{"trackedDownloadState":true}]`))
 			_, err = c.Queue(t.Context())
-			if want := "arrapi: decode " + ec.prefix + "/queue/details: field trackedDownloadState: a JSON bool cannot decode into arrapi.DownloadState"; err == nil || err.Error() != want {
+			if want := "arrapi: decode " + ec.prefix + "/queue/details: wrong type at byte 25 in [0].trackedDownloadState"; err == nil || err.Error() != want {
 				t.Errorf("Queue over a bool state = %v, want %q", err, want)
 			}
 		})
@@ -185,7 +185,7 @@ func TestQueueRefusesANullItem(t *testing.T) {
 			bodies := map[string]string{
 				`[{"downloadId":"a"},null]`:                                  "list item 1 is null",
 				`[{"statusMessages":[null]}]`:                                "statusMessages",
-				`[{"statusMessages":[{"title":"x","messages":["y",null]}]}]`: "statusMessages.messages",
+				`[{"statusMessages":[{"title":"x","messages":["y",null]}]}]`: "[0].statusMessages[0].messages[1]",
 				`[{"size":"big"}]`:                                           "size",
 			}
 			if ec.prefix == sonarrV5Prefix {

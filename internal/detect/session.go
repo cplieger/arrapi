@@ -5,9 +5,11 @@ import (
 	"time"
 
 	"github.com/cplieger/arrapi/v4/internal/transport"
+	"github.com/cplieger/go/httpclient/v2"
 )
 
-// infoTimeout bounds Info's whole detection, every probe included.
+// infoTimeout bounds Info's whole detection, every probe included, where the caller
+// sets no deadline.
 const infoTimeout = 5 * time.Second
 
 // Session is the only path from a public method to an engine: it hands each call a
@@ -48,9 +50,10 @@ func (s *Session[E]) Mutate(ctx context.Context, call func(context.Context, *tra
 	return loop(ctx, s.b, d, true, s.bind(call), nil)
 }
 
-// Info runs a fresh detection with one attempt per probe, inside 5 seconds.
+// Info runs a fresh detection with one attempt per probe, until ctx's deadline or for
+// infoTimeout.
 func (s *Session[E]) Info(ctx context.Context) (*transport.Detection, error) {
-	ctx, cancel := context.WithTimeout(ctx, infoTimeout)
+	ctx, cancel := httpclient.ContextWithDefaultTimeout(ctx, infoTimeout)
 	defer cancel()
 	return s.cache.fresh(ctx, true)
 }

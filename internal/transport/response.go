@@ -4,19 +4,17 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"net/http"
 	"reflect"
-	"strconv"
 	"strings"
-	"time"
 
 	"github.com/cplieger/arrapi/v4"
-	"github.com/cplieger/arrapi/v4/internal/decodehook"
 	"github.com/cplieger/arrapi/v4/internal/grabfail"
-	"github.com/cplieger/arrapi/v4/internal/statushook"
 	"github.com/cplieger/go/httpclient/v2"
+	"github.com/cplieger/go/jsonx/v2"
 	"github.com/cplieger/go/textsafe"
 )
 
@@ -42,14 +40,11 @@ const (
 	captureNested                    // a grab's failure answer inside a *arrapi.ServerChangedError: masked, never classified
 )
 
-// captured is a failure answer as capture read it: the public error, and the facts
-// and raw text read before presentation.
+// captured is a failure answer as capture read it: the public error and, of a grab, why
+// the server refused.
 type captured struct {
-	err        *arrapi.StatusError
-	raw        string // the body as read, at most the read window
-	whole      bool   // raw is the whole body: read without error and within the window
-	retryAfter time.Duration
-	grab       arrapi.GrabReason
+	err  *arrapi.StatusError
+	grab arrapi.GrabReason
 }
 
 // capture reads a failure's body into the *arrapi.StatusError the caller receives.
@@ -59,9 +54,8 @@ type captured struct {
 // and Body are presented. resp nil is a redirect net/http discarded, which leaves no
 // body; end's header still carries its Retry-After.
 func (c *Client) capture(mode captureMode, end End, resp *http.Response, path string, attributed bool) captured {
-	got := captured{err: &arrapi.StatusError{Code: end.Code, Path: path, Attributed: attributed}}
-	got.retryAfter = clampWait(httpclient.ParseRetryAfter(end.Header.Get("Retry-After")))
-	statushook.SetRetryAfter(got.err, got.retryAfter)
+	wait := clampWait(httpclient.ParseRetryAfter(end.Header.Get("Retry-After")))
+	got := captured{err: &arrapi.StatusError{Code: end.Code, Path: path, RetryAfter: wait, Attributed: attributed}}
 	if resp == nil {
 		return got
 	}
@@ -69,7 +63,6 @@ func (c *Client) capture(mode captureMode, end End, resp *http.Response, path st
 	if err != nil {
 		return got
 	}
-	got.raw, got.whole = raw, !lost
 	message := rawMessage(raw)
 	if mode == captureGrab && !lost && len(raw) <= maxErrorBodyBytes {
 		got.grab = grabfail.Reason(end.Code, strings.TrimSpace(message))
@@ -115,9 +108,9 @@ func (c *Client) redactErrorBody(raw string, lost bool) (s string, cut bool) {
 	return s, false
 }
 
-// ErrorDoc is every member of an error answer arrapi reads: the Sonarr error model's
+// errorDoc is every member of an error answer arrapi reads: the Sonarr error model's
 // message and ProblemDetails' title.
-type ErrorDoc struct {
+type errorDoc struct {
 	Message json.RawMessage `json:"message"`
 	Title   json.RawMessage `json:"title"`
 }
@@ -126,7 +119,7 @@ type ErrorDoc struct {
 // else its title, decoded from its JSON string, so it can span lines; "" when raw
 // does not decode or neither holds non-blank text.
 func rawMessage(raw string) string {
-	var doc ErrorDoc
+	var doc errorDoc
 	if json.Unmarshal([]byte(raw), &doc) != nil {
 		return ""
 	}
@@ -140,9 +133,9 @@ func rawMessage(raw string) string {
 }
 
 // readInto returns a failed read as readErr, the raw error, for the caller to judge as
-// a transport outcome. cutJSON reads the media type as sent, since the error's
-// ContentType is redacted and cut.
-func (c *Client) readInto(a *attempt, resp *http.Response) (cutJSON bool, readErr, err error) {
+// a transport outcome. broken reports a JSON answer that is not valid JSON; it reads the
+// media type as sent, since the error's ContentType is redacted and cut.
+func (c *Client) readInto(a *attempt, resp *http.Response) (broken bool, readErr, err error) {
 	if a.media != "" {
 		readErr, err = c.readFile(a, resp)
 		return false, readErr, err
@@ -155,27 +148,41 @@ func (c *Client) readInto(a *attempt, resp *http.Response) (cutJSON bool, readEr
 	if readErr != nil || err != nil {
 		return false, readErr, err
 	}
-	// encoding/json sets a slice nil on null and leaves a struct as it was, so null
-	// would pass as an empty answer; no arr route answers 200 with it (ASP.NET Core
-	// answers a null result 204).
-	if string(bytes.Trim(data, " \t\r\n")) == "null" {
-		return false, nil, c.decodeFailure(a, resp, decodeFault{reason: "the answer is null"})
-	}
-	out := reflect.TypeOf(a.out)
-	if err := json.Unmarshal(data, a.out); err != nil {
-		_, syntax := errors.AsType[*json.SyntaxError](err)
-		return syntax && isJSONMediaType(resp.Header.Get("Content-Type")), nil, c.decodeFailure(a, resp, newDecodeError(out, err))
-	}
-	if field, i, found := nullItem(data, out); found {
-		return false, nil, c.decodeFailure(a, resp, nullItemFault(field, i))
-	}
-	if i, found := nullListItem(a.out); found {
-		return false, nil, c.decodeFailure(a, resp, decodeFault{reason: listItem(i) + " is null"})
-	}
-	if fault, found := missingID(a.out); found {
-		return false, nil, c.decodeFailure(a, resp, fault)
+	if err := decodeAnswer(data, a.out); err != nil {
+		return isBroken(err) && isJSONMediaType(resp.Header.Get("Content-Type")), nil, c.decodeFailure(a, resp, err)
 	}
 	return false, nil, nil
+}
+
+var errNullAnswer = errors.New("the answer is null")
+
+// decodeAnswer decodes a whole answer and refuses what no server sends: null in place of
+// the answer or of a list's item, and a resource without an ID.
+func decodeAnswer(data []byte, out any) error {
+	// Decoding null leaves a zero value, which would pass as an empty answer; no arr
+	// route answers 200 with it (ASP.NET Core answers a null result 204).
+	if string(bytes.Trim(data, " \t\r\n")) == "null" {
+		return errNullAnswer
+	}
+	if err := decodeJSON(data, out); err != nil {
+		return err
+	}
+	if i, found := nullListItem(out); found {
+		return fmt.Errorf("list item %d is null", i)
+	}
+	return missingID(out)
+}
+
+// decodeJSON decodes data, whose length its caller has bounded, so the count of its
+// elements needs no bound of its own.
+func decodeJSON(data []byte, out any) error {
+	return jsonx.Unmarshal(data, out, jsonx.Limits{MaxBytes: len(data), MaxElements: len(data), RefuseNullItems: true})
+}
+
+// isBroken reports an answer that is not valid JSON, whatever type reads it.
+func isBroken(err error) bool {
+	e, ok := errors.AsType[*jsonx.Error](err)
+	return ok && (e.Kind == jsonx.Malformed || e.Kind == jsonx.InvalidUTF8 || e.Kind == jsonx.TrailingData)
 }
 
 // readLimited reads at most a.limit bytes of resp's body, mapping httpclient's
@@ -198,7 +205,7 @@ func (c *Client) readFile(a *attempt, resp *http.Response) (readErr, err error) 
 	mediaType, _, perr := mime.ParseMediaType(ct)
 	if _, ascii := mediaTypeOf(ct); !ascii || perr != nil || mediaType != a.media {
 		discardBody(resp)
-		return nil, c.decodeFailure(a, resp, decodeFault{reason: "the answer is not " + a.media})
+		return nil, c.decodeFailure(a, resp, errors.New("the answer is not "+a.media))
 	}
 	if resp.ContentLength > a.limit {
 		discardBody(resp)
@@ -212,7 +219,7 @@ func (c *Client) readFile(a *attempt, resp *http.Response) (readErr, err error) 
 	// checking only that the base exists, so a zero-length base is a 200
 	// (MediaCoverController.cs in Sonarr 4, Sonarr 5 and Radarr).
 	if len(data) == 0 {
-		return nil, c.decodeFailure(a, resp, decodeFault{reason: "the answer is empty"})
+		return nil, c.decodeFailure(a, resp, errors.New("the answer is empty"))
 	}
 	out, _ := a.out.(*[]byte) // GetFile, the one attempt with a media type, sets a *[]byte
 	*out = data
@@ -258,26 +265,25 @@ func nullListItem(out any) (index int, found bool) {
 	return 0, false
 }
 
-func nullItemFault(field string, i int) decodeFault {
-	return decodeFault{field: field, reason: "item " + strconv.Itoa(i) + " is null"}
-}
-
-func listItem(i int) string { return "list item " + strconv.Itoa(i) }
-
-// missingID finds a resource of a decoded answer, or of its list, whose ID is below 1: a
-// server gives every resource one, so a caller would take 0 for a resource there is not.
-func missingID(out any) (f decodeFault, found bool) {
+// missingID refuses a resource, or an item of a list, whose ID is below 1: a server
+// gives every resource one, so a caller would take 0 for a resource there is not.
+func missingID(out any) error {
 	v := reflect.ValueOf(out).Elem()
 	if v.Kind() != reflect.Slice {
-		return decodeFault{reason: "the answer has no id of 1 or more"}, lacksID(v)
+		if lacksID(v) {
+			return errors.New("the answer has no id of 1 or more")
+		}
+		return nil
 	}
 	for i := range v.Len() {
 		if lacksID(reflect.Indirect(v.Index(i))) {
-			return decodeFault{reason: listItem(i) + " has no id of 1 or more"}, true
+			return itemWithoutID(i)
 		}
 	}
-	return decodeFault{}, false
+	return nil
 }
+
+func itemWithoutID(i int) error { return fmt.Errorf("list item %d has no id of 1 or more", i) }
 
 // lacksID reports whether v is a wire type with an ID, and that is below 1.
 func lacksID(v reflect.Value) bool {
@@ -288,31 +294,17 @@ func lacksID(v reflect.Value) bool {
 	return id.IsValid() && id.Kind() == reflect.Int && id.Int() < 1
 }
 
-// decodeFault is what one decode site found: arrapi's sentence, the declared field it
-// names, and the decoder's error already scrubbed by newDecodeError (nil when none).
-type decodeFault struct {
-	cause         error
-	field, reason string
-}
-
 // decodeFailure builds the *arrapi.DecodeError of a's accepted answer resp. A cause
-// whose text still renders the key is dropped: a hand-set key can be short enough to
-// sit in a syntax error's fragment, or equal a declared name.
-func (c *Client) decodeFailure(a *attempt, resp *http.Response, f decodeFault) error {
-	mediaType, _ := mediaTypeOf(resp.Header.Get("Content-Type"))
-	cause := f.cause
+// that renders the key is dropped: a hand-set key can equal a declared name, and a type
+// that decodes itself can quote the value it refused.
+func (c *Client) decodeFailure(a *attempt, resp *http.Response, cause error) error {
 	if c.treeRendersKey(cause) {
 		cause = nil
 	}
-	return decodehook.New(decodehook.Fields{
-		Err:         cause,
-		Method:      a.method,
-		Path:        a.shown,
-		ContentType: c.Present(mediaType, ServerTextBytes),
-		Field:       f.field,
-		Reason:      f.reason,
-		Status:      resp.StatusCode,
-	})
+	mediaType, _ := mediaTypeOf(resp.Header.Get("Content-Type"))
+	return &arrapi.DecodeError{
+		Err: cause, Method: a.method, Path: a.shown, ContentType: c.Present(mediaType, ServerTextBytes), Status: resp.StatusCode,
+	}
 }
 
 // mediaTypeOf is the media type of the Content-Type value ct, its parameters and the
@@ -373,171 +365,4 @@ func ASCIIEqualFold(a, b string) bool {
 		}
 	}
 	return true
-}
-
-// newDecodeError keeps of the decoder's err only the causes DecodeError.Unwrap names: a
-// decoder's error can quote any part of the value it rejected, a server can echo the
-// key there, and the answer's bytes or a field type choose Offset.
-func newDecodeError(out reflect.Type, err error) decodeFault {
-	if se, ok := errors.AsType[*json.SyntaxError](err); ok {
-		safe := *se
-		safe.Offset = 0
-		return decodeFault{cause: &safe, reason: "invalid JSON"}
-	}
-	if te, ok := errors.AsType[*json.UnmarshalTypeError](err); ok {
-		field, kind, typ := fieldPath(te.Field, declaredNames(out)), jsonKind(te.Value), answerType(out, te.Type)
-		cause := &json.UnmarshalTypeError{Value: kind, Type: typ}
-		if field != "" {
-			// A Struct with no Field renders as "Go struct field T. of type".
-			cause.Struct, cause.Field = rootTypeName(out, te.Struct), field
-		}
-		return decodeFault{
-			cause:  cause,
-			field:  field,
-			reason: "a JSON " + kind + " cannot decode into " + typ.String(),
-		}
-	}
-	if _, ok := errors.AsType[*time.ParseError](err); ok {
-		return decodeFault{reason: "a date-time is not RFC 3339"}
-	}
-	return decodeFault{reason: "the answer does not match the expected shape"}
-}
-
-// answerType returns want when it is identical to a type out reaches, and out's
-// element type otherwise. reflect.Type is an interface, so a field type can satisfy it
-// with a String of the answer's own bytes, or build a real type with reflect.StructOf
-// out of an identifier taken from them; only identity with a declared type establishes
-// that the name is not the answer's. The replacement is never nil, because
-// UnmarshalTypeError's Error dereferences Type.
-func answerType(out, want reflect.Type) reflect.Type {
-	if want != nil && reaches(out, want, map[reflect.Type]bool{}) {
-		return want
-	}
-	for out.Kind() == reflect.Pointer {
-		out = out.Elem()
-	}
-	return out
-}
-
-// refusalTyper is a wire field type whose UnmarshalJSON refuses a value with a
-// *json.UnmarshalTypeError naming RefusalType, a type the decode target does not hold.
-type refusalTyper interface{ RefusalType() reflect.Type }
-
-// reaches reports whether want is t, the type *t's RefusalType names, or a type the
-// decoder walks into from t: a pointer, slice or array element, a map key or element,
-// or an exported or embedded field. seen bounds a type that holds itself.
-func reaches(t, want reflect.Type, seen map[reflect.Type]bool) bool {
-	if t == want {
-		return true
-	}
-	if seen[t] {
-		return false
-	}
-	seen[t] = true
-	if typer, ok := reflect.TypeAssert[refusalTyper](reflect.New(t)); ok && typer.RefusalType() == want {
-		return true
-	}
-	switch t.Kind() {
-	case reflect.Pointer, reflect.Slice, reflect.Array:
-		return reaches(t.Elem(), want, seen)
-	case reflect.Map:
-		return reaches(t.Key(), want, seen) || reaches(t.Elem(), want, seen)
-	case reflect.Struct:
-		for _, f := range reflect.VisibleFields(t) {
-			if (f.IsExported() || f.Anonymous) && reaches(f.Type, want, seen) {
-				return true
-			}
-		}
-		return false
-	default:
-		return false
-	}
-}
-
-// rootTypeName returns name when it names out's element type, the type encoding/json
-// names in Struct, and "" otherwise.
-func rootTypeName(out reflect.Type, name string) string {
-	for out.Kind() == reflect.Pointer {
-		out = out.Elem()
-	}
-	if name == out.Name() {
-		return name
-	}
-	return ""
-}
-
-// jsonKind keeps only the kind word of UnmarshalTypeError.Value, which can go on to
-// quote the literal ("number 2024...").
-func jsonKind(value string) string {
-	kind, _, _ := strings.Cut(value, " ")
-	switch kind {
-	case "string", "number", "bool", "array", "object":
-		return kind
-	}
-	return "value"
-}
-
-// fieldPath renders an UnmarshalTypeError.Field only from names out's type declares.
-// Go's default encoding/json is built on json/v2 (internal/buildcfg/exp.go JSONv2),
-// whose Field is the input's JSON Pointer with "/" as "." (v2_inject.go), so list
-// indices and map keys, an empty key included, reach it: an index or empty segment is
-// dropped and any segment the type does not declare drops the path.
-func fieldPath(field string, names map[string]bool) string {
-	var kept []string
-	for seg := range strings.SplitSeq(field, ".") {
-		if seg == "" || strings.Trim(seg, "0123456789") == "" {
-			continue
-		}
-		if !names[seg] {
-			return ""
-		}
-		kept = append(kept, seg)
-	}
-	return strings.Join(kept, ".")
-}
-
-// declaredNames is every JSON field name, and every embedded field's Go name, of the
-// struct types reachable from t, over the fields encoding/json decodes (exported or
-// embedded).
-func declaredNames(t reflect.Type) map[string]bool {
-	names := map[string]bool{}
-	addNames(t, names, map[reflect.Type]bool{})
-	return names
-}
-
-func addNames(t reflect.Type, names map[string]bool, seen map[reflect.Type]bool) {
-	for t != nil && (t.Kind() == reflect.Pointer || t.Kind() == reflect.Slice || t.Kind() == reflect.Array || t.Kind() == reflect.Map) {
-		t = t.Elem()
-	}
-	if t == nil || t.Kind() != reflect.Struct || seen[t] {
-		return
-	}
-	seen[t] = true
-	for f := range t.Fields() {
-		name, ok := jsonName(&f)
-		if !ok {
-			continue
-		}
-		names[name] = true
-		if f.Anonymous {
-			names[f.Name] = true
-		}
-		addNames(f.Type, names, seen)
-	}
-}
-
-// jsonName is f's JSON name (its Go name when untagged), and false for a field
-// encoding/json skips.
-func jsonName(f *reflect.StructField) (string, bool) {
-	if !f.IsExported() && !f.Anonymous {
-		return "", false
-	}
-	name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
-	switch name {
-	case "-":
-		return "", false
-	case "":
-		return f.Name, true
-	}
-	return name, true
 }

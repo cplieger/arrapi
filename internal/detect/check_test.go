@@ -2,16 +2,15 @@ package detect
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
-	"reflect"
 	"syscall"
 	"testing"
 
 	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/arrapi/v4/internal/transport"
+	"github.com/cplieger/go/jsonx/v2"
 	"github.com/cplieger/go/masked"
 )
 
@@ -34,10 +33,10 @@ func TestClassify(t *testing.T) {
 		return &arrapi.UnsupportedAPIError{Reason: arrapi.ReasonNotAPI, Err: &arrapi.DecodeError{ContentType: ct, Err: cause, Status: 200}}
 	}
 	damagedAnswer := func(ct string) error {
-		return &arrapi.UnsupportedAPIError{Reason: arrapi.ReasonDamagedAnswer, Err: &arrapi.DecodeError{ContentType: ct, Err: &json.SyntaxError{}, Status: 200}}
+		return &arrapi.UnsupportedAPIError{Reason: arrapi.ReasonDamagedAnswer, Err: &arrapi.DecodeError{ContentType: ct, Err: &jsonx.Error{Kind: jsonx.Malformed}, Status: 200}}
 	}
-	syntax := &json.SyntaxError{Offset: 15}
-	shape := &json.UnmarshalTypeError{Value: "array", Type: reflect.TypeFor[StatusDoc]()}
+	syntax := &jsonx.Error{Kind: jsonx.Malformed, Offset: 15}
+	shape := &jsonx.Error{Kind: jsonx.WrongType, Want: "object", Got: "array"}
 	status := func(code int) error { return &arrapi.StatusError{Code: code} }
 	unsupported := func(r arrapi.UnsupportedReason) error { return &arrapi.UnsupportedAPIError{Reason: r} }
 	tests := []struct {
@@ -100,7 +99,15 @@ func TestCheckFailure(t *testing.T) {
 			t.Fatalf("CheckFailure = %#v, want a CheckKey *CheckError wrapping the cause", err)
 		}
 	})
-	t.Run("an ended context", func(t *testing.T) {
+	t.Run("a deadline that passed", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 0)
+		defer cancel()
+		err := CheckFailure(ctx, context.DeadlineExceeded)
+		if ce, ok := errors.AsType[*arrapi.CheckError](err); !ok || ce.Reason != arrapi.CheckURL {
+			t.Errorf("CheckFailure = %v, want a CheckURL *CheckError", err)
+		}
+	})
+	t.Run("a canceled context", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		err := CheckFailure(ctx, cause)

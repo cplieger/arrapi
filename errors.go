@@ -3,27 +3,12 @@ package arrapi
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
-	"github.com/cplieger/arrapi/v4/internal/decodehook"
-	"github.com/cplieger/arrapi/v4/internal/statushook"
 	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/textsafe"
 )
-
-func init() {
-	statushook.SetRetryAfter = func(err error, d time.Duration) {
-		if e, ok := errors.AsType[*StatusError](err); ok {
-			e.retryAfter = min(max(d, 0), httpclient.RetryAfterCap)
-		}
-	}
-	decodehook.New = func(f decodehook.Fields) error {
-		return &DecodeError{
-			Err: f.Err, Method: f.Method, Path: f.Path, ContentType: f.ContentType,
-			field: f.Field, reason: f.Reason, Status: f.Status,
-		}
-	}
-}
 
 // StatusError is an answer that is not a success, detection probes included: any status
 // but 200 to a GET, any non-2xx to a command.
@@ -35,7 +20,7 @@ type StatusError struct {
 	Body       string // the capture: key redacted, sanitized keeping CR and LF (safe for a sink that escapes them), at most 64 KiB, ending in "..." when cut
 	Path       string // the request path without its query; a detection probe of an announced generation arrapi does not declare reads /api/{current}/system/status
 	Code       int
-	retryAfter time.Duration
+	RetryAfter time.Duration // how long the server asks to wait, at most httpclient.RetryAfterCap; 0 when it does not say
 	// Attributed reports that the answer carried the X-Application-Version of the
 	// detection the request was sent on, which a proxy can copy. It is false for a
 	// detection probe's answer, for the Status inside a *ServerChangedError and for an
@@ -68,8 +53,8 @@ func (e *StatusError) IsTransient() bool {
 	return se.IsTransient()
 }
 
-// RetryAfterHint is the answer's capped Retry-After; 0 when it carried none.
-func (e *StatusError) RetryAfterHint() time.Duration { return e.retryAfter }
+// RetryAfterHint is RetryAfter, for httpclient's retry loops.
+func (e *StatusError) RetryAfterHint() time.Duration { return e.RetryAfter }
 
 // GrabReason is why an arr refused a grab, read from its status and its own message.
 type GrabReason int
@@ -172,42 +157,31 @@ func (e *RedirectRefusedError) Error() string {
 
 // DecodeError is an answer arrapi accepted whose body did not decode into the type the
 // call reads or, for a file read, an answer that is empty or not the media type the
-// call reads. Its own fields and its Error text hold no byte of the body: Error renders
-// arrapi's own sentence, naming the path, a field the type declares and the Go type.
-// Err is the one exception: when it is a *json.SyntaxError, its text quotes the one
-// invalid character or escape sequence, at most 12 bytes, escaped by Go's quoting. No
-// Offset reaches Err, since an answer's bytes or a field type can choose it.
+// call reads. Its own fields and its Error text hold no byte of the body.
 type DecodeError struct {
-	Err    error  // the decoder's error as Unwrap describes it, or nil
+	// Err is what is wrong: a [*jsonx.Error] with the kind of the fault, its byte and
+	// its path, "list item 3: " before it for an item of the library list, or a sentence
+	// of arrapi's own. An error below the *jsonx.Error can quote the value. It is nil
+	// where it would render the client's key.
+	Err    error
 	Method string // the request method; "GET" on every DecodeError arrapi returns; a logged one from a command's answer says "POST"
 	Path   string // the request path relative to the base URL, without its query, as StatusError.Path carries it
 	// ContentType is the answer's Content-Type media type for display: parameters
 	// dropped, case kept, key redacted, single-line, at most 64 bytes; "" when absent.
 	ContentType string
-	field       string
-	reason      string
 	Status      int // the answer's HTTP status; 200 for every DecodeError arrapi returns, since a read or probe accepts only 200
 }
 
-// Error renders "arrapi: decode <path>: [field <field>: ]<reason>" on one line, with
-// "the answer does not decode" as the reason of a value built outside arrapi. It
-// never renders Err.
+// Error renders "arrapi: decode <path>: <what is wrong>" on one line.
 func (e *DecodeError) Error() string {
-	reason := e.reason
-	if reason == "" {
-		reason = "the answer does not decode"
+	what := "the answer does not decode"
+	if e.Err != nil {
+		what = strings.Replace(textsafe.SanitizeSingleLine(e.Err.Error()), "jsonx: ", "", 1)
 	}
-	path := textsafe.SanitizeSingleLine(e.Path)
-	if e.field != "" {
-		return "arrapi: decode " + path + ": field " + e.field + ": " + reason
-	}
-	return "arrapi: decode " + path + ": " + reason
+	return "arrapi: decode " + textsafe.SanitizeSingleLine(e.Path) + ": " + what
 }
 
-// Unwrap returns Err: a *json.SyntaxError with its text and no offset, a
-// *json.UnmarshalTypeError rebuilt from its kind word, the declared field path and a
-// Go type the call's target declares, or nil: for any other decoder error, a null
-// answer or item, a refused file, and whenever its text would render the client's key.
+// Unwrap returns Err.
 func (e *DecodeError) Unwrap() error { return e.Err }
 
 // UnsupportedReason says why arrapi cannot read the server that answered. Detection
@@ -246,7 +220,7 @@ const (
 	ReasonNoVersionHeader
 	// ReasonDamagedAnswer: the 200 body, as sent, has a JSON media type (application/json,
 	// or a type/name+json with a non-empty name; ASCII case folded, parameters ignored),
-	// was read whole within the cap, and has a JSON syntax error, whatever its
+	// was read whole within the cap, and is not valid JSON or not valid UTF-8, whatever its
 	// *DecodeError's ContentType and Err show.
 	ReasonDamagedAnswer
 )
@@ -352,22 +326,18 @@ var ErrConfig = errors.New("arrapi: invalid configuration")
 
 // ErrCommandOutcomeUnknown is the fail-open verdict: it is wrapped by a command's
 // error when the command may have run, and it was not re-sent: a 2xx from another
-// version or without the header, a header-less 502, 504,
-// 520 or 524, and a transport failure
-// with no proof that the request never left (a reply lost after it went out, a write
-// cut short, an attempt through a caller's http.Client whose RoundTripper reports no
-// connection event, since no observation is not a proof). Any other non-success
-// answer carries neither verdict: its *StatusError or *ServerChangedError is the outcome.
+// version or without the header, a header-less 502, 504, 520 or 524, and a transport
+// failure with no proof that the request never left (a reply lost after it went out, a
+// write cut short, an attempt through a caller's Transport that hides what it sent). Any
+// other non-success answer carries neither verdict: its
+// *StatusError or *ServerChangedError is the outcome.
 var ErrCommandOutcomeUnknown = errors.New("arrapi: the command's outcome is unknown and it was not re-sent")
 
-// ErrCommandNotSent is wrapped by a command's error only on positive proof that the
-// request never left the process, so the command certainly did not run: either nothing
-// was handed to a round tripper (a command whose detection went stale is refused so,
-// wrapping a *ServerChangedError), or the connection hooks fired for a dial that
-// produced no connection. A request that may have reached the server is never
-// classified this way, however unlikely its delivery, and neither is one whose
-// transport reported nothing either way; ErrCommandOutcomeUnknown is both of those
-// cases.
+// ErrCommandNotSent is wrapped by a command's error only on positive proof that no
+// server can have run it: either nothing was handed to a round tripper (a command whose
+// detection went stale is refused so, wrapping a *ServerChangedError), or net/http's
+// transport got no connection, or lost it before the request's first header was written.
+// Whatever is not proven is ErrCommandOutcomeUnknown.
 var ErrCommandNotSent = errors.New("arrapi: the command was not sent")
 
 // CheckReason says what a failed connection check found to fix. A check takes the first
@@ -384,7 +354,7 @@ const (
 	CheckBasePath
 	// CheckURL: New refuses the URL, a *StatusError has code 400, which a TLS port can send
 	// to a plain http:// request, or no other reason holds: a dial, DNS, TLS or redirect
-	// failure, a sign-in portal on another origin, or the 5 s bound ending before the
+	// failure, a sign-in portal on another origin, or the check's time ending before the
 	// failing probe's answer arrived.
 	CheckURL
 	// CheckWrongApp: ReasonWrongApp.
@@ -395,7 +365,7 @@ const (
 	CheckNotArrAPI
 	// CheckServer: ReasonDamagedAnswer, a *ServerChangedError, a *StatusError with a code
 	// other than 400, 401, 403 and 404, or a failure to read an accepted (200) probe
-	// answer's body, the 5 s bound ending mid-body included.
+	// answer's body, the check's time ending mid-body included.
 	CheckServer
 )
 

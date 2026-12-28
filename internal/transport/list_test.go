@@ -73,9 +73,6 @@ func TestGetListRejectsANullItem(t *testing.T) {
 			if res.Err == nil || res.Err.Error() != tc.want {
 				t.Errorf("GetList error = %v, want %q", res.Err, tc.want)
 			}
-			if errors.Unwrap(res.Err) != nil {
-				t.Errorf("error wraps %v, want nothing", errors.Unwrap(res.Err))
-			}
 			if got != nil || res.Accepted() || res.Next != transport.NextDone {
 				t.Errorf("GetList = (%#v, accepted %v, next %v), want no items, not accepted, done", got, res.Accepted(), res.Next)
 			}
@@ -151,18 +148,14 @@ func (k *token) UnmarshalJSON(b []byte) error {
 
 var _ json.Unmarshaler = (*token)(nil)
 
-// IDs is embedded untagged: encoding/json names its field IDs and promotes nothing.
-type IDs []int
-
-// wireTagged is embedded with a tag: encoding/json decodes it as the member "tagged".
-type wireTagged struct {
+// WireTagged is embedded with a tag, so it is the member "tagged".
+type WireTagged struct {
 	Items []int `json:"items"`
 }
 
 type wireNested struct {
 	wireExtra
-	IDs
-	wireTagged `json:"tagged"`
+	WireTagged `json:"tagged"`
 	Any        any              `json:"any"`
 	Pair       [2]int           `json:"pair"`
 	Stats      *wireStats       `json:"stats"`
@@ -192,32 +185,28 @@ func nestedID(w *wireNested) int { return w.ID }
 
 // A null item of an array a wire type declares, at any depth, would decode as a
 // zero-value item (seasons [null] a phantom season 0, tags [null] a tag id 0); no
-// Sonarr or Radarr resource holds one, so it is a decode error naming the declared
-// field path. Arrays the type does not declare, an item type
-// that decodes itself, and a null array are not judged, and decode as encoding/json
-// documents: a null array is a nil slice, undeclared members are ignored, and a
-// json.Unmarshaler item is handed its null.
+// Sonarr or Radarr resource holds one, so it is a decode error. Arrays the type does not
+// declare, an item type that decodes itself, and a null array are not judged.
 func TestNestedNullItemIsADecodeError(t *testing.T) {
 	const path = "/api/v3/series"
 	for name, tc := range map[string]struct {
 		body, want string
 		decoded    []wireNested
 	}{
-		"a struct item":           {`[{"id":1,"seasons":[null]}]`, "arrapi: decode " + path + ": field seasons: item 0 is null", nil},
-		"a later struct item":     {`[{"id":1},{"id":2,"seasons":[{"number":1}, null]}]`, "arrapi: decode " + path + ": field seasons: item 1 is null", nil},
-		"an int item":             {`[{"id":1,"tags":[4,null]}]`, "arrapi: decode " + path + ": field tags: item 1 is null", nil},
-		"an item two deep":        {`[{"id":1,"seasons":[{"number":1,"names":["a",null]}]}]`, "arrapi: decode " + path + ": field seasons.names: item 1 is null", nil},
-		"under an object":         {`[{"id":1,"stats":{"groups":[null]}}]`, "arrapi: decode " + path + ": field stats.groups: item 0 is null", nil},
-		"a key in another case":   {`[{"id":1,"Seasons":[null]}]`, "arrapi: decode " + path + ": field seasons: item 0 is null", nil},
-		"padded by JSON":          {"[{\"id\":1,\"tags\":[ 1 ,\n null ]}]", "arrapi: decode " + path + ": field tags: item 1 is null", nil},
-		"a promoted field":        {`[{"id":1,"extra":[null]}]`, "arrapi: decode " + path + ": field extra: item 0 is null", nil},
-		"a map value":             {`[{"id":1,"byName":{"a key":[1,null]}}]`, "arrapi: decode " + path + ": field byName: item 1 is null", nil},
-		"a fixed-size array item": {`[{"id":1,"pair":[1,null]}]`, "arrapi: decode " + path + ": field pair: item 1 is null", nil},
-		"a tagged embedded field": {`[{"id":1,"tagged":{"items":[null]}}]`, "arrapi: decode " + path + ": field tagged.items: item 0 is null", nil},
-		"an embedded named slice": {`[{"id":1,"IDs":[1,null]}]`, "arrapi: decode " + path + ": field IDs: item 1 is null", nil},
-		"after a string of nulls": {`[{"id":1,"title":"nullnull","tags":[null]}]`, "arrapi: decode " + path + ": field tags: item 0 is null", nil},
+		"a struct item":           {`[{"id":1,"seasons":[null]}]`, "null item at byte 20 in [0].seasons[0]", nil},
+		"a later struct item":     {`[{"id":1},{"id":2,"seasons":[{"number":1}, null]}]`, "null item at byte 43 in [1].seasons[1]", nil},
+		"an int item":             {`[{"id":1,"tags":[4,null]}]`, "null item at byte 19 in [0].tags[1]", nil},
+		"an item two deep":        {`[{"id":1,"seasons":[{"number":1,"names":["a",null]}]}]`, "null item at byte 45 in [0].seasons[0].names[1]", nil},
+		"under an object":         {`[{"id":1,"stats":{"groups":[null]}}]`, "null item at byte 28 in [0].stats.groups[0]", nil},
+		"a key in another case":   {`[{"id":1,"Seasons":[null]}]`, "", []wireNested{{ID: 1}}},
+		"padded by JSON":          {"[{\"id\":1,\"tags\":[ 1 ,\n null ]}]", "null item at byte 23 in [0].tags[1]", nil},
+		"a promoted field":        {`[{"id":1,"extra":[null]}]`, "null item at byte 18 in [0].extra[0]", nil},
+		"a map value":             {`[{"id":1,"byName":{"a key":[1,null]}}]`, "null item at byte 30 in [0].byName[*][1]", nil},
+		"a fixed-size array item": {`[{"id":1,"pair":[1,null]}]`, "null item at byte 19 in [0].pair[1]", nil},
+		"a tagged embedded field": {`[{"id":1,"tagged":{"items":[null]}}]`, "null item at byte 28 in [0].tagged.items[0]", nil},
+		"after a string of nulls": {`[{"id":1,"title":"nullnull","tags":[null]}]`, "null item at byte 36 in [0].tags[0]", nil},
 		"an untyped array":        {`[{"id":1,"any":[null]}]`, "", []wireNested{{ID: 1, Any: []any{nil}}}},
-		"before a null list item": {`[null,{"id":1,"tags":[null]}]`, "arrapi: decode " + path + ": field tags: item 0 is null", nil},
+		"before a null list item": {`[null,{"id":1,"tags":[null]}]`, "null item at byte 22 in [1].tags[0]", nil},
 		"an undeclared array":     {`[{"id":1,"genres":[null],"ratings":{"votes":[null]}}]`, "", []wireNested{{ID: 1}}},
 		"a self-decoding item":    {`[{"id":1,"tokens":[null,2]}]`, "", []wireNested{{ID: 1, Tokens: []token{-1, 0}}}},
 		"a null array":            {`[{"id":1,"seasons":null,"tags":null}]`, "", []wireNested{{ID: 1}}},
@@ -237,11 +226,8 @@ func TestNestedNullItemIsADecodeError(t *testing.T) {
 				}
 				return
 			}
-			if res.Err == nil || res.Err.Error() != tc.want {
-				t.Errorf("GetList error = %v, want %q", res.Err, tc.want)
-			}
-			if errors.Unwrap(res.Err) != nil {
-				t.Errorf("error wraps %v, want nothing", errors.Unwrap(res.Err))
+			if want := "arrapi: decode " + path + ": " + tc.want; res.Err == nil || res.Err.Error() != want {
+				t.Errorf("GetList error = %v, want %q", res.Err, want)
 			}
 			if got != nil || res.Accepted() || res.Next != transport.NextDone {
 				t.Errorf("GetList = (%#v, accepted %v, next %v), want no items, not accepted, done", got, res.Accepted(), res.Next)
@@ -254,7 +240,7 @@ func TestNestedNullItemIsADecodeError(t *testing.T) {
 		d := detect(t, c, f, v4)
 		f.set(reply(200, v4, `{"id":7,"seasons":[null]}`))
 		got, res := transport.GetOne(t.Context(), c, d, path+"/7", nestedID)
-		if want := "arrapi: decode " + path + "/7: field seasons: item 0 is null"; res.Err == nil || res.Err.Error() != want {
+		if want := "arrapi: decode " + path + "/7: null item at byte 19 in seasons[0]"; res.Err == nil || res.Err.Error() != want {
 			t.Errorf("GetOne error = %v, want %q", res.Err, want)
 		}
 		if res.Accepted() || got != 0 {

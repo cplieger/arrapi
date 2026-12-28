@@ -2,7 +2,6 @@ package radarr
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -20,6 +19,7 @@ import (
 	"time"
 
 	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/go/jsonx/v2"
 	"github.com/cplieger/go/masked"
 )
 
@@ -721,7 +721,7 @@ func TestHistoryFiltersClientSide(t *testing.T) {
 }
 
 // TestHistorySinceDecodeErrorNamesTheField pins the decode error a caller sees for a
-// record of a kind no server writes: the field and the type, none of the value.
+// record of a kind no server writes: the place, none of the value.
 func TestHistorySinceDecodeErrorNamesTheField(t *testing.T) {
 	f := newFake().radarr(vRadarr)
 	c := newClient(t, f)
@@ -729,7 +729,7 @@ func TestHistorySinceDecodeErrorNamesTheField(t *testing.T) {
 	f.on("GET /api/v3/history/since", ans(200, vRadarr,
 		`[{"id":1,"movieId":1,"date":"2001-01-01T00:00:01Z","eventType":{"token":"grabbed-7f3a"}}]`))
 	_, err := c.HistorySince(t.Context(), time.Unix(0, 0))
-	const want = "arrapi: decode /api/v3/history/since: field eventType: a JSON object cannot decode into radarr.EventType"
+	const want = "arrapi: decode /api/v3/history/since: wrong type at byte 63 in [0].eventType"
 	if err == nil || err.Error() != want {
 		t.Errorf("HistorySince = %v, want %q", err, want)
 	}
@@ -741,11 +741,11 @@ func TestHistorySinceDecodeErrorNamesTheField(t *testing.T) {
 func TestMoviesDecodeErrorIsTyped(t *testing.T) {
 	recorded, err := os.ReadFile(filepath.Join("..", "arrtest", "recorded", "radarr", "api-v3", "movies.json"))
 	if err != nil {
-		t.Fatalf("%v; %s", err, reRecord)
+		t.Fatalf("%v", err)
 	}
 	body := strings.Replace(string(recorded), `"tmdbId": 2,`, `"tmdbId": "2",`, 1)
 	if body == string(recorded) {
-		t.Fatalf("movies.json holds no tmdbId 2; %s", reRecord)
+		t.Fatal("movies.json holds no tmdbId 2")
 	}
 	f := newFake().radarr(vRadarr)
 	f.on(movies, ans(200, vRadarr, body))
@@ -761,14 +761,14 @@ func TestMoviesDecodeErrorIsTyped(t *testing.T) {
 	if !ok {
 		t.Fatalf("Movies error = %v (%T), want an *arrapi.DecodeError", err, err)
 	}
-	if want := "arrapi: decode /api/v3/movie: field tmdbId: a JSON string cannot decode into int"; de.Error() != want {
-		t.Errorf("Error() = %q, want %q", de.Error(), want)
+	if got := de.Error(); !strings.HasPrefix(got, "arrapi: decode /api/v3/movie: list item 0: wrong type at byte ") || !strings.HasSuffix(got, " in tmdbId: want number, got string") {
+		t.Errorf("Error() = %q, want the place and the two kinds", got)
 	}
 	if de.Method != http.MethodGet || de.Path != "/api/v3/movie" || de.Status != http.StatusOK {
 		t.Errorf("DecodeError = {Method %q, Path %q, Status %d}, want {GET, /api/v3/movie, 200}", de.Method, de.Path, de.Status)
 	}
-	if te, ok := de.Err.(*json.UnmarshalTypeError); !ok || te.Value != "string" || te.Field != "tmdbId" {
-		t.Errorf("Err = %#v, want a *json.UnmarshalTypeError of a string at tmdbId", de.Err)
+	if e, ok := errors.AsType[*jsonx.Error](de); !ok || e.Kind != jsonx.WrongType || e.Path(nil) != "tmdbId" {
+		t.Errorf("Err = %v, want a wrong type at tmdbId", de.Err)
 	}
 	if n := count(f, movies); n != 1 {
 		t.Errorf("Movies sent %d movie requests, want 1", n)
@@ -877,8 +877,8 @@ func TestCloseReleasesTheCallerTransportsIdleConnections(t *testing.T) {
 // property names), never a zero-value item.
 func TestNestedNullItemIsRejected(t *testing.T) {
 	for _, n := range []struct{ body, want string }{
-		{`[{"id":1,"alternateTitles":[null]}]`, "field alternateTitles: item 0 is null"},
-		{`[{"id":1,"tags":[3,null]}]`, "field tags: item 1 is null"},
+		{`[{"id":1,"alternateTitles":[null]}]`, "list item 0: null item at byte 27 in alternateTitles[0]"},
+		{`[{"id":1,"tags":[3,null]}]`, "list item 0: null item at byte 18 in tags[1]"},
 	} {
 		t.Run(n.want, func(t *testing.T) {
 			f := newFake().radarr(vRadarr)

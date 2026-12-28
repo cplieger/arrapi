@@ -1,7 +1,6 @@
 package radarr
 
 import (
-	"reflect"
 	"time"
 
 	"github.com/cplieger/arrapi/v4"
@@ -57,11 +56,8 @@ type Command struct {
 // commandStatusToken is a wire command status: its string as sent, else "".
 type commandStatusToken string
 
-// RefusalType is the type a refused value names: arrapi.CommandStatus.
-func (*commandStatusToken) RefusalType() reflect.Type { return reflect.TypeFor[arrapi.CommandStatus]() }
-
 func (s *commandStatusToken) UnmarshalJSON(b []byte) error {
-	v, err := stringToken(b, "status", s.RefusalType())
+	v, err := stringToken(b)
 	*s = commandStatusToken(v)
 	return err
 }
@@ -82,11 +78,8 @@ type QueueItem struct {
 // downloadStateToken is a wire tracked download state: its string as sent, else "".
 type downloadStateToken string
 
-// RefusalType is the type a refused value names: arrapi.DownloadState.
-func (*downloadStateToken) RefusalType() reflect.Type { return reflect.TypeFor[arrapi.DownloadState]() }
-
 func (s *downloadStateToken) UnmarshalJSON(b []byte) error {
-	v, err := stringToken(b, "trackedDownloadState", s.RefusalType())
+	v, err := stringToken(b)
 	*s = downloadStateToken(v)
 	return err
 }

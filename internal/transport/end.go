@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptrace"
 	"strings"
 	"time"
 
@@ -25,12 +24,11 @@ type Meta struct {
 // attempt is one request as a public method asked for it.
 type attempt struct {
 	out    any
-	row    func(i int, row []byte) (decodeFault, bool) // GetLibrary's: takes each row of the list; nil for an answer read whole
+	row    func(i int, row []byte) error // GetLibrary's: takes each row of the list; nil for an answer read whole
 	det    *Detection
 	run    *ProbeRun
-	kept   *ErrorBody // ProbeError's: the raw bytes of the failure answer; nil for every other call
-	path   string     // with its query
-	shown  string     // the path every error and the State carry, without the query
+	path   string // with its query
+	shown  string // the path every error and the State carry, without the query
 	method string
 	media  string // a file read's media type; "" for a JSON body
 	body   []byte
@@ -45,23 +43,6 @@ type attempt struct {
 // server's token, so the caller passes a shown path that holds none.
 func (c *Client) Probe(ctx context.Context, r *ProbeRun, path, shown string, out any) (Meta, Result) {
 	return c.send(ctx, &attempt{call: CallProbe, run: r, path: path, shown: stripQuery(shown), method: http.MethodGet, limit: MaxObjectBytes, out: out})
-}
-
-// ErrorBody is the raw body of the failure answer ProbeError met.
-type ErrorBody struct {
-	Raw   []byte // as read, at most the error window; nil when the read failed
-	Whole bool   // Raw is the whole body: false for a body past the window or a failed read
-}
-
-// ProbeError is Probe of a path the caller expects a failure answer to, reading a
-// success into a value it drops, that also returns the failure answer's raw body. The
-// raw bytes are server text, never presented: they can hold the client's key and
-// anything else the server wrote, so a caller that keeps them redacts them itself.
-func (c *Client) ProbeError(ctx context.Context, r *ProbeRun, path string) (Meta, Result, ErrorBody) {
-	var body ErrorBody
-	var discard json.RawMessage
-	meta, res := c.send(ctx, &attempt{call: CallProbe, run: r, path: path, shown: stripQuery(path), method: http.MethodGet, limit: MaxObjectBytes, out: &discard, kept: &body})
-	return meta, res, body
 }
 
 // GetJSON sends one attempt and decodes into out only when Decide accepts it; on any other verdict out is left untouched.
@@ -179,18 +160,29 @@ func limitBody(verdict Verdict, a *attempt, cancel func()) (stop func()) {
 	return func() { t.Stop() }
 }
 
+// bound is ctx within an attempt's own limits: Config.Timeout where ctx has no deadline,
+// and the Timeout of the caller's client.
+func (c *Client) bound(ctx context.Context) (context.Context, context.CancelFunc) {
+	actx, stop := httpclient.ContextWithDefaultTimeout(ctx, c.cfg.Timeout)
+	var cancel context.CancelFunc
+	if c.ownTimeout > 0 {
+		actx, cancel = context.WithTimeout(actx, c.ownTimeout)
+	} else {
+		actx, cancel = context.WithCancel(actx)
+	}
+	return actx, func() { cancel(); stop() }
+}
+
 func (c *Client) send(ctx context.Context, a *attempt) (Meta, Result) {
 	t := newTag(a.shown, a.det, a.run)
-	actx, stop := httpclient.ContextWithDefaultTimeout(ctx, c.cfg.Timeout)
-	defer stop()
-	actx, cancel := context.WithCancel(actx)
+	actx, cancel := c.bound(ctx)
 	defer cancel()
 
 	var body io.Reader = http.NoBody
 	if a.body != nil {
 		body = bytes.NewReader(a.body)
 	}
-	req, err := http.NewRequestWithContext(httptrace.WithClientTrace(withTag(actx, t), t.trace()), a.method, c.base+a.path, body)
+	req, err := http.NewRequestWithContext(withTag(actx, t), a.method, c.base+a.path, body)
 	if err != nil {
 		// net/url's parse error quotes the whole URL, the key a caller-built path can carry included.
 		err = c.leaving(fmt.Errorf("arrapi: build request %s: %w", t.path, httpclient.LogSafeError(err)))
@@ -218,13 +210,13 @@ func (c *Client) send(ctx context.Context, a *attempt) (Meta, Result) {
 			c.acceptCommand(a, resp, sent, t.path)
 			break
 		}
-		cutJSON, readErr, err := c.readInto(a, resp)
+		broken, readErr, err := c.readInto(a, resp)
 		if readErr != nil {
 			read := c.fail(ctx, actx, t.path, readErr, true)
 			r.Verdict, r.Next = Decide(sent, a.call, End{Kind: EndTransport, Transient: read.transient})
 			err, r.Cause, r.RetryAfter = read.err, read.cause, read.retryAfter
 		}
-		r.Err, r.CutJSON = err, cutJSON
+		r.Err, r.BrokenJSON = err, broken
 	case VerdictAbsent:
 		discardBody(resp)
 	case VerdictStatus, VerdictUnidentified:
@@ -276,10 +268,7 @@ func (c *Client) answerErr(a *attempt, verdict Verdict, end End, resp *http.Resp
 		mode = captureGrab
 	}
 	got := c.capture(mode, end, resp, r.Path, attributed(verdict, a.call))
-	if a.kept != nil {
-		*a.kept = ErrorBody{Raw: []byte(got.raw), Whole: got.whole}
-	}
-	r.Err, r.Status, r.RetryAfter = got.err, end.Code, got.retryAfter
+	r.Err, r.Status, r.RetryAfter = got.err, end.Code, got.err.RetryAfter
 	if got.grab != 0 {
 		r.Err = &arrapi.GrabError{Err: got.err, Reason: got.grab}
 	}
@@ -307,7 +296,7 @@ func (c *Client) changedErr(a *attempt, sent Identity, end End, resp *http.Respo
 			mode = captureNested
 		}
 		got := c.capture(mode, end, resp, r.Path, false)
-		e.Status, r.Status, r.RetryAfter = got.err, end.Code, got.retryAfter
+		e.Status, r.Status, r.RetryAfter = got.err, end.Code, got.err.RetryAfter
 	case resp != nil:
 		discardBody(resp)
 	}
@@ -347,13 +336,13 @@ func (c *Client) endAttempt(ctx, actx context.Context, t *tag, resp *http.Respon
 		return End{Kind: EndAnswer, Code: resp.StatusCode, Header: resp.Header}, resp, failure{}
 	}
 	if ns, ok := errors.AsType[*notSentError](err); ok {
-		return End{Kind: EndNotSent, Unsent: t.unsent()}, nil, failure{err: ns.err}
+		return End{Kind: EndNotSent, Unsent: t.unsent(err)}, nil, failure{err: ns.err}
 	}
 	switch {
 	case resp != nil:
 		// net/http returns the closed 3xx with the policy's refusal, which is never
 		// worth sending again.
-		return End{Kind: EndTransport, Unsent: t.unsent()}, nil, failure{
+		return End{Kind: EndTransport, Unsent: t.unsent(err)}, nil, failure{
 			cause: httpclient.CauseOf(err), retryAfter: retryAfterOf(err), err: c.safeDoError(t.path, err),
 		}
 	case t.rec != nil && !t.rec.forwarded && actx.Err() == nil:
@@ -362,7 +351,7 @@ func (c *Client) endAttempt(ctx, actx context.Context, t *tag, resp *http.Respon
 		return End{Kind: EndAnswer, Code: t.rec.code, Header: t.rec.header}, nil, failure{}
 	}
 	f := c.fail(ctx, actx, t.path, err, false)
-	return End{Kind: EndTransport, Transient: f.transient, Unsent: t.unsent()}, nil, f
+	return End{Kind: EndTransport, Transient: f.transient, Unsent: t.unsent(err)}, nil, f
 }
 
 // bodyReadError marks the failure to read the body of an answer the attempt accepted.
@@ -390,11 +379,6 @@ type failure struct {
 // marks both the classified and the returned error; once the caller's context has
 // ended no error is transient.
 func (c *Client) fail(ctx, actx context.Context, path string, raw error, body bool) failure {
-	// A caller can end ctx with a cause, such as another call's error, and net/http hands
-	// that over as this call's.
-	if ended := ctx.Err(); ended != nil && context.Cause(ctx) != ended { //nolint:errorlint // Cause is Err itself without a cause of the caller's
-		raw = ended
-	}
 	mark := func(err error) error { return err }
 	if actx.Err() != nil && ctx.Err() == nil {
 		mark = httpclient.AttemptTimeout

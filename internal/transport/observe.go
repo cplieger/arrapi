@@ -4,50 +4,28 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/http/httptrace"
-	"sync/atomic"
 
 	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/go/httpclient/v2"
 )
 
 // tag rides each attempt's context, which net/http copies onto every redirect hop,
 // so the observer can judge every request and response of the attempt. The goroutine
-// that called client.Do owns every field but the two connection witnesses, which
-// net/http/httptrace may set from another goroutine.
+// that called client.Do owns every field.
 type tag struct {
-	det       *Detection // a data request's or command's detection
-	run       *ProbeRun  // a probe's run
-	rec       *redirectRecord
-	path      string // the attempt's path as errors and the State carry it (attempt.shown)
-	admitted  uint64 // the epoch the send check admits the attempt at
-	gotten    atomic.Bool
-	delivered atomic.Bool
-	left      bool // a request of the attempt was handed to the next RoundTripper
-	charged   bool // the call's retry budget charges this attempt (Result.Sent)
+	det      *Detection // a data request's or command's detection
+	run      *ProbeRun  // a probe's run
+	rec      *redirectRecord
+	path     string // the attempt's path as errors and the State carry it (attempt.shown)
+	admitted uint64 // the epoch the send check admits the attempt at
+	left     bool   // a request of the attempt was handed to the next RoundTripper
+	charged  bool   // the call's retry budget charges this attempt (Result.Sent)
 }
 
-// trace witnesses whether net/http got a connection for a request of the attempt.
-// net/http fires GetConn in Transport.getConn and GotConn once a connection can take
-// the request: HTTP/1 in getConn, HTTP/2 in its RoundTrip before the stream's first
-// frame. Both fire before Transport.RoundTrip returns, so both witnesses are final
-// once client.Do has returned.
-func (t *tag) trace() *httptrace.ClientTrace {
-	return &httptrace.ClientTrace{
-		GetConn: func(string) { t.gotten.Store(true) },
-		GotConn: func(httptrace.GotConnInfo) { t.delivered.Store(true) },
-	}
-}
-
-// unsent reports that no request byte of the attempt was written: either nothing was
-// handed to the next RoundTripper, or net/http asked for a connection and never got
-// one, and no request byte is written before GotConn: HTTP/1's Request.write and
-// HTTP/2's frame writes both follow it. WroteRequest is not the witness:
-// persistConn.roundTrip can return while writeLoop is still writing, so its absence
-// would be a race, not a proof. A RoundTripper that reports no httptrace event is
-// never certainly unsent.
-func (t *tag) unsent() bool {
-	return !t.left || (t.gotten.Load() && !t.delivered.Load())
-}
+// unsent reports that the attempt that ended with err certainly reached no server: nothing
+// was handed to the next RoundTripper, or httpclient's witness below the observer proves
+// it.
+func (t *tag) unsent(err error) bool { return !t.left || httpclient.Unsent(err) }
 
 // redirectRecord is the attempt's last 301, 302, 303, 307 or 308.
 type redirectRecord struct {
@@ -100,10 +78,9 @@ func (o *observer) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, errUntagged
 	}
 	if err := req.Context().Err(); err != nil {
-		// Returned here rather than by net/http's own context check, which fires
-		// before getConn and so leaves no httptrace event to read it from. The
-		// budget charges the attempt: a retry it leaves uncharged never exhausts
-		// while the caller's context is alive.
+		// Nothing is handed on, so the attempt is certainly unsent. The budget charges
+		// it: a retry it leaves uncharged never exhausts while the caller's context is
+		// alive.
 		closeBody(req)
 		t.charged = true
 		return nil, err

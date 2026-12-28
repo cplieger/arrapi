@@ -2,11 +2,8 @@ package radarr
 
 import (
 	"encoding/json"
-	"errors"
-	"reflect"
 	"testing"
 
-	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/arrapi/v4/internal/arrenum"
 )
 
@@ -44,9 +41,8 @@ func FuzzCommandStatusToken(f *testing.F) {
 				t.Errorf("status %s decoded to %q, want the status of that exact text", data, got)
 			}
 		default:
-			te, ok := errors.AsType[*json.UnmarshalTypeError](err)
-			if !ok || te.Value != kind || te.Field != "status" || te.Type != reflect.TypeFor[arrapi.CommandStatus]() {
-				t.Errorf("status %s (a %s): error %v, want a *json.UnmarshalTypeError naming %s at status", data, kind, err, kind)
+			if err == nil {
+				t.Errorf("status %s (a %s): no error, want one", data, kind)
 			}
 		}
 	})

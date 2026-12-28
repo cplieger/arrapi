@@ -137,7 +137,9 @@ func TestSameOriginRedirectFollowed(t *testing.T) {
 		"/api/v3/series": redirectTo(302, "/redirected", v4),
 		"/redirected":    reply(200, v4, `[{"title":"ok"}]`),
 	}))
-	var out []struct{ Title string }
+	var out []struct {
+		Title string `json:"title"`
+	}
 	if res := c.GetJSON(t.Context(), d, "/api/v3/series", transport.MaxListBytes, &out); res.Err != nil || len(out) != 1 || out[0].Title != "ok" {
 		t.Errorf("same-origin redirect = %v (out %v), want it followed", res.Err, out)
 	}

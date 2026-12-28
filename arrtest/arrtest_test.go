@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
+	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -36,6 +39,26 @@ func sonarrClient(t *testing.T, srv *arrtest.Server, hc *http.Client) *sonarr.Cl
 	}
 	t.Cleanup(c.Close)
 	return c
+}
+
+// A recording comes from somebody's own server: it holds no address, and no hash, which a
+// key and a torrent's identity both are.
+func TestRecordingsHoldNoAddressAndNoHash(t *testing.T) {
+	bad := regexp.MustCompile(`(?i):\\?/\\?/|\b[0-9a-f]{32}\b|\b[0-9a-f]{40}\b|\b(10\.\d+|127\.\d+|192\.168|172\.(1[6-9]|2\d|3[01]))\.\d+\.\d+`)
+	files := os.DirFS("recorded")
+	err := fs.WalkDir(files, ".", func(name string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := fs.ReadFile(files, name)
+		if at := bad.FindIndex(b); at != nil {
+			t.Errorf("%s holds an address or a hash at byte %d", name, at[0])
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 // Every recorded server answers its client's reads, over a socket and in process.

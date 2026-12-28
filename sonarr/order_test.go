@@ -6,8 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/cplieger/arrapi/v4/internal/fixturegen"
 )
 
 // The order tests read the recorded Sonarr 5.0 order series of
@@ -34,7 +32,7 @@ func onlySeries(t *testing.T, c *Client) Series {
 func wantOrder(t *testing.T, s Series, tvdb int, want Order) {
 	t.Helper()
 	if s.IDs.TVDB != tvdb {
-		t.Fatalf("series %q has TVDB id %d, want %d; %s", s.Title, s.IDs.TVDB, tvdb, reRecord)
+		t.Fatalf("series %q has TVDB id %d, want %d", s.Title, s.IDs.TVDB, tvdb)
 	}
 	if s.Order != want {
 		t.Errorf("%s: Order = %+v, want %+v", s.Title, s.Order, want)
@@ -137,14 +135,13 @@ func editedSeries(t *testing.T, file string, edit func(map[string]any)) Series {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join(fixtureDir(dirSonarrV5APIv5), file))
 	if err != nil {
-		t.Fatalf("%v; %s", err, reRecord)
+		t.Fatal(err)
 	}
-	v, err := fixturegen.Decode(b)
-	list, ok := v.([]any)
-	if err != nil || !ok || len(list) != 1 {
-		t.Fatalf("%s is not a one-series list; %s", file, reRecord)
+	var list []map[string]any
+	if err := json.Unmarshal(b, &list); err != nil || len(list) != 1 {
+		t.Fatalf("%s is not a one-series list: %v", file, err)
 	}
-	edit(list[0].(map[string]any))
+	edit(list[0])
 	if b, err = json.Marshal(list); err != nil {
 		t.Fatal(err)
 	}

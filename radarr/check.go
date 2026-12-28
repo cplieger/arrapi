@@ -8,9 +8,9 @@ import (
 )
 
 // Check tests a connection a setup form has not saved: it validates baseURL and key as
-// New does, runs the fresh detection Info runs (one attempt per request, at most 5 s
-// in all) and reports what it found. A failure is an *arrapi.CheckError naming what
-// to fix, unless ctx has ended when Check fails (then ctx.Err(), even for a baseURL or
+// New does, runs the fresh detection Info runs (one attempt per request, until
+// ctx's deadline, or 5 s without one) and reports what it found. A failure is an *arrapi.CheckError naming what
+// to fix, unless ctx was canceled when Check fails (then ctx.Err(), even for a baseURL or
 // key New refuses) or New refused a non-nil WithProxy beside WithHTTPClient (that
 // refusal itself: the caller's code is at fault). It keeps no client. WithHTTPClient,
 // WithProxy, WithLogger, WithLoggedErrorText and WithObserver apply as in New;
