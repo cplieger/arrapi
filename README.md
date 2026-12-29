@@ -10,3 +10,6 @@ log of this branch is a changelog of upstream API evolution, and each
 commit message records the exact upstream commits it mirrors. The files
 sonarr-openapi.json and radarr-openapi.json, if present, are no longer
 read or refreshed. Do not edit by hand.
+
+Sonarr and Radarr publish these documents under the GNU General Public
+License, version 3. LICENSE holds its text.
