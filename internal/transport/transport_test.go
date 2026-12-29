@@ -16,7 +16,7 @@ import (
 
 	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/arrapi/v4/internal/transport"
-	"github.com/cplieger/go/masked"
+	"github.com/cplieger/go/core/masked"
 )
 
 func TestEveryRequestCarriesKeyAndUserAgent(t *testing.T) {

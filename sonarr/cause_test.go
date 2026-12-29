@@ -11,7 +11,7 @@ import (
 	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/arrapi/v4/arrtest"
 	"github.com/cplieger/arrapi/v4/sonarr"
-	"github.com/cplieger/go/masked"
+	"github.com/cplieger/go/core/masked"
 )
 
 // A caller can end its context with another call's error, which net/http hands over as

@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/core/masked"
 	"github.com/cplieger/go/httpclient/v2"
-	"github.com/cplieger/go/masked"
 )
 
 func TestDefaultClientShape(t *testing.T) {

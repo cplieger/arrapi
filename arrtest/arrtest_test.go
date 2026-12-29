@@ -20,7 +20,7 @@ import (
 	"github.com/cplieger/arrapi/v4/arrtest"
 	"github.com/cplieger/arrapi/v4/radarr"
 	"github.com/cplieger/arrapi/v4/sonarr"
-	"github.com/cplieger/go/masked"
+	"github.com/cplieger/go/core/masked"
 )
 
 var key = masked.NewSecret("test-key")

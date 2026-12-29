@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/arrapi/v4"
-	"github.com/cplieger/go/masked"
+	"github.com/cplieger/go/core/masked"
 )
 
 func checkVia(t *testing.T, f *fake, base string, key masked.Secret) error {

@@ -15,8 +15,8 @@ import (
 	"time"
 
 	"github.com/cplieger/arrapi/v4"
+	"github.com/cplieger/go/core/masked"
 	"github.com/cplieger/go/httpclient/v2"
-	"github.com/cplieger/go/masked"
 )
 
 // watcher records what the calls under test reported, in order.

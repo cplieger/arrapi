@@ -10,8 +10,8 @@ import (
 
 	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/arrapi/v4/internal/transport"
+	"github.com/cplieger/go/core/masked"
 	"github.com/cplieger/go/httpclient/v2"
-	"github.com/cplieger/go/masked"
 )
 
 func TestNewValidation(t *testing.T) {

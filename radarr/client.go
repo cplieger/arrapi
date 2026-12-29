@@ -9,7 +9,7 @@ import (
 	"github.com/cplieger/arrapi/v4/internal/detect"
 	"github.com/cplieger/arrapi/v4/internal/sincedate"
 	"github.com/cplieger/arrapi/v4/internal/transport"
-	"github.com/cplieger/go/masked"
+	"github.com/cplieger/go/core/masked"
 )
 
 // Client reads one Radarr server. It is safe for concurrent use.

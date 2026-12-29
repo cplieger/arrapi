@@ -4,7 +4,7 @@
 
 arrapi gives your Go code typed clients for Sonarr and Radarr. They read a media library with its history, queue and tags, queue rescans and searches, retry brief failures and detect which Sonarr API the server speaks.
 
-It replaces the `net/http` calls, response types, version checks and retry loop you would write around a Sonarr or Radarr instance. It depends on [httpclient/v2](https://github.com/cplieger/go/tree/main/httpclient) for redirect policy and backoff and on [textsafe](https://github.com/cplieger/go/tree/main/textsafe) for log-safe error text, both from the same author. It is licensed under Apache-2.0.
+It replaces the `net/http` calls, response types, version checks and retry loop you would write around a Sonarr or Radarr instance. It depends on [httpclient/v2](https://github.com/cplieger/go/tree/main/httpclient) for redirect policy and backoff and on [textsafe](https://github.com/cplieger/go/tree/main/core/textsafe) for log-safe error text, both from the same author. It is licensed under Apache-2.0.
 
 ## Why use it
 
@@ -39,7 +39,7 @@ import (
 
 	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/arrapi/v4/sonarr"
-	"github.com/cplieger/go/masked"
+	"github.com/cplieger/go/core/masked"
 )
 
 func main() {
@@ -81,7 +81,7 @@ The `radarr` package has the same shape: `radarr.New`, `Info`, `Movies` and so o
 
 ## API
 
-- `sonarr.New` and `radarr.New` take a base URL, the API key as a `masked.Secret` (`github.com/cplieger/go/masked`) and options, reject a malformed URL, an empty key or a key holding anything but letters, digits, `.`, `_` and `-`, and send no request.
+- `sonarr.New` and `radarr.New` take a base URL, the API key as a `masked.Secret` (`github.com/cplieger/go/core/masked`) and options, reject a malformed URL, an empty key or a key holding anything but letters, digits, `.`, `_` and `-`, and send no request.
 - `Info` runs a fresh detection and reports the version, the API, the instance name and, for Sonarr, the `Features` set. The instance name is a label the user sets, and two servers can share it, so it never identifies a server.
 - `sonarr.Check` and `radarr.Check` test a URL and key before you save them, and name what to fix in an `*arrapi.CheckError`'s `Reason` ([Connection check](docs/request-behavior.md#connection-check)).
 - `arrapi.KindOf` sorts every error into one kind with a word for your log, such as `not_found` or `no_answer` ([Kinds of errors](docs/request-behavior.md#kinds-of-errors)), and `arrapi.ValidKey` tells whether a key has the form `New` takes.

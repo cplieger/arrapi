@@ -8,8 +8,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/cplieger/arrapi/v4"
-	"github.com/cplieger/go/masked"
-	"github.com/cplieger/go/textsafe"
+	"github.com/cplieger/go/core/masked"
+	"github.com/cplieger/go/core/textsafe"
 )
 
 func internalClient(t *testing.T, key string) *Client {
@@ -88,7 +88,7 @@ func TestStatusErrorInvalidUTF8ExpansionStaysUnderCap(t *testing.T) {
 func TestStatusErrorRedactionMatchesRawBytes(t *testing.T) {
 	const key = "reflected-secret-key"
 	se := captureBody(t, "unauthorized:\x1b[31m "+key+" \x1b[0m(rejected)", key)
-	if strings.Contains(se.Body, key) || !strings.Contains(se.Body, redactedMask) || strings.ContainsRune(se.Body, '\x1b') {
+	if strings.Contains(se.Body, key) || !strings.Contains(se.Body, "[redacted]") || strings.ContainsRune(se.Body, '\x1b') {
 		t.Errorf("Body = %q, want the key masked and ESC gone", se.Body)
 	}
 }
@@ -100,27 +100,22 @@ func TestStatusErrorBodyIsSanitizerStable(t *testing.T) {
 	}
 }
 
-func TestCutMarked(t *testing.T) {
-	c := internalClient(t, "0123456789abcdef")
-	limit := maxErrorBodyBytes
+func TestStatusErrorBodyCutKeepsWholeRunes(t *testing.T) {
+	const key = "0123456789abcdef" // gitleaks:allow (fake key, redaction test fixture)
 	for name, s := range map[string]string{
-		"ascii":                 strings.Repeat("A", limit+100),
-		"invalid UTF-8":         strings.Repeat("\xff", limit+100),
-		"multi-byte":            strings.Repeat("é", limit),
-		"key prefix at the cut": strings.Repeat("Z", limit-5) + "0123456789",
+		"invalid UTF-8":  strings.Repeat("\xff", maxErrorBodyBytes+100),
+		"multi-byte":     strings.Repeat("é", maxErrorBodyBytes),
+		"key at the cut": strings.Repeat("Z", maxErrorBodyBytes-5) + key + strings.Repeat("Z", 100),
 	} {
-		got := c.cutMarked(s, limit)
-		if len(got) > limit {
-			t.Errorf("cutMarked(%s) is %d bytes", name, len(got))
+		got := captureBody(t, s, key).Body
+		if len(got) > maxErrorBodyBytes || !strings.HasSuffix(got, cutMarker) {
+			t.Errorf("Body of %s is %d bytes ending %q", name, len(got), got[max(len(got)-4, 0):])
 		}
-		if !strings.HasSuffix(got, cutMarker) {
-			t.Errorf("cutMarked(%s) has no marker", name)
+		if !utf8.ValidString(got) {
+			t.Errorf("Body of %s was cut inside a rune", name)
 		}
-		if !utf8.ValidString(strings.TrimSuffix(got, cutMarker)) && utf8.ValidString(s) {
-			t.Errorf("cutMarked(%s) cut inside a rune", name)
-		}
-		if n := keyPrefixTail(strings.TrimSuffix(got, cutMarker), "0123456789abcdef"); n > 0 {
-			t.Errorf("cutMarked(%s) kept a %d-byte key prefix", name, n)
+		if n := keyPrefixTail(strings.TrimSuffix(got, cutMarker), key); n > 0 {
+			t.Errorf("Body of %s kept a %d-byte key prefix", name, n)
 		}
 	}
 }
@@ -159,7 +154,7 @@ func TestPresentRedactsTheKey(t *testing.T) {
 
 // TestRedactionMasksOverlappingOccurrencesOnce: every byte an occurrence covers is
 // found before any is replaced, and one "[redacted]" replaces each run, the rule
-// textsafe.RedactSingleLineCapped documents; a mask per occurrence would leave a
+// textsafe documents; a mask per occurrence would leave a
 // fragment of the second one ("[redacted]ba").
 func TestRedactionMasksOverlappingOccurrencesOnce(t *testing.T) {
 	const key = "aba"
@@ -180,7 +175,7 @@ func TestRedactionMasksOverlappingOccurrencesOnce(t *testing.T) {
 // must not put the key back.
 func TestNoKeySurvivesAKeyThatMatchesAMarker(t *testing.T) {
 	long := strings.Repeat("Z", 600)
-	for _, key := range []string{"redacted", "act", "d", ".", "...", "Z."} {
+	for _, key := range []string{"redacted", "act", "d", ".", "...", "Z.", "Z.."} {
 		c := internalClient(t, key)
 		outputs := map[string]string{
 			"Present of an echo":   c.Present("x "+key+" y", ServerTextBytes),

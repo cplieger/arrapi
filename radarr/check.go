@@ -4,7 +4,7 @@ import (
 	"context"
 
 	"github.com/cplieger/arrapi/v4/internal/detect"
-	"github.com/cplieger/go/masked"
+	"github.com/cplieger/go/core/masked"
 )
 
 // Check tests a connection a setup form has not saved: it validates baseURL and key as

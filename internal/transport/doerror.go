@@ -11,8 +11,8 @@ import (
 
 	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/arrapi/v4/internal/noanswer"
+	"github.com/cplieger/go/core/textsafe"
 	"github.com/cplieger/go/httpclient/v2"
-	"github.com/cplieger/go/textsafe"
 )
 
 const maxOriginBytes = 255
@@ -158,7 +158,7 @@ func (c *Client) treeRendersKey(err error) bool {
 	if err == nil {
 		return false
 	}
-	if c.containsKey(err.Error()) || c.containsKey(fmt.Sprintf("%+v", err)) || c.copyRendersKey(err) {
+	if c.ContainsKey(err.Error()) || c.ContainsKey(fmt.Sprintf("%+v", err)) || c.copyRendersKey(err) {
 		return true
 	}
 	switch u := err.(type) {
@@ -177,14 +177,14 @@ func (c *Client) treeRendersKey(err error) bool {
 // *os.SyscallError a reduced cause stands for, whose Op, Net, lookup and Syscall words
 // stay in their text.
 func (c *Client) copyRendersKey(err error) bool {
-	if op, ok := errors.AsType[*net.OpError](err); ok && c.containsKey(op.Error()) {
+	if op, ok := errors.AsType[*net.OpError](err); ok && c.ContainsKey(op.Error()) {
 		return true
 	}
-	if dns, ok := errors.AsType[*net.DNSError](err); ok && c.containsKey(dns.Error()) {
+	if dns, ok := errors.AsType[*net.DNSError](err); ok && c.ContainsKey(dns.Error()) {
 		return true
 	}
 	sys, ok := errors.AsType[*os.SyscallError](err)
-	return ok && c.containsKey(sys.Error())
+	return ok && c.ContainsKey(sys.Error())
 }
 
 // proxyDialCause is the *net.OpError behind a dial-side or SOCKS5

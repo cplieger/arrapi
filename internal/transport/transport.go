@@ -11,8 +11,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/cplieger/go/core/masked"
+	"github.com/cplieger/go/core/textsafe"
 	"github.com/cplieger/go/httpclient/v2"
-	"github.com/cplieger/go/masked"
 )
 
 const (
@@ -58,8 +59,8 @@ func New(baseURL string, key masked.Secret, cfg Config) (*Client, error) {
 		basePath: u.EscapedPath(),
 		cfg:      cfg.resolved(),
 	}
-	if c.containsKey(u.Path) || c.containsKey(u.RawPath) || c.containsKey(c.basePath) {
-		c.basePath = c.purge("/" + redactedMask)
+	if c.ContainsKey(u.Path) || c.ContainsKey(u.RawPath) || c.ContainsKey(c.basePath) {
+		c.basePath = textsafe.SanitizeSingleLine("/"+key.Reveal(), key.Reveal())
 	}
 	c.origin = c.Present(originOf(u), maxOriginBytes)
 	c.state.Store(&State{})

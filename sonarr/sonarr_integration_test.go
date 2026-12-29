@@ -19,7 +19,7 @@ import (
 	"time"
 
 	"github.com/cplieger/arrapi/v4"
-	"github.com/cplieger/go/masked"
+	"github.com/cplieger/go/core/masked"
 )
 
 // The live suite reads the two Sonarr servers GET only: ARRAPI_SONARR_V4_URL is the

@@ -13,9 +13,9 @@ import (
 
 	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/arrapi/v4/internal/grabfail"
+	"github.com/cplieger/go/core/jsonx"
+	"github.com/cplieger/go/core/textsafe"
 	"github.com/cplieger/go/httpclient/v2"
-	"github.com/cplieger/go/jsonx/v2"
-	"github.com/cplieger/go/textsafe"
 )
 
 // The body bounds. Every body is read through one of them, a file read's caller-given
@@ -96,16 +96,26 @@ func (c *Client) readErrorWindow(body io.ReadCloser) (raw string, lost bool, err
 	return string(data), lost, nil
 }
 
-// redactErrorBody sanitizes, redacts, then caps raw error text, keeping its line
-// breaks; the cap comes last, so a key straddling it is already gone, and a key the
-// read window cut is a trailing prefix cutMarked trims. cut reports that the result is
-// not the whole text.
+// redactErrorBody is raw error text without the key, keeping its line breaks. cut
+// reports that it is not the whole text.
 func (c *Client) redactErrorBody(raw string, lost bool) (s string, cut bool) {
-	s = c.purge(c.mask(textsafe.Sanitize(raw)))
-	if lost || len(s) > maxErrorBodyBytes {
-		return c.cutMarked(s, maxErrorBodyBytes), true
+	key := c.key.Reveal()
+	if lost {
+		raw = completeKey(raw, key) + cutMarker
 	}
-	return s, false
+	s, cut = textsafe.SanitizeCapped(raw, maxErrorBodyBytes, cutMarker, key)
+	return s, cut || lost
+}
+
+// completeKey is s, whose rest is lost, with the rest of the key that may begin at its
+// end: textsafe finds whole keys alone, and overlapping ones as one run.
+func completeKey(s, key string) string {
+	for n := min(len(key)-1, len(s)); n > 0; n-- {
+		if strings.HasSuffix(s, key[:n]) {
+			return s + key[n:]
+		}
+	}
+	return s
 }
 
 // errorDoc is every member of an error answer arrapi reads: the Sonarr error model's

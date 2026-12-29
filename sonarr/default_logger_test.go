@@ -9,7 +9,7 @@ import (
 
 	"github.com/cplieger/arrapi/v4/arrtest"
 	"github.com/cplieger/arrapi/v4/sonarr"
-	"github.com/cplieger/go/masked"
+	"github.com/cplieger/go/core/masked"
 )
 
 // An app that sets its default logger after it built the client gets the records there.

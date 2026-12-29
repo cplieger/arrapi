@@ -10,8 +10,8 @@ import (
 
 	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/arrapi/v4/internal/transport"
-	"github.com/cplieger/go/jsonx/v2"
-	"github.com/cplieger/go/masked"
+	"github.com/cplieger/go/core/jsonx"
+	"github.com/cplieger/go/core/masked"
 )
 
 // newRefusal returns the error transport.New gives for baseURL and key.

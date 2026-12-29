@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/masked/maskedtest"
+	"github.com/cplieger/go/core/masked/maskedtest"
 )
 
 // TestNoPrintingRendersTheKey prints the Client, alone and in exported and unexported
