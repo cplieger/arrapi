@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/textsafe"
+	"github.com/cplieger/go/textsafe/v2"
 )
 
 // errorTree is every error of err's tree, walked as errors.Is walks it.

@@ -12,7 +12,7 @@ import (
 	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/arrapi/v4/internal/noanswer"
 	"github.com/cplieger/go/httpclient/v2"
-	"github.com/cplieger/go/textsafe"
+	"github.com/cplieger/go/textsafe/v2"
 )
 
 const maxOriginBytes = 255

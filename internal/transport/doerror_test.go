@@ -11,7 +11,7 @@ import (
 	"testing/iotest"
 
 	"github.com/cplieger/arrapi/v4/internal/transport"
-	"github.com/cplieger/go/textsafe"
+	"github.com/cplieger/go/textsafe/v2"
 )
 
 func TestTransportErrorCarriesNoURL(t *testing.T) {

@@ -10,7 +10,7 @@ import (
 
 	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/go/httpclient/v2"
-	"github.com/cplieger/go/textsafe"
+	"github.com/cplieger/go/textsafe/v2"
 )
 
 // hostile is server text that would forge a log line (CR, LF), reorder it (a bidi

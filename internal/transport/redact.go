@@ -3,7 +3,7 @@ package transport
 import (
 	"strings"
 
-	"github.com/cplieger/go/textsafe"
+	"github.com/cplieger/go/textsafe/v2"
 )
 
 // redactedMask replaces each run of bytes a key occurrence covers, in Body and in

@@ -15,7 +15,7 @@ import (
 	"github.com/cplieger/arrapi/v4/internal/grabfail"
 	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/jsonx/v2"
-	"github.com/cplieger/go/textsafe"
+	"github.com/cplieger/go/textsafe/v2"
 )
 
 // The body bounds. Every body is read through one of them, a file read's caller-given
