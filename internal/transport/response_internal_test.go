@@ -104,9 +104,9 @@ func TestStatusErrorBodyCappedAtTheWire(t *testing.T) {
 	}
 }
 
-// A body exactly the window long is read whole: nothing was lost, so once its keys
-// are masked under the cap it is kept uncut, with its message.
-func TestStatusErrorBodyOfExactlyTheWindowIsNotLost(t *testing.T) {
+// A body over the cap that fits it once its keys are masked is kept uncut, with its
+// message.
+func TestStatusErrorBodyThatFitsOnceItsKeysAreMaskedIsKept(t *testing.T) {
 	const key = "0123456789abcdef" // gitleaks:allow (fake key, redaction test fixture)
 	head, tail := `{"message":"m","pad":"`+key+key+key, `"}`
 	body := head + strings.Repeat("a", maxErrorBodyBytes+len(key)-len(head)-len(tail)) + tail
