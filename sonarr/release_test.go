@@ -410,8 +410,14 @@ func grabCases() map[string]grabCase {
 		},
 		"a raw body at the raw budget":          {key: generated, code: 404, body: padded(cacheMiss, 64<<10), want: arrapi.GrabNotCached, message: "-"},
 		"a raw body one byte over the budget":   {key: generated, code: 404, body: padded(cacheMiss, 64<<10+1), message: ""},
-		"a raw body over the budget by padding": {key: generated, code: 404, body: bare + strings.Repeat(" ", 64<<10+4-len(bare)), message: cacheMiss},
-		"an unmapped refusal past the msg cap":  {key: generated, code: 404, body: `{"message":"` + long + `"}`, want: arrapi.GrabUnmapped, message: "-"},
+		"a raw body over the budget by padding": {key: generated, code: 404, body: bare + strings.Repeat(" ", 64<<10+4-len(bare)), message: ""},
+		"a link in a body over the budget": {
+			key: generated, code: 409, body: `{"message":"` + quoted + link + strings.Repeat("x", 64<<10) + `'"}`, message: "-", banned: []string{grabPasskey, "xt=urn"},
+		},
+		"a link across the budget": {
+			key: generated, code: 409, body: `{"message":"` + strings.Repeat("x", 64<<10-40) + link + `'"}`, message: "-", banned: []string{grabPasskey, "xt=urn"},
+		},
+		"an unmapped refusal past the msg cap": {key: generated, code: 404, body: `{"message":"` + long + `"}`, want: arrapi.GrabUnmapped, message: "-"},
 		"a key that is the scheme": {
 			key: "magnet", code: 409, body: `{"message":"` + quoted + link + `'"}`, want: arrapi.GrabUnavailable,
 			message: "-", banned: []string{grabPasskey, "xt=urn"},

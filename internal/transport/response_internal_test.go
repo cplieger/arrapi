@@ -75,18 +75,17 @@ func TestStatusErrorFullyReadBodyEndingInKeyPrefixIsKept(t *testing.T) {
 }
 
 func TestStatusErrorSoleKeyOccurrenceCutAtTheWindowLeavesNoFragment(t *testing.T) {
-	const key = "abcdef0123456789abcdef01234" // gitleaks:allow (fake key, redaction test fixture)
-	const keep = 6                            // "abcdef" falls inside the read window
-	const lead = 64                           // whitespace TrimSpace removes after the cut, pulling the fragment under the cap
-	window := maxErrorBodyBytes + len(key)
-	payload := strings.Repeat(" ", lead) + strings.Repeat("A", window-lead-keep) + key + strings.Repeat("Z", 100)
-	se := captureBody(t, payload, key)
-	captured := strings.TrimSuffix(se.Body, cutMarker)
-	if strings.Contains(se.Body, key[:keep]) {
-		t.Errorf("Body ends %q, want no fragment", captured[len(captured)-24:])
-	}
-	if !strings.HasSuffix(captured, "A[redacted]") {
-		t.Errorf("captured body ends %q, want the fragment shown as the key", captured[len(captured)-24:])
+	const key = "sentinel0123456789abcdef"
+	for _, lead := range []int{0, 64} { // space that is trimmed off again counts for the cap
+		for keep := 1; keep < len(key); keep++ { // bytes of the key inside the cap
+			text := strings.Repeat("A", maxErrorBodyBytes-lead-keep)
+			se := captureBody(t, strings.Repeat(" ", lead)+text+key+strings.Repeat("Z", 100), key)
+			body, cut := strings.CutSuffix(se.Body, cutMarker)
+			end := strings.TrimRight(strings.TrimLeft(body, "A"), "Z")
+			if !cut || len(body) < len(text)-len(cutMarker) || !strings.HasPrefix("[redacted]", end) {
+				t.Errorf("%d spaces, %d bytes: %d bytes that end in %q, cut %t; want the text, nothing of the key behind it, and the marker", lead, keep, len(body), end, cut)
+			}
+		}
 	}
 }
 
@@ -105,9 +104,9 @@ func TestStatusErrorBodyCappedAtTheWire(t *testing.T) {
 	}
 }
 
-// A body exactly the window long is read whole: nothing was lost, so once its keys
-// are masked under the cap it is kept uncut, with its message.
-func TestStatusErrorBodyOfExactlyTheWindowIsNotLost(t *testing.T) {
+// A body over the cap that fits it once its keys are masked is kept uncut, with its
+// message.
+func TestStatusErrorBodyThatFitsOnceItsKeysAreMaskedIsKept(t *testing.T) {
 	const key = "0123456789abcdef" // gitleaks:allow (fake key, redaction test fixture)
 	head, tail := `{"message":"m","pad":"`+key+key+key, `"}`
 	body := head + strings.Repeat("a", maxErrorBodyBytes+len(key)-len(head)-len(tail)) + tail

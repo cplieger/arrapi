@@ -17,7 +17,7 @@ type StatusError struct {
 	// ProblemDetails "title"), key redacted, at most 512 bytes; "" when it sent none or
 	// when Body was cut.
 	Message    string
-	Body       string // the capture: key redacted, sanitized keeping CR and LF (safe for a sink that escapes them), at most 64 KiB, ending in "..." when cut
+	Body       string // the capture: key redacted, sanitized keeping CR and LF (safe for a sink that escapes them), at most 64 KiB, ending in "..." when cut and in "[***]" where a refused grab quoted a magnet link
 	Path       string // the request path without its query; a detection probe of an announced generation arrapi does not declare reads /api/{current}/system/status
 	Code       int
 	RetryAfter time.Duration // how long the server asks to wait, at most httpclient.RetryAfterCap; 0 when it does not say
