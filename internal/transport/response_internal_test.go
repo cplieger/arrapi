@@ -39,7 +39,7 @@ func TestStatusErrorSecretPrefixSurvivesRedactionShrinkage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			payload := strings.Repeat("A", tc.pad) + strings.Repeat(key, maxErrorBodyBytes/len(key)+2)
 			se := captureBody(t, payload, key)
-			captured := strings.TrimRight(strings.TrimSuffix(se.Body, cutMarker), "Z")
+			captured := strings.TrimSuffix(se.Body, cutMarker)
 			if n := keyPrefixTail(captured, key); n != 0 {
 				t.Errorf("captured body ends with a %d-byte key prefix", n)
 			}
@@ -80,7 +80,7 @@ func TestStatusErrorSoleKeyOccurrenceCutAtTheWindowLeavesNoFragment(t *testing.T
 		for keep := 1; keep < len(key); keep++ { // bytes of the key inside the cap
 			payload := strings.Repeat(" ", lead) + strings.Repeat("A", maxErrorBodyBytes-lead-keep) + key + strings.Repeat("Z", 100)
 			se := captureBody(t, payload, key)
-			captured := strings.TrimSuffix(se.Body, cutMarker)
+			captured := strings.TrimRight(strings.TrimSuffix(se.Body, cutMarker), "Z")
 			if end := captured[strings.LastIndexByte(captured, 'A')+1:]; !strings.HasPrefix("[redacted]", end) {
 				t.Errorf("%d spaces, %d bytes: Body ends %q, want nothing of the key behind the A", lead, keep, end)
 			}
