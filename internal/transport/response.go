@@ -59,63 +59,29 @@ func (c *Client) capture(mode captureMode, end End, resp *http.Response, path st
 	if resp == nil {
 		return got
 	}
-	raw, lost, err := c.readErrorWindow(resp.Body)
+	defer resp.Body.Close()
+	key := c.key.Reveal()
+	var read strings.Builder // the raw answer, as far as ReadCapped looks behind the cap
+	body, cut, err := textsafe.ReadCapped(io.TeeReader(resp.Body, &read), maxErrorBodyBytes, cutMarker, key)
 	if err != nil {
 		return got
 	}
+	raw := read.String()
 	message := rawMessage(raw)
-	if mode == captureGrab && !lost && len(raw) <= maxErrorBodyBytes {
+	if mode == captureGrab && len(raw) <= maxErrorBodyBytes {
 		got.grab = grabfail.Reason(end.Code, strings.TrimSpace(message))
 	}
 	if mode != capturePlain {
-		key := c.key.Reveal()
-		raw, message = grabfail.MaskBody(raw, key), grabfail.MaskText(message, key)
+		message = grabfail.MaskText(message, key)
+		if masked := grabfail.MaskBody(raw, key); masked != raw { // it ends in the mask, so nothing is lost behind it
+			body, cut = textsafe.SanitizeCapped(masked, maxErrorBodyBytes, cutMarker, key)
+		}
 	}
-	body, cut := c.redactErrorBody(strings.TrimSpace(raw), lost)
-	got.err.Body = body
+	got.err.Body = strings.TrimSpace(body)
 	if !cut && message != "" {
 		got.err.Message = c.Present(message, maxMessageBytes)
 	}
 	return got
-}
-
-// readErrorWindow reads an error body, closing it, through a window longer than the
-// cap by the key's length, so a key straddling the cap is still read whole; lost
-// reports that bytes past the window were dropped. The text is raw, never presented.
-func (c *Client) readErrorWindow(body io.ReadCloser) (raw string, lost bool, err error) {
-	defer body.Close()
-	window := maxErrorBodyBytes + len(c.key.Reveal())
-	data, err := io.ReadAll(io.LimitReader(body, int64(window)+1))
-	if err != nil {
-		return "", false, err
-	}
-	lost = len(data) > window
-	if lost {
-		data = data[:window]
-	}
-	return string(data), lost, nil
-}
-
-// redactErrorBody is raw error text without the key, keeping its line breaks. cut
-// reports that it is not the whole text.
-func (c *Client) redactErrorBody(raw string, lost bool) (s string, cut bool) {
-	key := c.key.Reveal()
-	if lost {
-		raw = completeKey(raw, key) + cutMarker
-	}
-	s, cut = textsafe.SanitizeCapped(raw, maxErrorBodyBytes, cutMarker, key)
-	return s, cut || lost
-}
-
-// completeKey is s, whose rest is lost, with the rest of the key that may begin at its
-// end: textsafe finds whole keys alone, and overlapping ones as one run.
-func completeKey(s, key string) string {
-	for n := min(len(key)-1, len(s)); n > 0; n-- {
-		if strings.HasSuffix(s, key[:n]) {
-			return s + key[n:]
-		}
-	}
-	return s
 }
 
 // errorDoc is every member of an error answer arrapi reads: the Sonarr error model's

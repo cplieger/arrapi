@@ -1,5 +1,5 @@
-github.com/cplieger/go/core v1.0.0-dev.4 h1:bSLaeljRZmOgeYPta8bbSnHhf7yT5mnARlAHPYlVjwo=
-github.com/cplieger/go/core v1.0.0-dev.4/go.mod h1:FnD53nYilmQUwmG0mqWiQi0Fbo7jGRWtFO6noBApFlQ=
+github.com/cplieger/go/core v1.0.0-dev.5 h1:bZ7VTMfi1v1L/U43mGcJq0mehRAN66UlLjLQnQz6950=
+github.com/cplieger/go/core v1.0.0-dev.5/go.mod h1:FnD53nYilmQUwmG0mqWiQi0Fbo7jGRWtFO6noBApFlQ=
 github.com/cplieger/go/httpclient/v2 v2.0.0-dev.45 h1:zhDx0YOPNSp9dbkSessPepr4ntsYqLxvBcRSxi5O0Mk=
 github.com/cplieger/go/httpclient/v2 v2.0.0-dev.45/go.mod h1:NKbAwipXZpi/jYws7f140cb+p3LTvdwth3zbGMhr2+w=
 github.com/cplieger/go/proxyrule v1.0.0-dev.4 h1:mhhQ31OTDZ/XhY/z+pepKWC8QNLAUsvLiO3VBbFcNPw=

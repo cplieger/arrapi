@@ -39,7 +39,7 @@ func TestStatusErrorSecretPrefixSurvivesRedactionShrinkage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			payload := strings.Repeat("A", tc.pad) + strings.Repeat(key, maxErrorBodyBytes/len(key)+2)
 			se := captureBody(t, payload, key)
-			captured := strings.TrimSuffix(se.Body, cutMarker)
+			captured := strings.TrimRight(strings.TrimSuffix(se.Body, cutMarker), "Z")
 			if n := keyPrefixTail(captured, key); n != 0 {
 				t.Errorf("captured body ends with a %d-byte key prefix", n)
 			}
@@ -75,18 +75,16 @@ func TestStatusErrorFullyReadBodyEndingInKeyPrefixIsKept(t *testing.T) {
 }
 
 func TestStatusErrorSoleKeyOccurrenceCutAtTheWindowLeavesNoFragment(t *testing.T) {
-	const key = "abcdef0123456789abcdef01234" // gitleaks:allow (fake key, redaction test fixture)
-	const keep = 6                            // "abcdef" falls inside the read window
-	const lead = 64                           // whitespace TrimSpace removes after the cut, pulling the fragment under the cap
-	window := maxErrorBodyBytes + len(key)
-	payload := strings.Repeat(" ", lead) + strings.Repeat("A", window-lead-keep) + key + strings.Repeat("Z", 100)
-	se := captureBody(t, payload, key)
-	captured := strings.TrimSuffix(se.Body, cutMarker)
-	if strings.Contains(se.Body, key[:keep]) {
-		t.Errorf("Body ends %q, want no fragment", captured[len(captured)-24:])
-	}
-	if !strings.HasSuffix(captured, "A[redacted]") {
-		t.Errorf("captured body ends %q, want the fragment shown as the key", captured[len(captured)-24:])
+	const key = "abcdef0123456789abcdef01234" // made-up, 0123456789abcdef
+	for _, lead := range []int{0, 64} {       // space that is trimmed off again counts for the cap
+		for keep := 1; keep < len(key); keep++ { // bytes of the key inside the cap
+			payload := strings.Repeat(" ", lead) + strings.Repeat("A", maxErrorBodyBytes-lead-keep) + key + strings.Repeat("Z", 100)
+			se := captureBody(t, payload, key)
+			captured := strings.TrimSuffix(se.Body, cutMarker)
+			if end := captured[strings.LastIndexByte(captured, 'A')+1:]; !strings.HasPrefix("[redacted]", end) {
+				t.Errorf("%d spaces, %d bytes: Body ends %q, want nothing of the key behind the A", lead, keep, end)
+			}
+		}
 	}
 }
 
