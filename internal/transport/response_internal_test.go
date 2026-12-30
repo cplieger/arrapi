@@ -78,11 +78,12 @@ func TestStatusErrorSoleKeyOccurrenceCutAtTheWindowLeavesNoFragment(t *testing.T
 	const key = "sentinel0123456789abcdef"
 	for _, lead := range []int{0, 64} { // space that is trimmed off again counts for the cap
 		for keep := 1; keep < len(key); keep++ { // bytes of the key inside the cap
-			payload := strings.Repeat(" ", lead) + strings.Repeat("A", maxErrorBodyBytes-lead-keep) + key + strings.Repeat("Z", 100)
-			se := captureBody(t, payload, key)
-			captured := strings.TrimRight(strings.TrimSuffix(se.Body, cutMarker), "Z")
-			if end := captured[strings.LastIndexByte(captured, 'A')+1:]; !strings.HasPrefix("[redacted]", end) {
-				t.Errorf("%d spaces, %d bytes: Body ends %q, want nothing of the key behind the A", lead, keep, end)
+			text := strings.Repeat("A", maxErrorBodyBytes-lead-keep)
+			se := captureBody(t, strings.Repeat(" ", lead)+text+key+strings.Repeat("Z", 100), key)
+			body, cut := strings.CutSuffix(se.Body, cutMarker)
+			end := strings.TrimRight(strings.TrimLeft(body, "A"), "Z")
+			if !cut || len(body) < len(text)-len(cutMarker) || !strings.HasPrefix("[redacted]", end) {
+				t.Errorf("%d spaces, %d bytes: %d bytes that end in %q, cut %t; want the text, nothing of the key behind it, and the marker", lead, keep, len(body), end, cut)
 			}
 		}
 	}
