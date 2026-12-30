@@ -42,10 +42,17 @@ func (c *Client) safeDoError(path string, err error) error {
 		}
 		safe = refused
 	} else {
-		safe = fmt.Errorf("arrapi: request %s: %w", path, cause)
+		safe = fmt.Errorf("arrapi: request %s: %w", path, unansweredError{cause})
 	}
 	return c.leaving(safe)
 }
+
+// unansweredError is a request that got no complete answer, in the words of
+// httpclient.Describe.
+type unansweredError struct{ error }
+
+func (e unansweredError) Error() string { return httpclient.Describe(e.error) }
+func (e unansweredError) Unwrap() error { return e.error }
 
 // leaving is err as it leaves transport, rendering one line. When any error of its
 // tree renders the key, its text is a redacted copy of err's and it wraps only what
