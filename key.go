@@ -3,7 +3,7 @@ package arrapi
 import (
 	"strings"
 
-	"github.com/cplieger/go/masked"
+	"github.com/cplieger/go/core/masked"
 )
 
 // keyAlphabet is every byte that each encoder able to write the key into an answer

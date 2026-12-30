@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/arrapi/v4"
-	"github.com/cplieger/go/jsonx/v2"
+	"github.com/cplieger/go/core/jsonx"
 )
 
 // DecodeKind is the kind of the fault err's *arrapi.DecodeError holds, "" for a

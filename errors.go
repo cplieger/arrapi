@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cplieger/go/core/textsafe"
 	"github.com/cplieger/go/httpclient/v2"
-	"github.com/cplieger/go/textsafe"
 )
 
 // StatusError is an answer that is not a success, detection probes included: any status

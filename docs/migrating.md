@@ -2,6 +2,18 @@
 
 This page lists, newest first, what a change asks of a caller. A version that asks nothing has no section here. To see the steps between two versions, run `git diff <old tag>..<new tag> -- docs/migrating.md` in a clone of this repository. Pin one exact dev tag of `github.com/cplieger/arrapi/v4`.
 
+## The small libraries of cplieger/go are one module, core
+
+`New` takes the `masked.Secret` of `github.com/cplieger/go/core/masked` now. A `*jsonx.Error` under an `*arrapi.DecodeError` is the one of `github.com/cplieger/go/core/jsonx`.
+
+1. Take the newest version of every other library of `cplieger/go` you use in the same step, httpclient for example, so that all of them stand on core.
+2. Change the import `github.com/cplieger/go/masked` to `github.com/cplieger/go/core/masked`. [Its page on upgrading](https://github.com/cplieger/go/blob/dev/core/docs/migrating.md) has a command that does it for all of them.
+3. If you look for a `*jsonx.Error`, change `github.com/cplieger/go/jsonx/v2` to `github.com/cplieger/go/core/jsonx`.
+
+## A proxy function sees where a request goes and nothing else
+
+- **If the function you pass to `WithProxy` reads the path, the query or a header**, put what it needs, but no key, into the context of the call. It gets the method, the context, the scheme and the host. `httpclient.ProxyFunc`, `http.ProxyURL` and `http.ProxyFromEnvironment` need no change.
+
 ## The release name parser is a library of its own
 
 `arrapi/v4/releasename` and `arrapi/v4/releasename/upstream` moved to [releasename](https://github.com/cplieger/releasename), with the same functions and patterns. The names in Sonarr's and Radarr's own tests read the same with both.

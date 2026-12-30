@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/arrapi/v4"
-	"github.com/cplieger/go/masked"
+	"github.com/cplieger/go/core/masked"
 )
 
 func TestValidKey(t *testing.T) {

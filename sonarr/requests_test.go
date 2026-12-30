@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/cplieger/arrapi/v4"
-	"github.com/cplieger/go/jsonx/v2"
+	"github.com/cplieger/go/core/jsonx"
 )
 
 // engineCase is one engine's server shape and the bodies its paths answer.

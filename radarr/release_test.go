@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/arrapi/v4"
-	"github.com/cplieger/go/masked"
+	"github.com/cplieger/go/core/masked"
 )
 
 // linkSecret is the value every downloadUrl and magnetUrl of the built release fixture

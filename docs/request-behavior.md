@@ -8,7 +8,7 @@ This page sets out how arrapi detects the server's API, sends, retries, bounds a
 - When `sonarr.New`, `radarr.New`, `sonarr.Check` or `radarr.Check` refuses the address, the error holds an `*httpclient.BaseURLError`. Its `Reason` is one word, such as `user_info`, `query` or `port`, for a settings page. No error renders a part of the URL, so a start-up log records no password. `Series.WebURL` and `Movie.WebURL` drop user info from the base URL you pass them.
 - The API key must not be empty or only whitespace, and may hold only letters, digits, `.`, `_` and `-`. A key Sonarr or Radarr generates is 32 hex digits and always passes. A key you set by hand (`Sonarr__Auth__ApiKey`, `Radarr__Auth__ApiKey` or `ApiKey` in `config.xml`), which the server accepts as written, must use only these characters, or `New` refuses it. `arrapi.ValidKey` answers the same question before you save a key. `sonarr.New` and `radarr.New` return an error instead of a client when a check fails. The error names the rule, never the URL or the key, and `errors.Is(err, arrapi.ErrConfig)` is true for it.
 - `New` sends no request and starts no goroutine. The first call detects the API.
-- The key is a `masked.Secret` (`github.com/cplieger/go/masked`), so a URL variable and a key variable cannot be swapped without a compile error. arrapi reveals it only to validate it, to set the `X-Api-Key` header and to match it for redaction. Every printer that reaches its methods renders `[redacted]`, or the empty string for the zero `Secret`, which `New` refuses as an empty key. `fmt` printing a struct's unexported field that holds one finds an address or masked bytes, never the key.
+- The key is a `masked.Secret` (`github.com/cplieger/go/core/masked`), so a URL variable and a key variable cannot be swapped without a compile error. arrapi reveals it only to validate it, to set the `X-Api-Key` header and to match it for redaction. Every printer that reaches its methods renders `[redacted]`, or the empty string for the zero `Secret`, which `New` refuses as an empty key. `fmt` printing a struct's unexported field that holds one finds an address or masked bytes, never the key.
 - `WithObserver` is the one arrapi signature that takes or returns an httpclient type: it takes an `httpclient.Observer` from `github.com/cplieger/go/httpclient/v2` ([Observing calls](#observing-calls)). arrapi reports status, size, decode and redirect failures in its own types. An httpclient type can still be reachable inside an error arrapi returns: a refused address holds an `*httpclient.BaseURLError`, a proxy failure can hold an `*httpclient.ProxyConnectError` ([Outbound proxy](#outbound-proxy)), and an error your `CheckRedirect` or your transport returns can stay reachable ([Errors](#errors)). A client you do not observe, with no proxy and no redirect policy or transport of yours, needs no httpclient import.
 
 ## Detection
@@ -184,7 +184,7 @@ arrapi reads no proxy from the environment: without `WithProxy`, the default cli
 An app that takes its proxy from `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` reads them once at start and passes the result:
 
 ```go
-proxy, err := envx.Proxy(httpclient.ProxyFunc) // github.com/cplieger/go/envx/v3
+proxy, err := envx.Proxy(httpclient.ProxyFunc) // github.com/cplieger/go/core/envx
 if err != nil {
 	return err // a malformed value; the error names the variable, not its value
 }

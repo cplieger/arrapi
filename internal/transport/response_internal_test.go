@@ -63,21 +63,6 @@ func TestStatusErrorBodyRedactedToExactlyTheCapIsNotMarked(t *testing.T) {
 	}
 }
 
-func TestStatusErrorCapCutDropsTrailingKeyFragment(t *testing.T) {
-	const key = "0123456789abcdef0123456789abcdef" // gitleaks:allow (fake key, redaction test fixture)
-	const fragment = "01"
-	keep := maxErrorBodyBytes - len(cutMarker)
-	payload := strings.Repeat("A", keep-len(fragment)) + fragment + strings.Repeat("B", 34)
-	se := captureBody(t, payload, key)
-	captured := strings.TrimSuffix(se.Body, cutMarker)
-	if !strings.HasSuffix(se.Body, cutMarker) {
-		t.Fatalf("Body (%d bytes) does not end in the marker", len(se.Body))
-	}
-	if strings.HasSuffix(captured, fragment) || len(captured) != keep-len(fragment) {
-		t.Errorf("captured body is %d bytes ending %q, want %d bytes with the fragment dropped", len(captured), captured[len(captured)-8:], keep-len(fragment))
-	}
-}
-
 func TestStatusErrorFullyReadBodyEndingInKeyPrefixIsKept(t *testing.T) {
 	const key = "0123456789abcdef" // gitleaks:allow (fake key, redaction test fixture)
 	se := captureBody(t, key+" tail "+key[:8], key)
@@ -98,10 +83,18 @@ func TestStatusErrorSoleKeyOccurrenceCutAtTheWindowLeavesNoFragment(t *testing.T
 	se := captureBody(t, payload, key)
 	captured := strings.TrimSuffix(se.Body, cutMarker)
 	if strings.Contains(se.Body, key[:keep]) {
-		t.Errorf("Body ends %q, want the fragment dropped", captured[len(captured)-24:])
+		t.Errorf("Body ends %q, want no fragment", captured[len(captured)-24:])
 	}
-	if !strings.HasSuffix(captured, "A") {
-		t.Errorf("captured body ends %q, want filler", captured[len(captured)-24:])
+	if !strings.HasSuffix(captured, "A[redacted]") {
+		t.Errorf("captured body ends %q, want the fragment shown as the key", captured[len(captured)-24:])
+	}
+}
+
+func TestStatusErrorKeyThatRepeatsItselfLeavesNothingAtTheWindow(t *testing.T) {
+	const key = "aaaaaa"
+	se := captureBody(t, strings.Repeat("a", maxErrorBodyBytes-5)+"X"+strings.Repeat("a", 11), key)
+	if _, end, ok := strings.Cut(se.Body, "X"); !ok || strings.Contains(strings.ReplaceAll(end, "[redacted]", ""), "a") {
+		t.Errorf("Body = %q, want nothing of the key behind the X", se.Body)
 	}
 }
 

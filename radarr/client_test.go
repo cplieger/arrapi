@@ -19,8 +19,8 @@ import (
 	"time"
 
 	"github.com/cplieger/arrapi/v4"
-	"github.com/cplieger/go/jsonx/v2"
-	"github.com/cplieger/go/masked"
+	"github.com/cplieger/go/core/jsonx"
+	"github.com/cplieger/go/core/masked"
 )
 
 func TestNewMakesNoRequest(t *testing.T) {

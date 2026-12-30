@@ -12,7 +12,7 @@ import (
 	"github.com/cplieger/arrapi/v4/internal/earlywrap"
 	"github.com/cplieger/arrapi/v4/radarr"
 	"github.com/cplieger/arrapi/v4/sonarr"
-	"github.com/cplieger/go/masked"
+	"github.com/cplieger/go/core/masked"
 )
 
 // TestNewAfterEarlierWrap: a program whose http.DefaultTransport was wrapped before

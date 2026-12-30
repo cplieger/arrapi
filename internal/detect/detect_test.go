@@ -20,7 +20,7 @@ import (
 
 	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/arrapi/v4/internal/transport"
-	"github.com/cplieger/go/masked"
+	"github.com/cplieger/go/core/masked"
 )
 
 func wantUnsupported(t *testing.T, err error, reason arrapi.UnsupportedReason) *arrapi.UnsupportedAPIError {
