@@ -41,6 +41,9 @@ func (e *StatusError) Error() string {
 	return fmt.Sprintf("arrapi: %s: HTTP %d", textsafe.SanitizeSingleLine(e.Path), e.Code)
 }
 
+// Describe is the status in one plain sentence, which [httpclient.Describe] finds.
+func (e *StatusError) Describe() string { return httpclient.NewStatusError(e.Code, 0).Describe() }
+
 // Is matches target for Code as [httpclient.StatusError.Is] does.
 func (e *StatusError) Is(target error) bool {
 	se := httpclient.StatusError{Code: e.Code}

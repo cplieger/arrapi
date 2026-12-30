@@ -3,6 +3,7 @@ package arrapi_test
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"reflect"
 	"slices"
 	"strings"
@@ -537,5 +538,12 @@ func TestGrabErrorUnwrap(t *testing.T) {
 	}
 	if u := (&arrapi.GrabError{Reason: arrapi.GrabNotCached}).Unwrap(); u != nil {
 		t.Errorf("Unwrap() without Err = %#v, want an untyped nil", u)
+	}
+}
+
+func TestStatusErrorSpeaksPlainly(t *testing.T) {
+	err := fmt.Errorf("at the start: %w", &arrapi.StatusError{Code: http.StatusUnauthorized})
+	if got, want := httpclient.Describe(err), "The server does not accept the key or the sign-in."; got != want {
+		t.Errorf("httpclient.Describe of a 401 = %q, want %q", got, want)
 	}
 }

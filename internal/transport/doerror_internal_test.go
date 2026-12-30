@@ -44,7 +44,7 @@ func TestSafeDoError(t *testing.T) {
 		if e := treeNodeRendering(err, key); e != nil {
 			t.Errorf("tree error %T renders the key", e)
 		}
-		if want := "arrapi: request /api/v3/series: transport failure"; err.Error() != want {
+		if want := "arrapi: request /api/v3/series: The request failed, and the cause is not known."; err.Error() != want {
 			t.Errorf("Error() = %q, want %q", err.Error(), want)
 		}
 	})
@@ -234,7 +234,7 @@ func (quiet) Error() string   { return "request failed" }
 func (q quiet) Unwrap() error { return q.inner }
 
 // foreign renders its inner error's text behind a type httpclient classifies as a
-// "transport failure", whose cause only its Is and As reach.
+// failure of unknown cause, whose cause only its Is and As reach.
 type foreign struct{ inner error }
 
 func (f foreign) Error() string { return "op: " + f.inner.Error() }

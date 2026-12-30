@@ -105,7 +105,7 @@ func TestTransportErrorRendersOneLine(t *testing.T) {
 				h := http.Header{"X-Application-Version": {v4}}
 				return &http.Response{StatusCode: http.StatusOK, Header: h, Body: io.NopCloser(iotest.ErrReader(forged)), Request: r}, nil
 			},
-			want: "arrapi: request /api/v3/series: transport failure", cause: forged, absent: "evil",
+			want: "arrapi: request /api/v3/series: The request failed, and the cause is not known.", cause: forged, absent: "evil",
 		},
 		{
 			name: "long body read error",
@@ -117,7 +117,7 @@ func TestTransportErrorRendersOneLine(t *testing.T) {
 				h := http.Header{"X-Application-Version": {v4}}
 				return &http.Response{StatusCode: http.StatusOK, Header: h, Body: io.NopCloser(iotest.ErrReader(long)), Request: r}, nil
 			},
-			want: "arrapi: request /api/v3/series: transport failure", cause: long, absent: "xxx",
+			want: "arrapi: request /api/v3/series: The request failed, and the cause is not known.", cause: long, absent: "xxx",
 		},
 		{
 			name: "long request path",

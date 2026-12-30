@@ -135,7 +135,7 @@ func TestCommandRecordOfAnUnreadAnswerCarriesNoServerText(t *testing.T) {
 			if rec["app"] != "Sonarr" || rec["path"] != "/api/v3/command" {
 				t.Errorf("app, path = %v, %v; want Sonarr, /api/v3/command", rec["app"], rec["path"])
 			}
-			wantErrorAttr(t, rec, "no_answer", "arrapi: request /api/v3/command: transport failure", logged)
+			wantErrorAttr(t, rec, "no_answer", "arrapi: request /api/v3/command: The request failed, and the cause is not known.", logged)
 			if strings.Contains(out.String(), serverMarker) {
 				t.Errorf("the log holds the server's text:\n%s", out)
 			}

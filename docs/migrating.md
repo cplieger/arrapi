@@ -2,6 +2,14 @@
 
 This page lists, newest first, what a change asks of a caller. A version that asks nothing has no section here. To see the steps between two versions, run `git diff <old tag>..<new tag> -- docs/migrating.md` in a clone of this repository. Pin one exact dev tag of `github.com/cplieger/arrapi/v4`.
 
+## A failed call is told in one plain sentence
+
+- **If a test, an alert or a search of your log reads the words of a failed call**, change it to the new ones, or better to `arrapi.KindOf`. The text begins as before, such as `arrapi: request /api/v3/series:`, and ends in the sentence of `httpclient.Describe`, such as `Nothing answers at the server's address and port.` or `The server's certificate has expired, or is not valid yet.`
+- **If you put the error behind words of your own**, end them with a full stop: "Sonarr did not answer. " and then `httpclient.Describe(err)`. It knows a call without an answer and a status such as 401. For any other error show the text of the error itself.
+- **For a search of your log, write the short word beside the sentence** as a field of its own: `cause` with `httpclient.CauseOf(err)`, such as `cause=refused`.
+
+With httpclient v2.0.0-dev.49, a connection that does not come about within 30 seconds, as to a machine that is off, is a failed try, and a read is tried again. Give a call its own deadline where that is too long. An address with a double slash in its path, a zero in front of its port or a name with letters outside ASCII is taken again.
+
 ## The small libraries of cplieger/go are one module, core
 
 `New` takes the `masked.Secret` of `github.com/cplieger/go/core/masked` now. A `*jsonx.Error` under an `*arrapi.DecodeError` is the one of `github.com/cplieger/go/core/jsonx`.
