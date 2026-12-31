@@ -11,7 +11,7 @@ import (
 	"github.com/cplieger/arrapi/v4/internal/transport"
 )
 
-const unreadAnswer = "arrapi.command.answer_unread"
+const unreadAnswer = "arrapi.command.id_unknown"
 
 // records captures log records.
 type records struct {
