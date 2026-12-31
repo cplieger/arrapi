@@ -93,12 +93,12 @@ arrapi writes these `slog` records, each labeled `arrapi`:
 
 | Message | Level | When |
 | --- | --- | --- |
-| `arrapi failed, retrying` | Debug | before each retry, with `attempt`, `max`, `delay`, `fresh`, `app`, `path`, `status` and `error` |
-| `arrapi succeeded after retry` | Debug | when a retried call succeeds, with `attempts` |
-| `arrapi retries exhausted` | Warn, or Debug under `WithMaxAttempts(1)` | when the budget ends a call, with `attempts`, `bound`, `app`, `path`, `status` and `error` |
-| `arrapi: command accepted; its answer was not read` | Warn | when a search command's answer could not be read, with `app`, `path` and `error` ([Commands](#commands)) |
-| `arrapi: detected` | Debug | after each detection, with `app`, `version`, `api` and `deprecated` |
-| `arrapi: server version changed` | Info | when an answer names another version, with `app`, `from` and `to` |
+| `arrapi.request.retrying` | Debug | before each retry, with `attempt`, `max`, `delay`, `fresh`, `app`, `path`, `status` and `error` |
+| `arrapi.request.recovered` | Debug | when a retried call succeeds, with `attempts` |
+| `arrapi.request.exhausted` | Warn, or Debug under `WithMaxAttempts(1)` | when the budget ends a call, with `attempts`, `bound`, `app`, `path`, `status` and `error` |
+| `arrapi.command.id_unknown` | Warn | when the server accepted a search command and its answer gave no id, with `app`, `detail`, `path` and `error` ([Commands](#commands)) |
+| `arrapi.server.detected` | Debug | after each detection, with `app`, `version`, `api` and `deprecated` |
+| `arrapi.server.changed` | Info | when an answer names another version, with `app`, `from` and `to` |
 
 Without `WithLogger`, the records go to the logger that `slog.Default()` is when they are written, so your app may set it after `New`. arrapi writes no other log lines. No record carries the key. `path` is the request path without its query, and `status` is the HTTP status of an error answer, absent when the failure had none. `version` is the answer's `X-Application-Version`, and `from` and `to` are the old and the new version: each is digits and dots, with the key redacted as in error text.
 
@@ -145,7 +145,7 @@ The commands are `RescanSeries`, `SeriesSearch`, `SeasonSearch` and `EpisodeSear
 - A redirect answer is an `*arrapi.StatusError` with its 3xx code. Sonarr answers 307 to a URL that lacks its base path, so a command through such a URL fails while reads follow the redirect.
 - An argument a command refuses, such as a series id below 1 or an empty id list, returns an error before any request, the detection included.
 
-A search command returns the id of the command that runs it, read from the server's answer. When an equal command is already queued or running, the server answers with that command, so you get its id. The id is best-effort: once the server has accepted the command, an answer arrapi cannot read, one over 1 MiB, or one with no id of 1 or more returns id 0 with a nil error. arrapi then logs one `Warn` record, `arrapi: command accepted; its answer was not read`, with the app, the path and the cause, as [Logging](#logging) describes. An error there could make you send a search, and the grab it can make, twice.
+A search command returns the id of the command that runs it, read from the server's answer. When an equal command is already queued or running, the server answers with that command, so you get its id. The id is best-effort: once the server has accepted the command, an answer arrapi cannot read, one over 1 MiB, or one with no id of 1 or more returns id 0 with a nil error. arrapi then logs one `Warn` record, `arrapi.command.id_unknown`, with the app, the path and the cause, as [Logging](#logging) describes. An error there could make you send a search, and the grab it can make, twice.
 
 A 2xx says the server queued the command, not that the item exists. Sonarr accepts a series id it does not hold and fails that command when it runs; Radarr skips a movie id it does not hold. Sonarr records a grab a search makes with the release source `arrapi.SourceUserInvokedSearch`.
 

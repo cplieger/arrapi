@@ -136,7 +136,7 @@ func TestAFailedDetectionKeepsWhatIsKnown(t *testing.T) {
 	}
 }
 
-// onDetected is a slog handler that runs fn at the next "arrapi: detected" record once
+// onDetected is a slog handler that runs fn at the next "arrapi.server.detected" record once
 // armed, on the detecting goroutine.
 type onDetected struct {
 	fn    func()
@@ -145,7 +145,7 @@ type onDetected struct {
 
 func (*onDetected) Enabled(context.Context, slog.Level) bool { return true }
 func (h *onDetected) Handle(_ context.Context, r slog.Record) error {
-	if r.Message == "arrapi: detected" && h.armed.CompareAndSwap(true, false) {
+	if r.Message == "arrapi.server.detected" && h.armed.CompareAndSwap(true, false) {
 		h.fn()
 	}
 	return nil

@@ -221,8 +221,8 @@ func (c *Client) acceptCommand(a *attempt, resp *http.Response, sent Identity, p
 		return
 	}
 	answer.ID = 0
-	c.cfg.Log().Warn("arrapi: command accepted; its answer was not read", "app", sent.App,
-		"path", path, "error", LogError(cause, c.cfg.LogErrText))
+	c.cfg.Log().Warn("arrapi.command.id_unknown", "app", sent.App,
+		"detail", "The server accepted the command, but its answer gave no number to ask for it by.", "path", path, "error", LogError(cause, c.cfg.LogErrText))
 }
 
 // nullListItem finds the first nil item of a top-level list of pointers, GetList's

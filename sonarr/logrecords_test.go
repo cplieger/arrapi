@@ -83,7 +83,7 @@ func TestReadRecordsCarryNoServerText(t *testing.T) {
 				if _, err := c.Series(t.Context()); err == nil {
 					t.Fatal("Series succeeded on a 503")
 				}
-				for _, msg := range []string{"arrapi failed, retrying", "arrapi retries exhausted"} {
+				for _, msg := range []string{"arrapi.request.retrying", "arrapi.request.exhausted"} {
 					rec := onlyRecord(t, out, msg)
 					if rec["app"] != "Sonarr" || rec["path"] != "/api/v3/series" || rec["status"] != 503.0 {
 						t.Errorf("%s: app, path, status = %v, %v, %v; want Sonarr, /api/v3/series, 503",
@@ -156,7 +156,7 @@ func TestDetectedRecordCarriesNoServerText(t *testing.T) {
 			if _, err := c.Series(t.Context()); err != nil {
 				t.Fatalf("Series: %v", err)
 			}
-			if rec := onlyRecord(t, out, "arrapi: detected"); rec["version"] != v4 {
+			if rec := onlyRecord(t, out, "arrapi.server.detected"); rec["version"] != v4 {
 				t.Errorf("version = %v, want the header's %s", rec["version"], v4)
 			}
 			if strings.Contains(out.String(), serverMarker) {

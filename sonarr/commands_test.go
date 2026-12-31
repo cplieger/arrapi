@@ -19,7 +19,7 @@ const (
 	v4Command = "POST /api/v3/command"
 	v5Command = "POST /api/v5/command"
 
-	unreadAnswer = "arrapi: command accepted; its answer was not read"
+	unreadAnswer = "arrapi.command.id_unknown"
 )
 
 // commandCall is one public method sent at most once, sent for id 41, the resource it
