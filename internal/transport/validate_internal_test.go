@@ -15,17 +15,18 @@ func TestValidateRefusesUserinfo(t *testing.T) {
 	}
 }
 
-func TestDropUserinfo(t *testing.T) {
+func TestLinkBase(t *testing.T) {
 	tests := map[string]string{
-		"https://u:p@sonarr.example.com/sonarr": "https://sonarr.example.com/sonarr",
-		"https://u@sonarr.example.com":          "https://sonarr.example.com",
-		"https://sonarr.example.com/sonarr/":    "https://sonarr.example.com/sonarr/",
-		"http://exa%mple.com":                   "",
-		"":                                      "",
+		"https://u:p@sonarr.example.com/sonarr":                  "https://sonarr.example.com/sonarr",
+		"https://u@sonarr.example.com":                           "https://sonarr.example.com",
+		"https://sonarr.example.com/sonarr/":                     "https://sonarr.example.com/sonarr/",
+		"https://u:p@sonarr.example.com/sonarr/settings/general": "https://sonarr.example.com/sonarr",
+		"http://exa%mple.com":                                    "",
+		"":                                                       "",
 	}
 	for in, want := range tests {
-		if got := DropUserinfo(in); got != want {
-			t.Errorf("DropUserinfo(%q) = %q, want %q", in, got, want)
+		if got := LinkBase(in); got != want {
+			t.Errorf("LinkBase(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

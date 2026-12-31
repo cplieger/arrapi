@@ -70,7 +70,7 @@ const radarrMovieBody = `{
 	"overview": "An invented overview.",
 	"inCinemas": "2011-04-09T00:00:00Z",
 	"physicalRelease": "2011-09-01T00:00:00Z",
-	"digitalRelease": null,
+	"digitalRelease": "2011-08-20T00:00:00Z",
 	"releaseDate": "2011-09-01T00:00:00Z",
 	"images": [{"coverType": "poster", "url": "/MediaCover/41/poster.jpg"}],
 	"website": "",
@@ -115,6 +115,9 @@ func TestRadarrAPIv3MovieMapping(t *testing.T) {
 	assertFields(t, *got.File, radarrMovieFileWant)
 	got.File = nil
 	assertFields(t, got, Movie{
+		InCinemas:        time.Date(2011, 4, 9, 0, 0, 0, 0, time.UTC),
+		DigitalRelease:   time.Date(2011, 8, 20, 0, 0, 0, 0, time.UTC),
+		PhysicalRelease:  time.Date(2011, 9, 1, 0, 0, 0, 0, time.UTC),
 		OriginalLanguage: &arrapi.Language{ID: 8, Name: "Japanese"},
 		Title:            "Example Movie",
 		IDs:              ExternalIDs{IMDb: "tt0000004", TMDB: 800003},
@@ -128,7 +131,7 @@ func TestRadarrAPIv3MovieMapping(t *testing.T) {
 }
 
 func TestRadarrAPIv3MovieNulls(t *testing.T) {
-	w := decodeWire[radarrMovie](t, `{"id": 7, "title": "Bare", "originalLanguage": null,
+	w := decodeWire[radarrMovie](t, `{"id": 7, "title": "Bare", "inCinemas": null, "digitalRelease": null, "physicalRelease": null, "originalLanguage": null,
 		"alternateTitles": null, "tags": null, "movieFile": null, "hasFile": null,
 		"imdbId": null, "tmdbId": 0, "year": 0}`)
 	assertFields(t, w.movie(), Movie{Title: "Bare", ID: 7})

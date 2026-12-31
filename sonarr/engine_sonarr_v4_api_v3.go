@@ -96,6 +96,8 @@ func (e sonarrV4APIv3) mediaCover(ctx context.Context, d *transport.Detection, i
 }
 
 type sonarrV4Series struct {
+	FirstAired       time.Time                `json:"firstAired"`
+	LastAired        time.Time                `json:"lastAired"`
 	OriginalLanguage *sonarrV4Language        `json:"originalLanguage"`
 	Title            string                   `json:"title"`
 	TitleSlug        string                   `json:"titleSlug"`
@@ -278,6 +280,8 @@ func (w *sonarrV4Series) series() Series {
 		}
 	}
 	return Series{
+		FirstAired:       w.FirstAired,
+		LastAired:        w.LastAired,
 		OriginalLanguage: w.OriginalLanguage.language(),
 		Title:            w.Title,
 		TitleSlug:        w.TitleSlug,

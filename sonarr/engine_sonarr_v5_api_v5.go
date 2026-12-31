@@ -104,6 +104,8 @@ func (e sonarrV5APIv5) mediaCover(ctx context.Context, d *transport.Detection, i
 }
 
 type sonarrV5Series struct {
+	FirstAired       time.Time                `json:"firstAired"`
+	LastAired        time.Time                `json:"lastAired"`
 	OriginalLanguage *sonarrV5Language        `json:"originalLanguage"`
 	Language         *sonarrV5Language        `json:"language"`
 	Title            string                   `json:"title"`
@@ -336,6 +338,8 @@ func (w *sonarrV5Series) series() Series {
 	aniList := w.AniListIDs
 	slices.Sort(aniList)
 	return Series{
+		FirstAired:       w.FirstAired,
+		LastAired:        w.LastAired,
 		OriginalLanguage: w.OriginalLanguage.language(),
 		Language:         w.Language.language(),
 		Title:            w.Title,

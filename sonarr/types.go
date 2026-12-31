@@ -18,6 +18,8 @@ type Features struct {
 
 // Series is a series in the server's library.
 type Series struct {
+	FirstAired       time.Time // midnight UTC of the day the first episode aired; zero when Sonarr knows none
+	LastAired        time.Time // midnight UTC of the day of the latest episode, one to come included; zero when Sonarr knows none
 	OriginalLanguage *arrapi.Language
 	Language         *arrapi.Language // metadata language; nil unless Features.Translations
 	Title            string           // in the metadata language on Sonarr v5 (API v5)

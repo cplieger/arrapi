@@ -22,6 +22,8 @@ type Client struct {
 // digits, '.', '_' and '-', as every key the server generates is). It makes no request
 // and starts no goroutine. A refusal matches arrapi.ErrConfig and names
 // the rule, never the URL or the key; for the URL it holds an *httpclient.BaseURLError.
+// The address of one of Radarr's own pages, such as http://radarr:7878/settings/general, is
+// taken for the server's.
 func New(baseURL string, key masked.Secret, opts ...Option) (*Client, error) {
 	var o options
 	for _, opt := range opts {
