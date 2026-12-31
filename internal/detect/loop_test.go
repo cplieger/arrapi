@@ -537,24 +537,24 @@ func TestAttemptLoopRecords(t *testing.T) {
 	}
 	t.Run("a retry, then a recovery", func(t *testing.T) {
 		rec := read(t, 3, false, nil, rHeaderless(), rOK())
-		retry := rec.find("arrapi failed, retrying")
+		retry := rec.find("arrapi.request.retrying")
 		if len(retry) != 1 || retry[0]["fresh"] != "false" || retry[0]["level"] != "DEBUG" || retry[0]["max"] != "3" {
 			t.Errorf("retry records = %v", retry)
 		}
-		if got := rec.find("arrapi succeeded after retry"); len(got) != 1 || got[0]["attempts"] != "2" {
+		if got := rec.find("arrapi.request.recovered"); len(got) != 1 || got[0]["attempts"] != "2" {
 			t.Errorf("recovery records = %v", got)
 		}
 	})
 	t.Run("a first-attempt success logs no recovery", func(t *testing.T) {
 		rec := read(t, 3, false, nil, rOK())
-		if got := rec.find("arrapi succeeded after retry"); len(got) != 0 {
+		if got := rec.find("arrapi.request.recovered"); len(got) != 0 {
 			t.Errorf("recovery records = %v, want none", got)
 		}
 	})
 	t.Run("exhaustion at Warn above a budget of 1", func(t *testing.T) {
 		r := rHeadered(503, transport.NextRetry)
 		rec := read(t, 3, false, nil, r, r, r)
-		got := rec.find("arrapi retries exhausted")
+		got := rec.find("arrapi.request.exhausted")
 		if len(got) != 1 || got[0]["level"] != "WARN" || got[0]["attempts"] != "3" || got[0]["bound"] != "attempts" ||
 			got[0]["app"] != arrapi.AppSonarr || got[0]["status"] != "503" || got[0]["error"] != "transient" {
 			t.Errorf("exhaustion records = %v", got)
@@ -562,14 +562,14 @@ func TestAttemptLoopRecords(t *testing.T) {
 	})
 	t.Run("exhaustion at Debug under a budget of 1", func(t *testing.T) {
 		rec := read(t, 1, false, nil, rHeadered(503, transport.NextRetry))
-		got := rec.find("arrapi retries exhausted")
+		got := rec.find("arrapi.request.exhausted")
 		if len(got) != 1 || got[0]["level"] != "DEBUG" || got[0]["attempts"] != "1" {
 			t.Errorf("exhaustion records = %v", got)
 		}
 	})
 	t.Run("RanThenChangedNoneInstalled names the detection bound", func(t *testing.T) {
 		rec := read(t, 3, true, nil, rChanged())
-		got := rec.find("arrapi retries exhausted")
+		got := rec.find("arrapi.request.exhausted")
 		if len(got) != 1 || got[0]["attempts"] != "1" || got[0]["bound"] != "detection" ||
 			got[0]["error"] != "changed" || got[0]["status"] != "" {
 			t.Errorf("exhaustion records = %v", got)
@@ -577,16 +577,16 @@ func TestAttemptLoopRecords(t *testing.T) {
 	})
 	t.Run("a server change is recorded only when To is a version", func(t *testing.T) {
 		rec := read(t, 3, true, []*transport.Detection{inst}, rChanged(), rOK())
-		if got := rec.find("arrapi: server version changed"); len(got) != 1 || got[0]["from"] != v4 || got[0]["to"] != "5.0.0.1" ||
+		if got := rec.find("arrapi.server.changed"); len(got) != 1 || got[0]["from"] != v4 || got[0]["to"] != "5.0.0.1" ||
 			got[0]["app"] != arrapi.AppSonarr || got[0]["level"] != "INFO" {
 			t.Errorf("Changed: records = %v", got)
 		}
 		rec = read(t, 3, true, []*transport.Detection{inst}, rRefused("5.0.0.1"), rOK())
-		if got := rec.find("arrapi: server version changed"); len(got) != 1 {
+		if got := rec.find("arrapi.server.changed"); len(got) != 1 {
 			t.Errorf("Refused with a version: records = %v", got)
 		}
 		rec = read(t, 3, true, []*transport.Detection{inst}, rHeaderless(), rRefused(""), rOK())
-		if got := rec.find("arrapi: server version changed"); len(got) != 0 {
+		if got := rec.find("arrapi.server.changed"); len(got) != 0 {
 			t.Errorf("a send refused with To \"\": records = %v", got)
 		}
 	})

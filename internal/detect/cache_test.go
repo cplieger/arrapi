@@ -397,7 +397,7 @@ func TestCacheWaiterRerunsASuccessStaleWhenItJoined(t *testing.T) {
 	})
 }
 
-// onDetected holds the first "arrapi: detected" record until release closes: a run
+// onDetected holds the first "arrapi.server.detected" record until release closes: a run
 // writes it after its end check and before its leader's Install.
 type onDetected struct {
 	reached chan<- struct{}
@@ -407,7 +407,7 @@ type onDetected struct {
 
 func (*onDetected) Enabled(context.Context, slog.Level) bool { return true }
 func (h *onDetected) Handle(_ context.Context, rec slog.Record) error {
-	if rec.Message == "arrapi: detected" {
+	if rec.Message == "arrapi.server.detected" {
 		h.once.Do(func() {
 			close(h.reached)
 			<-h.release

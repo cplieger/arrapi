@@ -56,7 +56,7 @@ func TestDetectSonarrV4APIv3(t *testing.T) {
 	if err != nil {
 		t.Fatalf("walkArms: %v", err)
 	}
-	if got := rec.find("arrapi: detected"); len(got) != 1 || got[0]["level"] != "DEBUG" || got[0]["app"] != arrapi.AppSonarr ||
+	if got := rec.find("arrapi.server.detected"); len(got) != 1 || got[0]["level"] != "DEBUG" || got[0]["app"] != arrapi.AppSonarr ||
 		got[0]["version"] != v4 || got[0]["api"] != "v3" || got[0]["deprecated"] != "false" {
 		t.Errorf("detection records = %v", got)
 	}

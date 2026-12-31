@@ -4,7 +4,6 @@ import (
 	"errors"
 	"net"
 	"net/url"
-	"regexp"
 	"strings"
 
 	"github.com/cplieger/arrapi/v4"
@@ -48,14 +47,8 @@ func IsKeyInvalid(err error) bool {
 	return errors.Is(err, errKeyEmpty) || errors.Is(err, errKeyAlphabet)
 }
 
-// webPage matches the address a browser shows on a page of Sonarr's or Radarr's own,
-// such as http://sonarr:8989/settings/general, with the server's address as its group.
-// Every other path stays: /settings or /series/x can be the base path of a proxy.
-var webPage = regexp.MustCompile(`^([^?#]*[^/?#])/(?:settings/(?:mediamanagement|profiles|quality|customformats|indexers|downloadclients|importlists|connect|metadata|metadatasource|tags|general|ui)` +
-	`|system/(?:status|tasks|backups?|updates|events|logs/files(?:/update)?)|activity/(?:history|queue|blocklist)|wanted/(?:missing|cutoffunmet)|add/(?:new|import(?:/[0-9]+)?|discover))/?$`)
-
 func validate(baseURL string, key masked.Secret) (*url.URL, error) {
-	u, err := httpclient.ParseBaseURL(webPage.ReplaceAllString(baseURL, "$1"), httpclient.AllowPlaintext(true))
+	u, err := httpclient.ParseBaseURL(arrapi.ServerAddress(baseURL), httpclient.AllowPlaintext(true))
 	if err != nil {
 		return nil, baseURLError{err}
 	}
@@ -69,10 +62,10 @@ func validate(baseURL string, key masked.Secret) (*url.URL, error) {
 }
 
 // LinkBase returns what a link to one of the server's pages begins with: baseURL without
-// the page it may name ([webPage]) and without user name and password, and "" when it
+// the page it may name ([arrapi.ServerAddress]) and without user name and password, and "" when it
 // does not parse. A baseURL that holds neither is returned byte for byte.
 func LinkBase(baseURL string) string {
-	baseURL = webPage.ReplaceAllString(baseURL, "$1")
+	baseURL = arrapi.ServerAddress(baseURL)
 	u, err := url.Parse(baseURL)
 	if err != nil {
 		return ""

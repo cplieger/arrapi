@@ -16,7 +16,7 @@ import (
 	"github.com/cplieger/arrapi/v4/internal/transport"
 )
 
-const unreadAnswer = "arrapi: command accepted; its answer was not read"
+const unreadAnswer = "arrapi.command.answer_unread"
 
 // commandCall is one public method sent at most once, sent for id 41, the resource it
 // posts to under /api/v3, and the exact body Radarr reads (MoviesSearch's command class

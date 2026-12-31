@@ -29,7 +29,7 @@ func TestTheDefaultLoggerIsAskedForAtEachRecord(t *testing.T) {
 	if _, err := c.Series(t.Context()); err == nil {
 		t.Fatal("a 503 was taken for an answer")
 	}
-	for _, want := range []string{"arrapi: detected", "arrapi failed, retrying", "arrapi retries exhausted"} {
+	for _, want := range []string{"arrapi.server.detected", "arrapi.request.retrying", "arrapi.request.exhausted"} {
 		if !strings.Contains(log.String(), want) {
 			t.Errorf("the default logger set after New lacks %q: %s", want, log.String())
 		}
