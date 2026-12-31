@@ -198,6 +198,59 @@ func TestLeaderCancelDoesNotSurface(t *testing.T) {
 	})
 }
 
+// A leader with a short deadline gives up before its second attempt; the waiter that
+// joined it has the time and goes on.
+func TestLeaderDeadlineDoesNotSurface(t *testing.T) {
+	for code, again := range map[int]bool{503: true, 429: true, 401: false} {
+		synctest.Test(t, func(t *testing.T) {
+			f := newFake()
+			serveSonarr4(f, v4)
+			hold, release := releaser(t)
+			f.on("GET /api/v3/system/status", held(hold, ans(code, v4, "")), ans(200, v4, statusBody("Sonarr", v4)))
+			cache := newCache(newClient(t, f, transport.Config{BaseDelay: time.Second}), arrapi.AppSonarr)
+			short, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+			defer cancel()
+			leader := make(chan error, 1)
+			go func() { _, err := cache.run(short); leader <- err }()
+			synctest.Wait()
+			waiter := make(chan error, 1)
+			go func() { _, err := cache.run(t.Context()); waiter <- err }()
+			synctest.Wait()
+			release()
+			err := <-leader
+			if e, ok := errors.AsType[*arrapi.StatusError](err); !ok || e.Code != code {
+				t.Errorf("%d: leader = %v, want the answer it got", code, err)
+			}
+			if err := <-waiter; (err == nil) != again {
+				t.Errorf("%d: waiter = %v, want a run of its own: %v", code, err, again)
+			}
+		})
+	}
+}
+
+// A leader that had time for all its attempts speaks for its waiters, deadline or not.
+func TestLeaderOutOfAttemptsSpeaksForItsWaiters(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFake()
+		serveSonarr4(f, v4)
+		hold, release := releaser(t)
+		f.on("GET /api", held(hold, ans(503, v4, "")), ans(503, v4, ""), ans(503, v4, ""), ans(503, v4, ""))
+		cache := newCache(newClient(t, f, transport.Config{BaseDelay: time.Second}), arrapi.AppSonarr)
+		long, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		ends := make(chan error, 2)
+		for range 2 {
+			go func() { _, err := cache.run(long); ends <- err }()
+			synctest.Wait()
+		}
+		release()
+		if a, b := <-ends, <-ends; a == nil || a != b {
+			t.Errorf("leader and waiter = %v, %v; want the one 503", a, b)
+		}
+		wantRequests(t, f, "GET /api", "GET /api", "GET /api")
+	})
+}
+
 // TestJoinAfterDoomLeadsNextRun: a lazy run R1 anchors at epoch e; a read on a
 // detection fresh installed at e gets a 503 of another version, which dooms R1; the
 // read waits for R1 to end and then leads the next run, while R1's leader and a

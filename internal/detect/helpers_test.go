@@ -233,7 +233,7 @@ func newClientKey(t *testing.T, f *fakeServer, key masked.Secret, cfg transport.
 
 func run(t *testing.T, c *transport.Client, app string) (*transport.Detection, error) {
 	t.Helper()
-	d, _, err := walkArms(t.Context(), c, app, false)
+	d, _, _, err := walkArms(t.Context(), c, app, false)
 	return d, err
 }
 

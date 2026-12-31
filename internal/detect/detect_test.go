@@ -1119,7 +1119,7 @@ func TestObsoleteRunLeavesANewerInstallation(t *testing.T) {
 			serveSonarr4(f, vU)
 			d = newer(t, s)
 		})
-		_, through, err := walkArms(t.Context(), c, arrapi.AppSonarr, false)
+		_, through, _, err := walkArms(t.Context(), c, arrapi.AppSonarr, false)
 		if _, ok := errors.AsType[*arrapi.ServerChangedError](err); !ok {
 			t.Fatalf("old run = %v, want its end check's *arrapi.ServerChangedError", err)
 		}
@@ -1165,7 +1165,7 @@ func TestObsoleteRunLeavesANewerInstallation(t *testing.T) {
 				old := make(chan error, 1)
 				go func() {
 					var err error
-					_, through, err = walkArms(t.Context(), c, arrapi.AppSonarr, false)
+					_, through, _, err = walkArms(t.Context(), c, arrapi.AppSonarr, false)
 					old <- err
 				}()
 				synctest.Wait()
