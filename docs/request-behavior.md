@@ -86,6 +86,7 @@ One call sends at most `WithMaxAttempts` attempts (default 3) for its own reques
 - When an answer shows another server version, or another call's answer did so before this attempt left, a read moves to a detection installed since, or detects when the call has not detected yet. Otherwise it returns an `*arrapi.ServerChangedError`.
 - Any other 4xx, a 501, 505, 506, 508, 510 or 511, and a transport error that is not transient, fail at once.
 - The wait before a retry is the answer's `Retry-After`. After a transport or body-read error, it is the first `httpclient.RetryAfterHint` in the error's chain, so a zero hint hides one deeper down. Either wait is capped at 60 seconds. Without one it starts at `WithBaseDelay` (default 1s), doubles after each retry and is drawn at random between half and all of the current delay. A read that moves because an answer named another server version waits nothing.
+- When the wait would outlast your context's deadline, the call ends at once with the failure of its last attempt, such as a refused connection or the 503, and not with the deadline.
 
 ## Logging
 
@@ -95,7 +96,7 @@ arrapi writes these `slog` records, each labeled `arrapi`:
 | --- | --- | --- |
 | `arrapi.request.retrying` | Debug | before each retry, with `attempt`, `max`, `delay`, `fresh`, `app`, `path`, `status` and `error` |
 | `arrapi.request.recovered` | Debug | when a retried call succeeds, with `attempts` |
-| `arrapi.request.exhausted` | Warn, or Debug under `WithMaxAttempts(1)` | when the budget ends a call, with `attempts`, `bound`, `app`, `path`, `status` and `error` |
+| `arrapi.request.exhausted` | Warn, or Debug under `WithMaxAttempts(1)` | when the budget ends a call, with `attempts`, `bound` (`attempts`, `detection` or `deadline`), `app`, `path`, `status` and `error` |
 | `arrapi.command.id_unknown` | Warn | when the server accepted a search command and its answer gave no id, with `app`, `detail`, `path` and `error` ([Commands](#commands)) |
 | `arrapi.server.detected` | Debug | after each detection, with `app`, `version`, `api` and `deprecated` |
 | `arrapi.server.changed` | Info | when an answer names another version, with `app`, `from` and `to` |

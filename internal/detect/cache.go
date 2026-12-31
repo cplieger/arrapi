@@ -26,7 +26,7 @@ type flight struct {
 	done     chan struct{}
 	next     *flight // guarded by cache.mu
 	through  uint64  // walkArms' through
-	canceled bool    // the leader's context had ended
+	canceled bool    // the leader's context had ended, or left no time for its next attempt
 	returned bool    // the run returned rather than panicked
 }
 
@@ -133,12 +133,12 @@ func (c *cache) lead(ctx context.Context, f *flight) (*transport.Detection, erro
 		c.mu.Unlock()
 		close(f.done)
 	}()
-	d, through, err := walkArms(ctx, c.t, c.app, false)
+	d, through, late, err := walkArms(ctx, c.t, c.app, false)
 	if err == nil {
 		c.t.Install(d)
 	}
 	f.det, f.err, f.through = d, err, through
-	f.canceled = ctx.Err() != nil
+	f.canceled = late || ctx.Err() != nil
 	f.returned = true
 	return d, err
 }
@@ -146,7 +146,7 @@ func (c *cache) lead(ctx context.Context, f *flight) (*transport.Detection, erro
 // fresh runs a detection of its own, not shared, and installs it; once gives each
 // probe one attempt.
 func (c *cache) fresh(ctx context.Context, once bool) (*transport.Detection, error) {
-	d, _, err := walkArms(ctx, c.t, c.app, once)
+	d, _, _, err := walkArms(ctx, c.t, c.app, once)
 	if err == nil {
 		c.t.Install(d)
 	}

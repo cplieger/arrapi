@@ -2,6 +2,12 @@
 
 This page lists, newest first, what a change asks of a caller. A version that asks nothing has no section here. To see the steps between two versions, run `git diff <old tag>..<new tag> -- docs/migrating.md` in a clone of this repository. Pin one exact dev tag of `github.com/cplieger/arrapi/v4`.
 
+## A call ends with its own failure when the next attempt would come after your deadline
+
+- **If your code expects `context.DeadlineExceeded` from a call with a short deadline**, expect the last failure as well. When the wait before the next attempt would outlast the deadline, the refused connection, the 429 or the 503 comes back at once, and `errors.Is(err, context.DeadlineExceeded)` is false. A call that got no answer in time still ends with the deadline.
+- **If your code calls again in a loop of its own on such a failure**, give the loop a wait: the error's `RetryAfterHint` where it is above 0, else a backoff. Until now the rest of the deadline slowed it down.
+- **If an alert watches `arrapi.request.exhausted`**, it can fire for these calls too, with `bound` as `deadline`.
+
 ## Each log line has a fixed name
 
 - **If an alert, a dashboard or a search of your log looks for one of these texts**, look for the name instead. The level and the fields stay.

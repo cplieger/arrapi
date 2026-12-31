@@ -18,7 +18,8 @@ type budget struct {
 	app      string
 	base     time.Duration
 	attempts int
-	errText  bool // Config.LogErrText
+	errText  bool  // Config.LogErrText
+	late     *bool // set when a deadline ends a call that had an attempt left; nil for none to tell
 }
 
 func budgetOf(t *transport.Client, app string) budget {
@@ -57,6 +58,7 @@ func (m *mover) admit(d *transport.Detection) error {
 const (
 	boundAttempts  = "attempts"
 	boundDetection = "detection"
+	boundDeadline  = "deadline"
 )
 
 // callState is what the loop knows of its call beside the last attempt's result.
@@ -116,7 +118,7 @@ func (st *callState) retry(ctx context.Context, b budget, r transport.Result) (t
 	if st.sends >= b.attempts {
 		return 0, st.exhausted(ctx, b, r, boundAttempts)
 	}
-	delay, err := st.wait(ctx, r)
+	delay, err := st.wait(ctx, b, r)
 	if err != nil {
 		return delay, err
 	}
@@ -163,14 +165,22 @@ func (st *callState) moveTo(b budget, r transport.Result, m *mover, d *transport
 // wait sleeps before a retry and returns the delay it took: the attempt's Retry-After
 // when positive, else the doubling jittered backoff. The delay comes back with a
 // context's error too, so an attempt whose wait the context cut short still carries it;
-// a context already ended ends the call with no wait.
-func (st *callState) wait(ctx context.Context, r transport.Result) (time.Duration, error) {
+// a context already ended ends the call with no wait, and a wait that would outlast the
+// deadline ends it at once with the attempt's own failure, which says more than the deadline.
+func (st *callState) wait(ctx context.Context, b budget, r transport.Result) (time.Duration, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
 	d := httpclient.JitteredBackoff(st.backoff)
 	if r.RetryAfter > 0 {
 		d = r.RetryAfter
+	}
+	end, _ := ctx.Deadline() // the zero time without one, long past
+	if left := time.Until(end); left > 0 && left <= d {
+		if b.late != nil {
+			*b.late = true
+		}
+		return 0, st.exhausted(ctx, b, r, boundDeadline)
 	}
 	st.backoff = httpclient.SafeDouble(st.backoff)
 	return d, httpclient.SleepCtx(ctx, d)
@@ -192,7 +202,7 @@ func attemptAttrs(b budget, r transport.Result, lead ...any) []any {
 	return append(attrs, "error", transport.LogError(r.Err, b.errText))
 }
 
-// exhausted ends a call whose budget has no attempt or detection left.
+// exhausted ends a call whose budget has no attempt, detection or time left.
 func (st *callState) exhausted(ctx context.Context, b budget, r transport.Result, bound string) error {
 	level := slog.LevelDebug
 	if b.attempts > 1 {

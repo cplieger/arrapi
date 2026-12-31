@@ -277,8 +277,8 @@ func TestObserverWaits(t *testing.T) {
 	})
 	t.Run("kept by the attempt a context cut short", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
-			defer cancel()
+			ctx, cancel := context.WithCancel(t.Context())
+			time.AfterFunc(500*time.Millisecond, cancel)
 			s := &script{results: []transport.Result{rateLimited(), rOK()}, start: time.Now()}
 			m := &scriptedMover{fromRun: fromRun, start: s.start}
 			w, err := watched(ctx, watchBudget(3), own, false, s, m.mover())
@@ -286,8 +286,24 @@ func TestObserverWaits(t *testing.T) {
 			if got := w.waits(); !slices.Equal(got, want) {
 				t.Errorf("waits = %v, want %v", got, want)
 			}
-			if !errors.Is(err, context.DeadlineExceeded) || w.outcomes[0].Err != err || w.outcomes[0].Attempts != 1 {
+			if !errors.Is(err, context.Canceled) || w.outcomes[0].Err != err || w.outcomes[0].Attempts != 1 {
 				t.Errorf("call err = %v, outcome = %+v; want the context's error after one attempt", err, w.outcomes[0])
+			}
+		})
+	})
+	t.Run("zero before a wait that would outlast the deadline", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			first := rateLimited()
+			s := &script{results: []transport.Result{first, rOK()}, start: time.Now()}
+			m := &scriptedMover{fromRun: fromRun, start: s.start}
+			w, err := watched(ctx, watchBudget(3), own, false, s, m.mover())
+			if got := w.waits(); !slices.Equal(got, []time.Duration{0}) {
+				t.Errorf("waits = %v, want one of zero", got)
+			}
+			if err != first.Err || w.outcomes[0].Err != err || w.outcomes[0].Attempts != 1 {
+				t.Errorf("call err = %v, outcome = %+v; want the attempt's own error after one attempt", err, w.outcomes[0])
 			}
 		})
 	})

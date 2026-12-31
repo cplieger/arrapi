@@ -512,15 +512,33 @@ func TestAttemptLoopWaits(t *testing.T) {
 	})
 	t.Run("a context ending during a wait", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
-			defer cancel()
+			ctx, cancel := context.WithCancel(t.Context())
+			time.AfterFunc(500*time.Millisecond, cancel)
 			r := rHeadered(429, transport.NextRetry)
 			r.Err, r.RetryAfter = statusErr(429, 2*time.Second), 2*time.Second
 			s, _, err := read(t, ctx, 3, nil, r, rOK())
-			if !errors.Is(err, context.DeadlineExceeded) || len(s.at) != 1 {
+			if !errors.Is(err, context.Canceled) || len(s.at) != 1 {
 				t.Errorf("error = %v after %d attempts, want ctx.Err() after one", err, len(s.at))
 			}
 		})
+	})
+	t.Run("a deadline before the next attempt", func(t *testing.T) {
+		for limit, attempts := range map[time.Duration]int{500 * time.Millisecond: 1, 2 * time.Second: 1, 2*time.Second + 1: 2} {
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				ctx, cancel := context.WithTimeout(t.Context(), limit)
+				defer cancel()
+				r := rHeadered(429, transport.NextRetry)
+				r.Err, r.RetryAfter = statusErr(429, 2*time.Second), 2*time.Second
+				s, _, err := read(t, ctx, 3, nil, r, rOK())
+				if len(s.at) != attempts {
+					t.Fatalf("limit %v: %d attempts, want %d", limit, len(s.at), attempts)
+				}
+				if attempts == 1 && (err != r.Err || time.Since(start) != 0) {
+					t.Errorf("limit %v: error = %v after %v, want the attempt's own at once", limit, err, time.Since(start))
+				}
+			})
+		}
 	})
 }
 
@@ -566,6 +584,22 @@ func TestAttemptLoopRecords(t *testing.T) {
 		if len(got) != 1 || got[0]["level"] != "DEBUG" || got[0]["attempts"] != "1" {
 			t.Errorf("exhaustion records = %v", got)
 		}
+	})
+	t.Run("a deadline before the next attempt names its bound", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			rec := &recorder{}
+			r := rHeadered(429, transport.NextRetry)
+			r.Err, r.RetryAfter = statusErr(429, 2*time.Second), 2*time.Second
+			s := &script{results: []transport.Result{r, rOK()}, start: time.Now()}
+			b := budget{log: logTo(rec), app: arrapi.AppSonarr, base: time.Second, attempts: 3}
+			_ = loop(ctx, b, own, false, s.send, nil)
+			got := rec.find("arrapi.request.exhausted")
+			if len(got) != 1 || got[0]["level"] != "WARN" || got[0]["attempts"] != "1" || got[0]["bound"] != "deadline" {
+				t.Errorf("exhaustion records = %v", got)
+			}
+		})
 	})
 	t.Run("RanThenChangedNoneInstalled names the detection bound", func(t *testing.T) {
 		rec := read(t, 3, true, nil, rChanged())

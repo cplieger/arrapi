@@ -69,10 +69,12 @@ func (p *prober) probe(ctx context.Context, path, shown string, out any) *probeO
 
 // walkArms walks the detection arms for app and makes the end check, each probe with
 // the client's attempts or 1 when once; it installs nothing. through is the last epoch
-// the outcome holds for: the run's anchor, else its start.
-func walkArms(ctx context.Context, t *transport.Client, app string, once bool) (d *transport.Detection, through uint64, err error) {
+// the outcome holds for: the run's anchor, else its start. late says that ctx's deadline
+// left no time for an attempt the budget had.
+func walkArms(ctx context.Context, t *transport.Client, app string, once bool) (d *transport.Detection, through uint64, late bool, err error) {
 	through = t.State().Epoch
 	b := budgetOf(t, app)
+	b.late = &late
 	if once {
 		b.attempts = 1
 	}
@@ -89,10 +91,10 @@ func walkArms(ctx context.Context, t *transport.Client, app string, once bool) (
 		through = e
 	}
 	if err != nil {
-		return nil, through, err
+		return nil, through, late, err
 	}
 	b.log().Debug("arrapi.server.detected", "app", app, "version", present(t, d.Identity.AppVersion), "api", string(d.API), "deprecated", d.Deprecated)
-	return d, through, nil
+	return d, through, false, nil
 }
 
 func (p *prober) walk(ctx context.Context) (*transport.Detection, error) {
