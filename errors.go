@@ -120,6 +120,9 @@ func (e *ResponseTooLargeError) Error() string {
 	return fmt.Sprintf("arrapi: %s: response exceeds %d-byte limit", e.Path, e.Limit)
 }
 
+// Describe says it in one plain sentence, which [httpclient.Describe] finds.
+func (*ResponseTooLargeError) Describe() string { return httpclient.CauseTooLarge.Describe() }
+
 // RedirectReason says why arrapi refused to follow a redirect.
 type RedirectReason int
 
@@ -158,6 +161,18 @@ func (e *RedirectRefusedError) Error() string {
 	}
 }
 
+// Describe says it in one plain sentence, which [httpclient.Describe] finds.
+func (e *RedirectRefusedError) Describe() string {
+	switch e.Reason {
+	case RedirectTooMany:
+		return httpclient.RedirectTooMany.Describe()
+	case RedirectHTTPSUpgrade:
+		return "The server wants HTTPS. Change its address to https, and check the port."
+	default:
+		return httpclient.RedirectReason(0).Describe() // the other origin can be the same server on http
+	}
+}
+
 // DecodeError is an answer arrapi accepted whose body did not decode into the type the
 // call reads or, for a file read, an answer that is empty or not the media type the
 // call reads. Its own fields and its Error text hold no byte of the body.
@@ -183,6 +198,9 @@ func (e *DecodeError) Error() string {
 	}
 	return "arrapi: decode " + textsafe.SanitizeSingleLine(e.Path) + ": " + what
 }
+
+// Describe says it in one plain sentence, which [httpclient.Describe] finds.
+func (*DecodeError) Describe() string { return "The server gave an answer that was not expected." }
 
 // Unwrap returns Err.
 func (e *DecodeError) Unwrap() error { return e.Err }

@@ -46,6 +46,8 @@ const sonarrV4SeriesBody = `{
 	"cleanTitle": "exampleshow",
 	"imdbId": "tt0000004",
 	"titleSlug": "example-show",
+	"lastAired": "2012-09-25T00:00:00Z",
+	"firstAired": "2011-04-03T00:00:00Z",
 	"genres": ["Animation"],
 	"tags": [3, 1],
 	"added": "2031-07-09T13:57:11Z",
@@ -62,6 +64,8 @@ const sonarrV4SeriesBody = `{
 func TestSonarrV4APIv3SeriesMapping(t *testing.T) {
 	w := decodeWire[sonarrV4Series](t, sonarrV4SeriesBody)
 	assertFields(t, w.series(), Series{
+		FirstAired:       time.Date(2011, 4, 3, 0, 0, 0, 0, time.UTC),
+		LastAired:        time.Date(2012, 9, 25, 0, 0, 0, 0, time.UTC),
 		OriginalLanguage: &arrapi.Language{ID: 8, Name: "Japanese"},
 		Title:            "Example Show",
 		TitleSlug:        "example-show",
@@ -81,7 +85,7 @@ func TestSonarrV4APIv3SeriesMapping(t *testing.T) {
 func TestSonarrV4APIv3SeriesNulls(t *testing.T) {
 	w := decodeWire[sonarrV4Series](t, `{"id": 7, "title": "Bare", "originalLanguage": null,
 		"alternateTitles": null, "seasons": null, "tags": null, "statistics": null,
-		"imdbId": null, "titleSlug": null, "tvdbId": 0, "tmdbId": 0, "year": 0}`)
+		"firstAired": null, "lastAired": null, "imdbId": null, "titleSlug": null, "tvdbId": 0, "tmdbId": 0, "year": 0}`)
 	assertFields(t, w.series(), Series{
 		Title: "Bare",
 		Order: Order{Type: "official", Official: true},

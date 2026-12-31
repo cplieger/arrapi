@@ -8,6 +8,9 @@ import (
 
 // Movie is a movie in the server's library.
 type Movie struct {
+	// The days of release in UTC, as a rule at midnight; zero when Radarr knows none.
+	InCinemas, DigitalRelease, PhysicalRelease time.Time
+
 	File             *MovieFile // nil when the movie has no file or the server sent none
 	OriginalLanguage *arrapi.Language
 	Title            string

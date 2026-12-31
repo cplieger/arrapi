@@ -13,7 +13,7 @@ import (
 // carries no credential. The slug is TheTVDB's text slug, derivable from no id, and the
 // UI route is not API-versioned.
 func (s *Series) WebURL(baseURL string) string {
-	baseURL = transport.DropUserinfo(baseURL)
+	baseURL = transport.LinkBase(baseURL)
 	if baseURL == "" || s.TitleSlug == "" {
 		return ""
 	}

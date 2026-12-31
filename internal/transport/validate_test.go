@@ -153,13 +153,48 @@ func TestNewRefusesUserinfoWithoutRenderingIt(t *testing.T) {
 	assertChainClean(t, err, password, "host.example.com")
 }
 
-func TestBaseURLTrimsTrailingSlash(t *testing.T) {
-	c, err := transport.New("https://host.example.com/sonarr/", testKey, transport.Config{})
-	if err != nil {
-		t.Fatalf("New: %v", err)
+func TestBaseURLIsTheServersOwn(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://host.example.com/sonarr/":              "https://host.example.com/sonarr",
+		"http://sonarr:8989/settings/general":           "http://sonarr:8989",
+		"http://sonarr:8989/settings/general/":          "http://sonarr:8989",
+		"https://host.example.com/sonarr/system/status": "https://host.example.com/sonarr",
+		"http://host.example.com/settings":              "http://host.example.com/settings",
+		"http://host.example.com/system/sonarr":         "http://host.example.com/system/sonarr",
+		"http://sonarr:8989/series/example-show":        "http://sonarr:8989/series/example-show",
+		"http://settings/general":                       "http://settings/general",
+	} {
+		c, err := transport.New(in, testKey, transport.Config{})
+		if err != nil {
+			t.Fatalf("New(%q): %v", in, err)
+		}
+		defer c.Close()
+		if got := c.BaseURL(); got != want {
+			t.Errorf("New(%q) uses %q, want %q", in, got, want)
+		}
 	}
-	defer c.Close()
-	if got := c.BaseURL(); got != "https://host.example.com/sonarr" {
-		t.Errorf("BaseURL() = %q, want https://host.example.com/sonarr", got)
+}
+
+// The pages of two words and more in Sonarr's and Radarr's AppRoutes.tsx, but for the
+// ones that name a series or a movie.
+func TestNewDropsEachPageOfTheServersOwn(t *testing.T) {
+	for _, page := range []string{
+		"add/new", "add/import", "add/import/7", "add/discover",
+		"activity/history", "activity/queue", "activity/blocklist",
+		"wanted/missing", "wanted/cutoffunmet",
+		"settings/mediamanagement", "settings/profiles", "settings/quality", "settings/customformats",
+		"settings/indexers", "settings/downloadclients", "settings/importlists", "settings/connect",
+		"settings/metadata", "settings/metadatasource", "settings/tags", "settings/general", "settings/ui",
+		"system/status", "system/tasks", "system/backup", "system/backups", "system/updates", "system/events",
+		"system/logs/files", "system/logs/files/update",
+	} {
+		c, err := transport.New("https://host.example.com/arr/"+page, testKey, transport.Config{})
+		if err != nil {
+			t.Fatalf("New(.../%s): %v", page, err)
+		}
+		defer c.Close()
+		if got := c.BaseURL(); got != "https://host.example.com/arr" {
+			t.Errorf("New(.../arr/%s) uses %q, want https://host.example.com/arr", page, got)
+		}
 	}
 }

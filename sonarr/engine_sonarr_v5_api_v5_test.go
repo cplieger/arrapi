@@ -66,6 +66,7 @@ const sonarrV5SeriesBody = `{
 	"cleanOriginalTitle": "reinoshou",
 	"imdbId": "tt0000004",
 	"titleSlug": "example-show",
+	"lastAired": "2012-09-25T00:00:00Z",
 	"rootFolderPath": "/tv/",
 	"folder": "example-show",
 	"folders": [],
@@ -83,6 +84,8 @@ const sonarrV5SeriesBody = `{
 func TestSonarrV5APIv5SeriesMapping(t *testing.T) {
 	w := decodeWire[sonarrV5Series](t, sonarrV5SeriesBody)
 	assertFields(t, w.series(), Series{
+		FirstAired:       time.Date(2011, 4, 3, 0, 0, 0, 0, time.UTC),
+		LastAired:        time.Date(2012, 9, 25, 0, 0, 0, 0, time.UTC),
 		OriginalLanguage: &arrapi.Language{ID: 8, Name: "Japanese"},
 		Language:         &arrapi.Language{ID: 1, Name: "English"},
 		Title:            "Example Show",

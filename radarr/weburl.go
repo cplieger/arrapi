@@ -12,7 +12,7 @@ import (
 // name or password in baseURL is dropped, so the link carries no credential. Radarr
 // sets a movie's title slug to its TMDB id, and the UI route is not API-versioned.
 func (m *Movie) WebURL(baseURL string) string {
-	baseURL = transport.DropUserinfo(baseURL)
+	baseURL = transport.LinkBase(baseURL)
 	if baseURL == "" || m.IDs.TMDB <= 0 {
 		return ""
 	}

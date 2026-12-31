@@ -13,6 +13,7 @@ import (
 	"github.com/cplieger/arrapi/v4/internal/joinedmedia"
 	"github.com/cplieger/arrapi/v4/internal/sincedate"
 	"github.com/cplieger/arrapi/v4/internal/transport"
+	"github.com/cplieger/arrapi/v4/internal/wireday"
 	"github.com/cplieger/arrapi/v4/internal/wirenum"
 )
 
@@ -108,6 +109,9 @@ func (e radarrAPIv3) mediaCover(ctx context.Context, d *transport.Detection, id 
 }
 
 type radarrMovie struct {
+	InCinemas        wireday.Day            `json:"inCinemas"`
+	DigitalRelease   wireday.Day            `json:"digitalRelease"`
+	PhysicalRelease  wireday.Day            `json:"physicalRelease"`
 	MovieFile        *radarrMovieFile       `json:"movieFile"`
 	OriginalLanguage *radarrLanguage        `json:"originalLanguage"`
 	Title            string                 `json:"title"`
@@ -345,6 +349,9 @@ func (w *radarrMovie) movie() Movie {
 		lang = &arrapi.Language{Name: w.OriginalLanguage.Name, ID: w.OriginalLanguage.ID}
 	}
 	return Movie{
+		InCinemas:        w.InCinemas.Time,
+		DigitalRelease:   w.DigitalRelease.Time,
+		PhysicalRelease:  w.PhysicalRelease.Time,
 		File:             file,
 		OriginalLanguage: lang,
 		Title:            w.Title,
