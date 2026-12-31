@@ -13,6 +13,7 @@ import (
 	"github.com/cplieger/arrapi/v4/internal/detect"
 	"github.com/cplieger/arrapi/v4/internal/specdrift"
 	"github.com/cplieger/arrapi/v4/internal/transport"
+	"github.com/cplieger/arrapi/v4/internal/wireday"
 )
 
 var (
@@ -35,7 +36,8 @@ var (
 
 // wireKinds names the JSON kind each custom decoder in the DTOs reads.
 var wireKinds = specdrift.Kinds{
-	reflect.TypeFor[eventToken](): "string", reflect.TypeFor[seriesTypeToken](): "string",
+	reflect.TypeFor[wireday.Day](): "string",
+	reflect.TypeFor[eventToken]():  "string", reflect.TypeFor[seriesTypeToken](): "string",
 	reflect.TypeFor[commandStatusToken](): "string", reflect.TypeFor[downloadStateToken](): "string",
 	reflect.TypeFor[sonarrV4CommandBody](): "object", reflect.TypeFor[sonarrV5CommandBody](): "object",
 }

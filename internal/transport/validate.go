@@ -50,9 +50,9 @@ func IsKeyInvalid(err error) bool {
 
 // webPage matches the address a browser shows on a page of Sonarr's or Radarr's own,
 // such as http://sonarr:8989/settings/general, with the server's address as its group.
-// The pages of one word stay out: each can be the base path of a proxy.
+// Every other path stays: /settings or /series/x can be the base path of a proxy.
 var webPage = regexp.MustCompile(`^([^?#]*[^/?#])/(?:settings/(?:mediamanagement|profiles|quality|customformats|indexers|downloadclients|importlists|connect|metadata|metadatasource|tags|general|ui)` +
-	`|system/(?:status|tasks|backups?|updates|events|logs/files(?:/update)?)|activity/(?:history|queue|blocklist)|wanted/(?:missing|cutoffunmet)|add/(?:new|import|discover))/?$`)
+	`|system/(?:status|tasks|backups?|updates|events|logs/files(?:/update)?)|activity/(?:history|queue|blocklist)|wanted/(?:missing|cutoffunmet)|add/(?:new|import(?:/[0-9]+)?|discover))/?$`)
 
 func validate(baseURL string, key masked.Secret) (*url.URL, error) {
 	u, err := httpclient.ParseBaseURL(webPage.ReplaceAllString(baseURL, "$1"), httpclient.AllowPlaintext(true))

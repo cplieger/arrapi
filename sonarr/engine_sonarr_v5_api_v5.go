@@ -10,6 +10,7 @@ import (
 	"github.com/cplieger/arrapi/v4/internal/arrenum"
 	"github.com/cplieger/arrapi/v4/internal/joinedmedia"
 	"github.com/cplieger/arrapi/v4/internal/transport"
+	"github.com/cplieger/arrapi/v4/internal/wireday"
 	"github.com/cplieger/arrapi/v4/internal/wirenum"
 )
 
@@ -104,8 +105,8 @@ func (e sonarrV5APIv5) mediaCover(ctx context.Context, d *transport.Detection, i
 }
 
 type sonarrV5Series struct {
-	FirstAired       time.Time                `json:"firstAired"`
-	LastAired        time.Time                `json:"lastAired"`
+	FirstAired       wireday.Day              `json:"firstAired"`
+	LastAired        wireday.Day              `json:"lastAired"`
 	OriginalLanguage *sonarrV5Language        `json:"originalLanguage"`
 	Language         *sonarrV5Language        `json:"language"`
 	Title            string                   `json:"title"`
@@ -338,8 +339,8 @@ func (w *sonarrV5Series) series() Series {
 	aniList := w.AniListIDs
 	slices.Sort(aniList)
 	return Series{
-		FirstAired:       w.FirstAired,
-		LastAired:        w.LastAired,
+		FirstAired:       w.FirstAired.Time,
+		LastAired:        w.LastAired.Time,
 		OriginalLanguage: w.OriginalLanguage.language(),
 		Language:         w.Language.language(),
 		Title:            w.Title,

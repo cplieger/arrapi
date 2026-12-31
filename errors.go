@@ -169,7 +169,7 @@ func (e *RedirectRefusedError) Describe() string {
 	case RedirectHTTPSUpgrade:
 		return "The server wants HTTPS. Change its address to https, and check the port."
 	default:
-		return httpclient.RedirectOtherOrigin.Describe()
+		return httpclient.RedirectReason(0).Describe() // the other origin can be the same server on http
 	}
 }
 

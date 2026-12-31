@@ -545,7 +545,7 @@ func TestErrorsSpeakPlainly(t *testing.T) {
 	for want, err := range map[string]error{
 		"The server does not accept the key or the sign-in.":                       &arrapi.StatusError{Code: http.StatusUnauthorized},
 		"The answer is larger than allowed.":                                       &arrapi.ResponseTooLargeError{Path: "/api/v3/movie", Limit: 1},
-		"The server points to another server, which is not allowed.":               &arrapi.RedirectRefusedError{Reason: arrapi.RedirectOtherOrigin, Origin: "https://made-up.example"},
+		"The server points to another address, and this app does not follow it.":   &arrapi.RedirectRefusedError{Reason: arrapi.RedirectOtherOrigin, Origin: "https://made-up.example"},
 		"The server points from one address to the next too many times.":           &arrapi.RedirectRefusedError{Reason: arrapi.RedirectTooMany},
 		"The server wants HTTPS. Change its address to https, and check the port.": &arrapi.RedirectRefusedError{Reason: arrapi.RedirectHTTPSUpgrade},
 		"The server gave an answer that was not expected.":                         &arrapi.DecodeError{Path: "/api/v3/movie"},

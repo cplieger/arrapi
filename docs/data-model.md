@@ -35,7 +35,7 @@ Sonarr reuses a code with different meanings across series. `alttwo` is "Superfa
 
 ## Days of release
 
-`Series.FirstAired` and `Series.LastAired` are the days of a series' first and last episode. `Movie.InCinemas`, `Movie.DigitalRelease` and `Movie.PhysicalRelease` are the days a movie comes out. Each is midnight UTC of that day. A day the server does not know is the zero time, so ask `IsZero` before you show or compare one.
+`Series.FirstAired` and `Series.LastAired` are the days of a series' first and last episode, each as midnight UTC. The last one can be to come. `Movie.InCinemas`, `Movie.DigitalRelease` and `Movie.PhysicalRelease` are the days a movie comes out, in UTC and as a rule at midnight. A day the server does not know is the zero time, so ask `IsZero` before you show or compare one.
 
 ## Episodes and files
 
@@ -122,7 +122,7 @@ A release holds no download or magnet link. The server's answer carries both, an
 
 - `(*Series).WebURL(baseURL)` returns `{baseURL}/series/{titleSlug}` for Sonarr.
 - `(*Movie).WebURL(baseURL)` returns `{baseURL}/movie/{tmdbID}` for Radarr, which addresses a movie's page by its TMDB ID.
-- Each returns `""` when `baseURL` is empty or the item has no slug or TMDB ID. A trailing slash on `baseURL` is removed, and so is one of the server's own pages at its end, such as `/settings/general`. A Sonarr slug comes from community-edited metadata, so it is percent-escaped into one path segment, and a slug of `.` or `..` has its dots encoded as `%2E`.
+- Each returns `""` when `baseURL` is empty or the item has no slug or TMDB ID. A trailing slash on `baseURL` is removed, and so is a page such as `/settings/general` at its end, as `New` does. A Sonarr slug comes from community-edited metadata, so it is percent-escaped into one path segment, and a slug of `.` or `..` has its dots encoded as `%2E`.
 - `MediaCoverURL(ctx, id, file)` returns `{baseURL}/api/<api>/mediacover/{id}/{file}` for the API the client detected, such as `poster.jpg` or `fanart-360.jpg`. It sends no request beyond a detection and fetches nothing. `file` must be one file name ending in `.jpg`, `.png` or `.gif`, and `id` must be positive.
 - `MediaCover(ctx, id, file, limit)` reads the file `MediaCoverURL` names, with the client's key, so your own code never sends the key or builds a credentialed fetch. It returns an `arrapi.Cover`: `ContentType` is the media type the file's extension names (`image/jpeg` for `.jpg`, `image/png` for `.png`, `image/gif` for `.gif`), and `Data` is the whole file, never empty. It returns `(zero, false, nil)` when the server has no such file. `limit` is the most bytes you accept, and must be 1 or more. `file` and `id` follow `MediaCoverURL`'s rules. It is a read, so after an upgrade it moves to the new API as every read does. [Size limits](request-behavior.md#size-limits) covers what it refuses.
 
