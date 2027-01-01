@@ -4,7 +4,7 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/cplieger/arrapi/v4"
+	"go.escarcelle.dev/arrapi"
 )
 
 // evidence is what says which API generations a server serves: /api's announcement

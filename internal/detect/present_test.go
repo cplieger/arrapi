@@ -3,7 +3,7 @@ package detect
 import (
 	"testing"
 
-	"github.com/cplieger/arrapi/v4/internal/transport"
+	"go.escarcelle.dev/arrapi/internal/transport"
 )
 
 // TestPresentKeepsAnAdmittedVersion pins that presentation leaves a server version as

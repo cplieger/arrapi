@@ -6,10 +6,10 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/cplieger/arrapi/v4"
-	"github.com/cplieger/arrapi/v4/internal/coverfile"
-	"github.com/cplieger/arrapi/v4/internal/sincedate"
-	"github.com/cplieger/arrapi/v4/internal/transport"
+	"go.escarcelle.dev/arrapi"
+	"go.escarcelle.dev/arrapi/internal/coverfile"
+	"go.escarcelle.dev/arrapi/internal/sincedate"
+	"go.escarcelle.dev/arrapi/internal/transport"
 )
 
 // engine reads one Sonarr wire generation. Each request method sends one attempt on

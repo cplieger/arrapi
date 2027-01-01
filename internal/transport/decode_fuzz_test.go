@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/go/core/masked"
+	"go.escarcelle.dev/arrapi"
 )
 
 // decodeTextGrammar is every text of a decode error: a path holds only names decodeProbe

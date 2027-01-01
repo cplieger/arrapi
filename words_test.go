@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/cplieger/arrapi/v4"
+	"go.escarcelle.dev/arrapi"
 )
 
 func TestWords(t *testing.T) {

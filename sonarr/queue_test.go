@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/arrapi/v4"
+	"go.escarcelle.dev/arrapi"
 )
 
 // queueBodies holds, per engine prefix, one GET {prefix}/queue/details answer: a

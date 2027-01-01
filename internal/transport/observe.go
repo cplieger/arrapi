@@ -5,8 +5,8 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/go/httpclient/v2"
+	"go.escarcelle.dev/arrapi"
 )
 
 // tag rides each attempt's context, which net/http copies onto every redirect hop,

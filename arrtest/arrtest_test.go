@@ -16,11 +16,11 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/cplieger/arrapi/v4"
-	"github.com/cplieger/arrapi/v4/arrtest"
-	"github.com/cplieger/arrapi/v4/radarr"
-	"github.com/cplieger/arrapi/v4/sonarr"
 	"github.com/cplieger/go/core/masked"
+	"go.escarcelle.dev/arrapi"
+	"go.escarcelle.dev/arrapi/arrtest"
+	"go.escarcelle.dev/arrapi/radarr"
+	"go.escarcelle.dev/arrapi/sonarr"
 )
 
 var key = masked.NewSecret("test-key")

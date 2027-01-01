@@ -11,9 +11,9 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/cplieger/arrapi/v4/internal/transport"
 	"github.com/cplieger/go/core/masked"
 	"github.com/cplieger/go/httpclient/v2"
+	"go.escarcelle.dev/arrapi/internal/transport"
 )
 
 const (

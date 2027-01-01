@@ -7,9 +7,9 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/go/core/masked"
 	"github.com/cplieger/go/httpclient/v2"
+	"go.escarcelle.dev/arrapi"
 )
 
 // refusal is a validation error of New.

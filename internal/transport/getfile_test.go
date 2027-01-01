@@ -6,8 +6,8 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/cplieger/arrapi/v4"
-	"github.com/cplieger/arrapi/v4/internal/transport"
+	"go.escarcelle.dev/arrapi"
+	"go.escarcelle.dev/arrapi/internal/transport"
 )
 
 const coverPath = "/api/v3/mediacover/41/poster-250.jpg"

@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/cplieger/arrapi/v4"
+	"go.escarcelle.dev/arrapi"
 )
 
 func TestASeriesIDBelowOneSendsNothing(t *testing.T) {

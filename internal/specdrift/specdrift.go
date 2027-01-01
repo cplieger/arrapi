@@ -220,7 +220,7 @@ func fetchOnce(ctx context.Context, client *http.Client, src string) (*Doc, erro
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "arrapi-schemadrift-test (+https://github.com/cplieger/arrapi)")
+	req.Header.Set("User-Agent", "arrapi-schemadrift-test (+https://github.com/escarcelle/arrapi)")
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err

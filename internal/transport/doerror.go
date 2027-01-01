@@ -9,10 +9,10 @@ import (
 	"reflect"
 	"slices"
 
-	"github.com/cplieger/arrapi/v4"
-	"github.com/cplieger/arrapi/v4/internal/noanswer"
 	"github.com/cplieger/go/core/textsafe"
 	"github.com/cplieger/go/httpclient/v2"
+	"go.escarcelle.dev/arrapi"
+	"go.escarcelle.dev/arrapi/internal/noanswer"
 )
 
 const maxOriginBytes = 255

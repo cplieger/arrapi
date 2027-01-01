@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/arrapi/v4"
-	"github.com/cplieger/arrapi/v4/arrtest"
+	"go.escarcelle.dev/arrapi"
+	"go.escarcelle.dev/arrapi/arrtest"
 )
 
 // The recorded series, by public TVDB id, and an id no server has.

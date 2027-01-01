@@ -14,8 +14,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/go/core/jsonx"
+	"go.escarcelle.dev/arrapi"
 )
 
 // engineCase is one engine's server shape and the bodies its paths answer.

@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/cplieger/arrapi/v4/internal/transport"
 	"github.com/cplieger/go/httpclient/v2"
+	"go.escarcelle.dev/arrapi/internal/transport"
 )
 
 // infoTimeout bounds Info's whole detection, every probe included, where the caller

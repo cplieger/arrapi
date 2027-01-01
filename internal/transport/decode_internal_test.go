@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/go/core/jsonx"
+	"go.escarcelle.dev/arrapi"
 )
 
 const decodePath = "/api/v3/history/since"

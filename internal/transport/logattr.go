@@ -1,6 +1,6 @@
 package transport
 
-import "github.com/cplieger/arrapi/v4"
+import "go.escarcelle.dev/arrapi"
 
 // LogError is the value of a record's error attribute for err: its kind's word, or with
 // text set err itself, which leaves transport with its key redacted and its transport

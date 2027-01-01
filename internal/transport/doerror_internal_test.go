@@ -12,8 +12,8 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/go/httpclient/v2"
+	"go.escarcelle.dev/arrapi"
 )
 
 func TestSafeDoError(t *testing.T) {

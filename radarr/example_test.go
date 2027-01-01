@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/cplieger/arrapi/v4"
-	"github.com/cplieger/arrapi/v4/radarr"
 	"github.com/cplieger/go/core/masked"
+	"go.escarcelle.dev/arrapi"
+	"go.escarcelle.dev/arrapi/radarr"
 )
 
 func ExampleCheck() {

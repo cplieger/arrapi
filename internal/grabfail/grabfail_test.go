@@ -3,8 +3,8 @@ package grabfail_test
 import (
 	"testing"
 
-	"github.com/cplieger/arrapi/v4"
-	"github.com/cplieger/arrapi/v4/internal/grabfail"
+	"go.escarcelle.dev/arrapi"
+	"go.escarcelle.dev/arrapi/internal/grabfail"
 )
 
 // The arrs' own refusal sentences, from Sonarr's (API v3 and v5) and Radarr's

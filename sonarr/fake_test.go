@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/go/core/masked"
+	"go.escarcelle.dev/arrapi"
 )
 
 // testKeyText is a low-entropy placeholder, not a credential.

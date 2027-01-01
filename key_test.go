@@ -3,8 +3,8 @@ package arrapi_test
 import (
 	"testing"
 
-	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/go/core/masked"
+	"go.escarcelle.dev/arrapi"
 )
 
 func TestValidKey(t *testing.T) {

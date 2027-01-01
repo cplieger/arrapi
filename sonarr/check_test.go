@@ -17,10 +17,10 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/cplieger/arrapi/v4"
-	"github.com/cplieger/arrapi/v4/arrtest"
 	"github.com/cplieger/go/core/jsonx"
 	"github.com/cplieger/go/core/masked"
+	"go.escarcelle.dev/arrapi"
+	"go.escarcelle.dev/arrapi/arrtest"
 )
 
 // checkVia runs Check against base with key, sending through f in memory when f is set.

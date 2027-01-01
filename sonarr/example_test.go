@@ -7,9 +7,9 @@ import (
 	"log"
 	"time"
 
-	"github.com/cplieger/arrapi/v4"
-	"github.com/cplieger/arrapi/v4/sonarr"
 	"github.com/cplieger/go/core/masked"
+	"go.escarcelle.dev/arrapi"
+	"go.escarcelle.dev/arrapi/sonarr"
 )
 
 func ExampleNew() {

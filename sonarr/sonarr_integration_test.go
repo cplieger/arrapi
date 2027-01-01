@@ -18,8 +18,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/go/core/masked"
+	"go.escarcelle.dev/arrapi"
 )
 
 // The live suite reads the two Sonarr servers GET only: ARRAPI_SONARR_V4_URL is the

@@ -4,8 +4,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/go/core/jsonx"
+	"go.escarcelle.dev/arrapi"
 )
 
 // DecodeKind is the kind of the fault err's *arrapi.DecodeError holds, "" for a

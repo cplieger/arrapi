@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/arrapi/v4"
-	"github.com/cplieger/arrapi/v4/arrtest"
+	"go.escarcelle.dev/arrapi"
+	"go.escarcelle.dev/arrapi/arrtest"
 )
 
 // The bodies below are synthetic: every field of the Radarr (API v3) resource the

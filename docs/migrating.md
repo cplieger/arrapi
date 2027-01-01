@@ -1,6 +1,13 @@
 # Upgrading
 
-This page lists, newest first, what a change asks of a caller. A version that asks nothing has no section here. To see the steps between two versions, run `git diff <old tag>..<new tag> -- docs/migrating.md` in a clone of this repository. Pin one exact dev tag of `github.com/cplieger/arrapi/v4`.
+This page lists, newest first, what a change asks of a caller. A version that asks nothing has no section here. To see the steps between two versions, run `git diff <old tag>..<new tag> -- docs/migrating.md` in a clone of this repository. Pin one exact dev tag of `go.escarcelle.dev/arrapi`.
+
+## The module has a new name
+
+arrapi has moved to the organisation escarcelle, and its module is `go.escarcelle.dev/arrapi` now. Its versions begin again at v1.0.0, so no `/v4` stands behind the name. The packages are `go.escarcelle.dev/arrapi/sonarr`, `go.escarcelle.dev/arrapi/radarr` and `go.escarcelle.dev/arrapi/arrtest`.
+
+- **Replace `github.com/cplieger/arrapi/v4` with `go.escarcelle.dev/arrapi`** in every import, run `go get go.escarcelle.dev/arrapi@latest` and then `go mod tidy`. From the newest version under the old name, nothing else in your code changes. From an older one, follow the sections below as well.
+- **Change all imports of one program at once.** To Go the two names are two modules, so a value of one has another type than a value of the other.
 
 ## A call ends with its own failure when the next attempt would come after your deadline
 

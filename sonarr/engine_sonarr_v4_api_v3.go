@@ -6,12 +6,12 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/cplieger/arrapi/v4"
-	"github.com/cplieger/arrapi/v4/internal/arrenum"
-	"github.com/cplieger/arrapi/v4/internal/joinedmedia"
-	"github.com/cplieger/arrapi/v4/internal/transport"
-	"github.com/cplieger/arrapi/v4/internal/wireday"
-	"github.com/cplieger/arrapi/v4/internal/wirenum"
+	"go.escarcelle.dev/arrapi"
+	"go.escarcelle.dev/arrapi/internal/arrenum"
+	"go.escarcelle.dev/arrapi/internal/joinedmedia"
+	"go.escarcelle.dev/arrapi/internal/transport"
+	"go.escarcelle.dev/arrapi/internal/wireday"
+	"go.escarcelle.dev/arrapi/internal/wirenum"
 )
 
 // sonarrV4APIv3 reads Sonarr 4.x over /api/v3. Its wire contract is Sonarr's v4-develop

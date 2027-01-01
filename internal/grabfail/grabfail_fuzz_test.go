@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/arrapi/v4"
-	"github.com/cplieger/arrapi/v4/internal/grabfail"
+	"go.escarcelle.dev/arrapi"
+	"go.escarcelle.dev/arrapi/internal/grabfail"
 )
 
 // FuzzReason: a reason only for 404 or 409, whose sentence opens the message; and

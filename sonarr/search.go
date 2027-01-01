@@ -5,7 +5,7 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/cplieger/arrapi/v4/internal/transport"
+	"go.escarcelle.dev/arrapi/internal/transport"
 )
 
 var errSearchEpisodes = errors.New("arrapi: an episode search needs at least one episode id, each 1 or more")

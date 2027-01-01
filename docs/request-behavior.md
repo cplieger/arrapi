@@ -27,7 +27,7 @@ Detection starts with `GET /api`, which names the API generations the server ann
 
 Any other failure of `/api` ends the detection, and so does a 404 to any probe that carries another server version's header, which is a version change rather than a missing path. Once a header has set the version the run expects ([How arrapi uses `X-Application-Version`](#how-arrapi-uses-x-application-version)), a later answer that names another version can end the detection before the next probe is sent. Each request can retry within its call's budget.
 
-A detection fails with an `*arrapi.UnsupportedAPIError` when the server answers but cannot be read. Its `Reason` says what to fix, and each [`UnsupportedReason`](https://pkg.go.dev/github.com/cplieger/arrapi/v4#UnsupportedReason) doc comment states exactly when detection gives it:
+A detection fails with an `*arrapi.UnsupportedAPIError` when the server answers but cannot be read. Its `Reason` says what to fix, and each [`UnsupportedReason`](https://pkg.go.dev/go.escarcelle.dev/arrapi#UnsupportedReason) doc comment states exactly when detection gives it:
 
 | Reason | Fix |
 | --- | --- |
@@ -49,7 +49,7 @@ Any other answer to a detection request is returned as it came. A 401 is a 401 `
 
 `sonarr.Check` and `radarr.Check` test a URL and key a setup form has not saved. Each validates them as `New` does, runs the detection `Info` runs (one attempt per request, until your context's deadline or for 5 seconds without one) and returns the same `Info`. It sends nothing beyond the detection, keeps no client, and closes its connections unless you passed `WithHTTPClient`. `WithMaxAttempts`, `WithBaseDelay` and `WithTimeout` have no effect on it.
 
-A failure is an `*arrapi.CheckError`. Its `Reason` says what to fix, and `errors.Is` and `errors.As` reach the failure it met. [`CheckReason`](https://pkg.go.dev/github.com/cplieger/arrapi/v4#CheckReason)'s doc comments state which failures give each reason and the order a check tries them in:
+A failure is an `*arrapi.CheckError`. Its `Reason` says what to fix, and `errors.Is` and `errors.As` reach the failure it met. [`CheckReason`](https://pkg.go.dev/go.escarcelle.dev/arrapi#CheckReason)'s doc comments state which failures give each reason and the order a check tries them in:
 
 | `Reason` | What to check |
 | --- | --- |
@@ -61,16 +61,16 @@ A failure is an `*arrapi.CheckError`. Its `Reason` says what to fix, and `errors
 | `CheckNotArrAPI` | what answers at the URL: its base path, or a sign-in page in front of it |
 | `CheckServer` | the server and any proxy in front of it |
 
-[`sonarr.Check`](https://pkg.go.dev/github.com/cplieger/arrapi/v4/sonarr#Check)'s doc comment says when it returns an error other than a `CheckError`.
+[`sonarr.Check`](https://pkg.go.dev/go.escarcelle.dev/arrapi/sonarr#Check)'s doc comment says when it returns an error other than a `CheckError`.
 
 ## How arrapi uses `X-Application-Version`
 
-Sonarr and Radarr put an `X-Application-Version` header on the answers their API controllers write under `/api`. An error their exception handler writes, such as their own 500s, can come without it, and so can a proxy's error page. arrapi compares the header of every data and command answer with the version the client detected before it reads the body. Detection's probes are the exception: arrapi decodes a probe's successful answer without the header, and [`UnsupportedReason`](https://pkg.go.dev/github.com/cplieger/arrapi/v4#UnsupportedReason) gives the order in which it then judges a status answer, the header among its checks.
+Sonarr and Radarr put an `X-Application-Version` header on the answers their API controllers write under `/api`. An error their exception handler writes, such as their own 500s, can come without it, and so can a proxy's error page. arrapi compares the header of every data and command answer with the version the client detected before it reads the body. Detection's probes are the exception: arrapi decodes a probe's successful answer without the header, and [`UnsupportedReason`](https://pkg.go.dev/go.escarcelle.dev/arrapi#UnsupportedReason) gives the order in which it then judges a status answer, the header among its checks.
 
 The first well-formed version header a detection run sees, one on a redirect included, sets the version the run expects. A later answer whose header names another version ends the detection before any status is decoded, though arrapi can still drain that answer's body or keep it as an error answer's.
 
 - An answer from another version is never decoded, and it ends the client's detection. When its attempt and detection budgets allow, the read then goes on within the same call with a detection that names the new server, as [Retries](#retries) describes. Otherwise it returns an `*arrapi.ServerChangedError`, and a later call detects. After an in-place upgrade from Sonarr 4 to Sonarr 5, the next answer carries the 5.x header and the read can move to `/api/v5`.
-- A successful answer without the header is refused: see [`ReasonNoVersionHeader`](https://pkg.go.dev/github.com/cplieger/arrapi/v4#ReasonNoVersionHeader). It ends the client's detection too, because Sonarr and Radarr send the header with every success, so something else answered. The next call detects and says what it found, such as a web page.
+- A successful answer without the header is refused: see [`ReasonNoVersionHeader`](https://pkg.go.dev/go.escarcelle.dev/arrapi#ReasonNoVersionHeader). It ends the client's detection too, because Sonarr and Radarr send the header with every success, so something else answered. The next call detects and says what it found, such as a web page.
 - An error answer without the header becomes an `*arrapi.StatusError`. It says nothing about the server's version, so the client keeps its detection. If a proxy starts to answer the API path arrapi uses with an error page of its own, for example after a change to its rules or a move to another major version of Sonarr, every read fails with that error. Call `Info`, which makes the client look again.
 
 A detection stays in use until an answer names another version or a success carries none. A failed detection, such as a failed `Info`, changes nothing by itself.
@@ -105,7 +105,7 @@ Without `WithLogger`, the records go to the logger that `slog.Default()` is when
 
 By default no record carries free text the server sent: beyond the version header above, every attribute is arrapi's own. The `error` attribute is the word of the error's kind, such as `transient` or `no_answer` ([Kinds of errors](#kinds-of-errors)).
 
-`WithLoggedErrorText(true)` makes `error` the error itself instead, and the handler decides how to render it. [`sonarr.WithLoggedErrorText`](https://pkg.go.dev/github.com/cplieger/arrapi/v4/sonarr#WithLoggedErrorText) says what that value can hold. The errors arrapi returns are the same with or without it.
+`WithLoggedErrorText(true)` makes `error` the error itself instead, and the handler decides how to render it. [`sonarr.WithLoggedErrorText`](https://pkg.go.dev/go.escarcelle.dev/arrapi/sonarr#WithLoggedErrorText) says what that value can hold. The errors arrapi returns are the same with or without it.
 
 ## Observing calls
 
@@ -142,7 +142,7 @@ Setting it does not touch an observer you installed on your own transport: dropp
 The commands are `RescanSeries`, `SeriesSearch`, `SeasonSearch` and `EpisodeSearch` on `sonarr.Client`, `RescanMovie` and `MoviesSearch` on `radarr.Client`, and `Grab` on both. Each runs a fresh detection, then sends its command once. They never retry and never follow a redirect, because Go turns a `POST` answered with a 301, 302 or 303 into a `GET`, whose 2xx would read as the command's success.
 
 - Any 2xx that carries the detected version is success.
-- [`arrapi.ErrCommandNotSent`](https://pkg.go.dev/github.com/cplieger/arrapi/v4#ErrCommandNotSent) and [`arrapi.ErrCommandOutcomeUnknown`](https://pkg.go.dev/github.com/cplieger/arrapi/v4#ErrCommandOutcomeUnknown) say whether the server may have run a failed command; each one's doc comment lists the failures that give it. If the `Transport` of a client of your own is not an `*http.Transport`, a command counts as not sent only when yours sends through `httpclient.WitnessSend`.
+- [`arrapi.ErrCommandNotSent`](https://pkg.go.dev/go.escarcelle.dev/arrapi#ErrCommandNotSent) and [`arrapi.ErrCommandOutcomeUnknown`](https://pkg.go.dev/go.escarcelle.dev/arrapi#ErrCommandOutcomeUnknown) say whether the server may have run a failed command; each one's doc comment lists the failures that give it. If the `Transport` of a client of your own is not an `*http.Transport`, a command counts as not sent only when yours sends through `httpclient.WitnessSend`.
 - A redirect answer is an `*arrapi.StatusError` with its 3xx code. Sonarr answers 307 to a URL that lacks its base path, so a command through such a URL fails while reads follow the redirect.
 - An argument a command refuses, such as a series id below 1 or an empty id list, returns an error before any request, the detection included.
 
@@ -200,14 +200,14 @@ When the proxy refuses that tunnel, the error holds httpclient's `*ProxyConnectE
 
 Every request carries the `X-Api-Key` header and a `User-Agent` that names arrapi. Go forwards `X-Api-Key` across a redirect, because `net/http` withholds only the headers it treats as sensitive, such as `Authorization` and `Cookie`. So every read, through the default client or your own, follows a redirect only to the same origin, the same scheme, host and port:
 
-- A redirect to another host or another port is refused, so the key never reaches another origin. The error reads `arrapi: <path> redirect to another address refused`, and the `Origin` of the [`*arrapi.RedirectRefusedError`](https://pkg.go.dev/github.com/cplieger/arrapi/v4#RedirectRefusedError) names that address. The text leaves it out, because the server chose it.
+- A redirect to another host or another port is refused, so the key never reaches another origin. The error reads `arrapi: <path> redirect to another address refused`, and the `Origin` of the [`*arrapi.RedirectRefusedError`](https://pkg.go.dev/go.escarcelle.dev/arrapi#RedirectRefusedError) names that address. The text leaves it out, because the server chose it.
 - A redirect from `http` to `https` on the same host is refused too. The error says to change the URL to `https` and to check its port, and its `URL` field holds the URL to configure, base path included, for example `https://sonarr.example:8989/sonarr`.
 - A redirect from `https` to `http` is refused, so a redirect never moves the key off an encrypted connection. An `http` base URL sends it unencrypted from the first request.
 - At most 5 redirects are followed. The 6th fails with `arrapi: <path> stopped after 5 redirects`.
 
 Every refusal by these rules is an `*arrapi.RedirectRefusedError` you can match with `errors.As`. Its `Reason` is `arrapi.RedirectOtherOrigin`, `arrapi.RedirectHTTPSUpgrade` or `arrapi.RedirectTooMany`. A scheme is part of an origin, so the refused downgrade from `https` to `http` reads as `arrapi.RedirectOtherOrigin`.
 
-Its fields are described at [`RedirectRefusedError`](https://pkg.go.dev/github.com/cplieger/arrapi/v4#RedirectRefusedError). A hop your `CheckRedirect` refuses ends the call with arrapi's request error, through which `errors.Is` and `errors.As` can reach yours; the key redaction under [Errors](#errors), and the removal of a `*url.Error` your error wraps, can hide it. A `CheckRedirect` that returns `http.ErrUseLastResponse` makes the redirect the answer, read as an error answer.
+Its fields are described at [`RedirectRefusedError`](https://pkg.go.dev/go.escarcelle.dev/arrapi#RedirectRefusedError). A hop your `CheckRedirect` refuses ends the call with arrapi's request error, through which `errors.Is` and `errors.As` can reach yours; the key redaction under [Errors](#errors), and the removal of a `*url.Error` your error wraps, can hide it. A `CheckRedirect` that returns `http.ErrUseLastResponse` makes the redirect the answer, read as an error answer.
 
 A read follows a redirect a reverse proxy writes without `X-Application-Version` when the rules above allow it, and judges the answer at its target. A refused redirect is returned at once.
 
@@ -265,15 +265,15 @@ The reasons inside the error types have words too: `UnsupportedReason`, `CheckRe
 
 ### What each error holds
 
-When arrapi reports a failure answer's HTTP status, the error holds an [`*arrapi.StatusError`](https://pkg.go.dev/github.com/cplieger/arrapi/v4#StatusError), alone or inside another arrapi error; its doc comments say what it renders and matches. Its [`IsTransient`](https://pkg.go.dev/github.com/cplieger/arrapi/v4#StatusError.IsTransient) reports false for a 429, which a read still retries ([Retries](#retries)).
+When arrapi reports a failure answer's HTTP status, the error holds an [`*arrapi.StatusError`](https://pkg.go.dev/go.escarcelle.dev/arrapi#StatusError), alone or inside another arrapi error; its doc comments say what it renders and matches. Its [`IsTransient`](https://pkg.go.dev/go.escarcelle.dev/arrapi#StatusError.IsTransient) reports false for a 429, which a read still retries ([Retries](#retries)).
 
 A by-ID read such as `SeriesByID` returns `(zero, false, nil)` for a 404 that carries the detected version. A 404 without the header can be a proxy's page, so it is a 404 `*StatusError` with `Attributed` false.
 
-A version change is an [`*arrapi.ServerChangedError`](https://pkg.go.dev/github.com/cplieger/arrapi/v4#ServerChangedError) ([How arrapi uses `X-Application-Version`](#how-arrapi-uses-x-application-version)).
+A version change is an [`*arrapi.ServerChangedError`](https://pkg.go.dev/go.escarcelle.dev/arrapi#ServerChangedError) ([How arrapi uses `X-Application-Version`](#how-arrapi-uses-x-application-version)).
 
 arrapi adds `arrapi.ErrCommandNotSent` and `arrapi.ErrCommandOutcomeUnknown` only to a command's attempt ([Commands](#commands)); an error your own transport returns can carry its own.
 
-A data answer that does not decode returns an [`*arrapi.DecodeError`](https://pkg.go.dev/github.com/cplieger/arrapi/v4#DecodeError), whose doc comments describe what it holds. Its text names the byte and the place, as in `arrapi: decode /api/v3/history/since: wrong type at byte 46 in [0].data.guid: want string, got number`. `Series` and `Movies` read the answer one item at a time, so there the text begins with the item, `list item 3:`, and the bytes count from that item. Where the JSON itself is broken, no item is named and the bytes count from the start of the answer. A list item without an ID of 1 or more is such an error too, and its text names the place in the list, as in `arrapi: decode /api/v3/movie: list item 17 has no id of 1 or more`. The first item is 0. A call you make with an ID below 1 fails before arrapi sends anything. Detection wraps a status answer that does not decode in an `*arrapi.UnsupportedAPIError`, and an `/api` answer that does not decode sends it to the status paths ([Detection](#detection)).
+A data answer that does not decode returns an [`*arrapi.DecodeError`](https://pkg.go.dev/go.escarcelle.dev/arrapi#DecodeError), whose doc comments describe what it holds. Its text names the byte and the place, as in `arrapi: decode /api/v3/history/since: wrong type at byte 46 in [0].data.guid: want string, got number`. `Series` and `Movies` read the answer one item at a time, so there the text begins with the item, `list item 3:`, and the bytes count from that item. Where the JSON itself is broken, no item is named and the bytes count from the start of the answer. A list item without an ID of 1 or more is such an error too, and its text names the place in the list, as in `arrapi: decode /api/v3/movie: list item 17 has no id of 1 or more`. The first item is 0. A call you make with an ID below 1 fails before arrapi sends anything. Detection wraps a status answer that does not decode in an `*arrapi.UnsupportedAPIError`, and an `/api` answer that does not decode sends it to the status paths ([Detection](#detection)).
 
 Every error is safe to log:
 

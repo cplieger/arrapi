@@ -3,7 +3,7 @@ package arrenum
 import (
 	"testing"
 
-	"github.com/cplieger/arrapi/v4"
+	"go.escarcelle.dev/arrapi"
 )
 
 func TestReleaseSource(t *testing.T) {

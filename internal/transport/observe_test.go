@@ -11,8 +11,8 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/cplieger/arrapi/v4"
-	"github.com/cplieger/arrapi/v4/internal/transport"
+	"go.escarcelle.dev/arrapi"
+	"go.escarcelle.dev/arrapi/internal/transport"
 )
 
 func redirectTo(code int, loc, v string) http.HandlerFunc {

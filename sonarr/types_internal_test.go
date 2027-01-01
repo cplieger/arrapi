@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/arrapi/v4"
+	"go.escarcelle.dev/arrapi"
 )
 
 // The codes are NzbDrone.Core/Tv/SeriesTypes.cs's members under STJson's camelCase

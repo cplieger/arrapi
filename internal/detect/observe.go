@@ -3,8 +3,8 @@ package detect
 import (
 	"time"
 
-	"github.com/cplieger/arrapi/v4/internal/transport"
 	"github.com/cplieger/go/httpclient/v2"
+	"go.escarcelle.dev/arrapi/internal/transport"
 )
 
 // observation is one arrapi call's state on its way to its httpclient.Observer: the

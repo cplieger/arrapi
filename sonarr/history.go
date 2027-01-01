@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/cplieger/arrapi/v4"
+	"go.escarcelle.dev/arrapi"
 )
 
 // EventType is a Sonarr history event, valued as Sonarr's EpisodeHistoryEventType.
