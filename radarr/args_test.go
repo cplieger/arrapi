@@ -24,6 +24,10 @@ func TestAMovieIDBelowOneSendsNothing(t *testing.T) {
 					t.Errorf("%s(%d) sent %q", name, id, got)
 				}
 			}
+			f := newFake().radarr(vRadarr)
+			if err := call(t.Context(), newClient(t, f), 1); errors.Is(err, errMovieID) || len(f.requests()) == 0 {
+				t.Errorf("%s(1) = %v after %q, want the first id asked for", name, err, f.requests())
+			}
 		})
 	}
 }

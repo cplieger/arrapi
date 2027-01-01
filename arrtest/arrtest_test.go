@@ -126,6 +126,8 @@ func TestLoadServesARecording(t *testing.T) {
 		{"path":"/api/v3/tag","file":"tag.json"},
 		{"path":"/cover","file":"cover.jpg","contentType":"image/jpeg"},
 		{"path":"/gone","status":404,"noVersion":true},
+		{"path":"/first","status":200},
+		{"path":"/last","status":599},
 		{"path":"/history","query":"date=*&kind=1","file":"tag.json"}
 	]`))
 	const json, v = "application/json; charset=utf-8", "4.0.20.3014"
@@ -140,6 +142,9 @@ func TestLoadServesARecording(t *testing.T) {
 		"/history?date=2026&kind=1":   {v, json, `[{"id":1,"label":"one"}]`, 200},
 		"/history?date=2026&kind=2":   {v, "", "", 404},
 		"/history?date=2026":          {v, "", "", 404},
+		"/history?until=2026&kind=1":  {v, "", "", 404},
+		"/first":                      {v, "", "", 200},
+		"/last":                       {v, "", "", 599},
 		"/nothing/recorded/for/this/": {v, "", "", 404},
 	} {
 		code, version, contentType, body := get(t, srv, target)

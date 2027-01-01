@@ -128,6 +128,7 @@ func TestIsJSONMediaType(t *testing.T) {
 		"Application/JSON":                true,
 		"application/problem+json":        true,
 		"application/PROBLEM+JSON":        true,
+		"azAZ09/azAZ09+json":              true,
 		"text/html":                       false,
 		"":                                false,
 		"application/jsonp":               false,
