@@ -193,6 +193,34 @@ func TestRedactionKeepsCauses(t *testing.T) {
 	}
 }
 
+// An error whose text holds the key keeps its errors.Is, and errors.As hands it out to nobody.
+func TestAnErrorThatRendersTheKeyIsNotHandedOut(t *testing.T) {
+	const key = "sentinel-key"
+	cause := spelled("refused for " + key)
+	err := internalClient(t, key).leaving(fmt.Errorf("arrapi: request /x: %w", cause))
+	if got, ok := errors.AsType[spelled](err); ok || got != "" {
+		t.Errorf("errors.As reached %q", got)
+	}
+	if !errors.Is(err, cause) {
+		t.Error("errors.Is no longer finds the cause")
+	}
+	if e := treeNodeRendering(err, key); e != nil {
+		t.Errorf("tree error %T renders the key", e)
+	}
+}
+
+type spelled string
+
+func (s spelled) Error() string { return string(s) }
+
+func TestTheKeyInTheLongFormOfAnErrorIsFound(t *testing.T) {
+	const key = "sentinel-key"
+	err := internalClient(t, key).leaving(fmt.Errorf("arrapi: request /x: %w", verbose{detail: key}))
+	if e := treeNodeRendering(err, key); e != nil {
+		t.Errorf("tree error %T renders the key", e)
+	}
+}
+
 // TestKeyWalkVisitsEachErrorOnce: each of a chain's operations reads the text below it
 // three times at most, for Error, for %+v and for the copy errors.As gives.
 func TestKeyWalkVisitsEachErrorOnce(t *testing.T) {

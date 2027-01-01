@@ -111,6 +111,13 @@ func TestOriginOf(t *testing.T) {
 	}
 }
 
+// docs/request-behavior.md names it. The tests below shorten it.
+func TestTheTimeForTheNextPieceOfABody(t *testing.T) {
+	if bodyStallTimeout != 30*time.Second {
+		t.Errorf("bodyStallTimeout = %v, want 30s", bodyStallTimeout)
+	}
+}
+
 // An answer that stops halfway ends its attempt long before the call's own time, and the
 // attempt is worth another.
 func TestAnAnswerThatStopsHalfway(t *testing.T) {
