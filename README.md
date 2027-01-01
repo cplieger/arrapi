@@ -6,7 +6,7 @@ This README may describe changes that are not released yet. For the newest stabl
 
 arrapi gives your Go code typed clients for Sonarr and Radarr. They read a media library with its history, queue and tags, queue rescans and searches, retry brief failures and detect which Sonarr API the server speaks.
 
-It replaces the `net/http` calls, response types, version checks and retry loop you would write around a Sonarr or Radarr instance. It depends on [httpclient/v2](https://github.com/cplieger/go/tree/main/httpclient) for redirect policy and backoff and on [textsafe](https://github.com/cplieger/go/tree/main/core/textsafe) for log-safe error text, both from the same author. It is licensed under Apache-2.0.
+It replaces the `net/http` calls, response types, version checks and retry loop you would write around a Sonarr or Radarr instance. It depends on [httpclient/v2](https://github.com/cplieger/go/tree/main/httpclient) for redirect policy and backoff and on [textsafe](https://github.com/cplieger/go/tree/dev/core/textsafe) for log-safe error text, both from the same author. It is licensed under Apache-2.0.
 
 ## Why use it
 
