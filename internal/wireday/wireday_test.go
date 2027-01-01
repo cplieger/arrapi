@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/arrapi/v4/internal/wireday"
+	"go.escarcelle.dev/arrapi/internal/wireday"
 )
 
 func TestDay(t *testing.T) {

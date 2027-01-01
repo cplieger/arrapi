@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/cplieger/arrapi/v4"
+	"go.escarcelle.dev/arrapi"
 )
 
 func TestKindOf(t *testing.T) {

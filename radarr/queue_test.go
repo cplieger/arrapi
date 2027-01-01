@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/arrapi/v4"
+	"go.escarcelle.dev/arrapi"
 )
 
 // queueBody is one GET /api/v3/queue/details answer: a downloading item with two

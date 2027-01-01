@@ -8,8 +8,8 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/go/core/masked"
+	"go.escarcelle.dev/arrapi"
 )
 
 func checkVia(t *testing.T, f *fake, base string, key masked.Secret) error {

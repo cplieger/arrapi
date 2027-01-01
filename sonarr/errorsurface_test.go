@@ -9,8 +9,8 @@ import (
 	"testing"
 	"unicode"
 
-	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/go/httpclient/v2"
+	"go.escarcelle.dev/arrapi"
 )
 
 const httpclientPath = "github.com/cplieger/go/httpclient/v2"

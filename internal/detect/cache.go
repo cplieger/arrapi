@@ -4,7 +4,7 @@ import (
 	"context"
 	"sync"
 
-	"github.com/cplieger/arrapi/v4/internal/transport"
+	"go.escarcelle.dev/arrapi/internal/transport"
 )
 
 // cache shares detection runs among concurrent callers, lazy and forced. A void run

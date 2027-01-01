@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/arrapi/v4/internal/detect"
-	"github.com/cplieger/arrapi/v4/internal/specdrift"
-	"github.com/cplieger/arrapi/v4/internal/transport"
-	"github.com/cplieger/arrapi/v4/internal/wireday"
+	"go.escarcelle.dev/arrapi/internal/detect"
+	"go.escarcelle.dev/arrapi/internal/specdrift"
+	"go.escarcelle.dev/arrapi/internal/transport"
+	"go.escarcelle.dev/arrapi/internal/wireday"
 )
 
 var (

@@ -13,9 +13,9 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/cplieger/arrapi/v4"
-	"github.com/cplieger/arrapi/v4/internal/transport"
 	"github.com/cplieger/go/httpclient/v2"
+	"go.escarcelle.dev/arrapi"
+	"go.escarcelle.dev/arrapi/internal/transport"
 )
 
 // watcher records what the calls under test reported, in order.

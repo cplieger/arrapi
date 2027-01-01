@@ -17,9 +17,9 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/cplieger/arrapi/v4"
-	"github.com/cplieger/arrapi/v4/arrtest"
 	"github.com/cplieger/go/core/masked"
+	"go.escarcelle.dev/arrapi"
+	"go.escarcelle.dev/arrapi/arrtest"
 )
 
 // A proxy that restarts takes the connection and closes it before the TLS handshake ends.

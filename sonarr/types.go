@@ -3,7 +3,7 @@ package sonarr
 import (
 	"time"
 
-	"github.com/cplieger/arrapi/v4"
+	"go.escarcelle.dev/arrapi"
 )
 
 // Features describes the engine the detection behind this Info selected. A later call can

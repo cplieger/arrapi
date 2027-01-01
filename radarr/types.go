@@ -3,7 +3,7 @@ package radarr
 import (
 	"time"
 
-	"github.com/cplieger/arrapi/v4"
+	"go.escarcelle.dev/arrapi"
 )
 
 // Movie is a movie in the server's library.

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/arrapi/v4/internal/coverfile"
+	"go.escarcelle.dev/arrapi/internal/coverfile"
 )
 
 func TestValid(t *testing.T) {

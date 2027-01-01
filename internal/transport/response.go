@@ -11,11 +11,11 @@ import (
 	"reflect"
 	"strings"
 
-	"github.com/cplieger/arrapi/v4"
-	"github.com/cplieger/arrapi/v4/internal/grabfail"
 	"github.com/cplieger/go/core/jsonx"
 	"github.com/cplieger/go/core/textsafe"
 	"github.com/cplieger/go/httpclient/v2"
+	"go.escarcelle.dev/arrapi"
+	"go.escarcelle.dev/arrapi/internal/grabfail"
 )
 
 // The body bounds. Every body is read through one of them, a file read's caller-given

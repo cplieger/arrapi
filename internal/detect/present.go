@@ -3,7 +3,7 @@ package detect
 import (
 	"encoding/json"
 
-	"github.com/cplieger/arrapi/v4/internal/transport"
+	"go.escarcelle.dev/arrapi/internal/transport"
 )
 
 // maxDeprecated bounds the /api "deprecated" tokens a detection keeps.

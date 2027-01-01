@@ -18,9 +18,9 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/go/core/jsonx"
 	"github.com/cplieger/go/core/masked"
+	"go.escarcelle.dev/arrapi"
 )
 
 func TestNewMakesNoRequest(t *testing.T) {

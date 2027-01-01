@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/go/core/masked"
 	"github.com/cplieger/go/core/textsafe"
+	"go.escarcelle.dev/arrapi"
 )
 
 // FuzzRedactionLeavesNoKey: whatever a server answers, with or without an echo of an

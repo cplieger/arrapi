@@ -1,6 +1,6 @@
 # arrapi
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/arrapi/v4.svg)](https://pkg.go.dev/github.com/cplieger/arrapi/v4) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/arrapi)](https://github.com/cplieger/arrapi/blob/main/go.mod) [![Mutation](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/cplieger/arrapi/badges/mutation.json)](https://github.com/cplieger/arrapi/issues?q=label%3Agremlins-tracker)
+[![Go Reference](https://pkg.go.dev/badge/go.escarcelle.dev/arrapi.svg)](https://pkg.go.dev/go.escarcelle.dev/arrapi) [![Go version](https://img.shields.io/github/go-mod/go-version/escarcelle/arrapi)](https://github.com/escarcelle/arrapi/blob/dev/go.mod) [![Mutation](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/escarcelle/arrapi/badges/mutation.json)](https://github.com/escarcelle/arrapi/issues?q=is%3Aissue+%22Changes+that+no+test+notices%22)
 
 arrapi gives your Go code typed clients for Sonarr and Radarr. They read a media library with its history, queue and tags, queue rescans and searches, retry brief failures and detect which Sonarr API the server speaks.
 
@@ -22,7 +22,7 @@ Consider [golift/starr](https://github.com/golift/starr) if you need to edit med
 ## Install
 
 ```sh
-go get github.com/cplieger/arrapi/v4@latest
+go get go.escarcelle.dev/arrapi@latest
 ```
 
 [Upgrading](docs/migrating.md) says what a caller moving from v3 to v4, or from one dev release to the next, must act on. Read it before you move a pin.
@@ -37,8 +37,8 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/cplieger/arrapi/v4"
-	"github.com/cplieger/arrapi/v4/sonarr"
+	"go.escarcelle.dev/arrapi"
+	"go.escarcelle.dev/arrapi/sonarr"
 	"github.com/cplieger/go/core/masked"
 )
 
@@ -93,7 +93,7 @@ The `radarr` package has the same shape: `radarr.New`, `Info`, `Movies` and so o
 - The options are `WithHTTPClient`, `WithProxy`, `WithMaxAttempts`, `WithBaseDelay`, `WithTimeout`, `WithLogger`, `WithLoggedErrorText` and `WithObserver`, in each package. A nil option is ignored, so a slice built by conditional appends needs no filtering.
 - Errors are `*arrapi.StatusError`, `*arrapi.ResponseTooLargeError`, `*arrapi.DecodeError`, `*arrapi.RedirectRefusedError`, `*arrapi.UnsupportedAPIError` with a reason and a fix, `*arrapi.ServerChangedError`, `*arrapi.CheckError`, `*arrapi.GrabError`, and `arrapi.ErrCommandNotSent` or `arrapi.ErrCommandOutcomeUnknown` on a command whose outcome the server did not confirm.
 
-The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/arrapi/v4). [Data types](docs/data-model.md) covers the normalized types, episode orders, audio languages, history, the command list, the queue and release searches.
+The full reference is on [pkg.go.dev](https://pkg.go.dev/go.escarcelle.dev/arrapi). [Data types](docs/data-model.md) covers the normalized types, episode orders, audio languages, history, the command list, the queue and release searches.
 
 ## Version detection
 

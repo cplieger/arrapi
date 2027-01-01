@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/cplieger/arrapi/v4/internal/transport"
+	"go.escarcelle.dev/arrapi/internal/transport"
 )
 
 // The HTTP/2 frame types, flags and error codes frameServer uses (RFC 9113 6 and 7).

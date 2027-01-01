@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/cplieger/arrapi/v4/internal/arrenum"
+	"go.escarcelle.dev/arrapi/internal/arrenum"
 )
 
 // FuzzCommandStatusToken feeds each input as a command's status: the value's JSON kind

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/arrapi/v4/internal/joinedmedia"
+	"go.escarcelle.dev/arrapi/internal/joinedmedia"
 )
 
 // FuzzLanguages joins two fuzzed halves with "/" and checks the result against

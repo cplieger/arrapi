@@ -18,7 +18,7 @@ import (
 
 const (
 	headerAPIKey = "X-Api-Key" //nolint:gosec // G101: an HTTP header name, not a credential
-	userAgent    = "arrapi (+https://github.com/cplieger/arrapi)"
+	userAgent    = "arrapi (+https://github.com/escarcelle/arrapi)"
 )
 
 // Client sends arrapi's requests to one server. It is safe for concurrent use; its

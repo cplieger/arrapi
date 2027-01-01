@@ -7,9 +7,9 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/go/core/masked"
 	"github.com/cplieger/go/core/textsafe"
+	"go.escarcelle.dev/arrapi"
 )
 
 func internalClient(t *testing.T, key string) *Client {

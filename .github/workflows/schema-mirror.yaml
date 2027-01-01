@@ -1,5 +1,4 @@
-# Repo-local workflow (not synced from cplieger/ci; arrapi is the only repo
-# with a schema-drift guard). Maintains the machine-managed `schema-mirror`
+# Maintains the machine-managed `schema-mirror`
 # branch: last-known-good copies of the three OpenAPI documents arrapi's
 # drift tests read (internal/specdrift), used only when their live upstream
 # fetch fails (a raw.githubusercontent outage, an upstream file move, a
@@ -15,7 +14,7 @@
 #
 # The drift tests still fetch upstream first on every run, so the mirror adds
 # no detection latency; it only removes the hard network gate. Nothing lands
-# on main: no bump PRs, no releases, nothing Renovate-tracked.
+# on dev: no bump PRs, no releases, nothing Renovate-tracked.
 name: Schema mirror
 
 on:
@@ -67,7 +66,7 @@ jobs:
             fi
             curl --fail --silent --show-error --location \
               --retry 3 --retry-delay 2 --max-time 60 --max-filesize 16777216 \
-              --user-agent 'arrapi-schema-mirror (+https://github.com/cplieger/arrapi)' \
+              --user-agent 'arrapi-schema-mirror (+https://github.com/escarcelle/arrapi)' \
               --output "docs/$1" "https://raw.githubusercontent.com/$2/${sha}/$4"
             jq -e '(.paths | length > 0) and (.components.schemas | length > 0)' \
               "docs/$1" >/dev/null \
@@ -84,7 +83,7 @@ jobs:
           # Sonarr's LICENSE.md is the same license in Markdown.
           curl --fail --silent --show-error --location \
             --retry 3 --retry-delay 2 --max-time 60 --max-filesize 1048576 \
-            --user-agent 'arrapi-schema-mirror (+https://github.com/cplieger/arrapi)' \
+            --user-agent 'arrapi-schema-mirror (+https://github.com/escarcelle/arrapi)' \
             --output docs/LICENSE "https://raw.githubusercontent.com/Radarr/Radarr/${sha}/LICENSE"
 
       - name: Push to schema-mirror on change
@@ -124,7 +123,7 @@ jobs:
             "Machine-managed last-known-good copies of the OpenAPI documents arrapi's" \
             'drift tests read: Sonarr v4 (API v3) from Sonarr v4-develop, Sonarr v5' \
             '(API v5) from Sonarr develop, and Radarr (API v3) from Radarr develop.' \
-            'The Schema mirror workflow (.github/workflows/schema-mirror.yaml on main)' \
+            'The Schema mirror workflow (.github/workflows/schema-mirror.yaml)' \
             'refreshes them daily, and the drift tests fall back to them when their' \
             'live upstream fetch fails. One commit per upstream contract change: the' \
             'log of this branch is a changelog of upstream API evolution, and each' \

@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/go/httpclient/v2"
+	"go.escarcelle.dev/arrapi"
 )
 
 // Meta is what a probe's caller needs beyond the decoded body.

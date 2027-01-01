@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/arrapi/v4/arrtest"
-	"github.com/cplieger/arrapi/v4/sonarr"
 	"github.com/cplieger/go/core/masked"
+	"go.escarcelle.dev/arrapi/arrtest"
+	"go.escarcelle.dev/arrapi/sonarr"
 )
 
 // An app that sets its default logger after it built the client gets the records there.

@@ -9,10 +9,10 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/cplieger/arrapi/v4/internal/earlywrap"
-	"github.com/cplieger/arrapi/v4/radarr"
-	"github.com/cplieger/arrapi/v4/sonarr"
 	"github.com/cplieger/go/core/masked"
+	"go.escarcelle.dev/arrapi/internal/earlywrap"
+	"go.escarcelle.dev/arrapi/radarr"
+	"go.escarcelle.dev/arrapi/sonarr"
 )
 
 // TestNewAfterEarlierWrap: a program whose http.DefaultTransport was wrapped before

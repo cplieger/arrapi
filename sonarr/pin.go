@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/cplieger/arrapi/v4"
-	"github.com/cplieger/arrapi/v4/internal/transport"
+	"go.escarcelle.dev/arrapi"
+	"go.escarcelle.dev/arrapi/internal/transport"
 )
 
 // Pin runs a fresh detection, each request under WithMaxAttempts and WithBaseDelay and

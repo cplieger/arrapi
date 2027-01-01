@@ -5,11 +5,11 @@ import (
 	"slices"
 	"time"
 
-	"github.com/cplieger/arrapi/v4"
-	"github.com/cplieger/arrapi/v4/internal/detect"
-	"github.com/cplieger/arrapi/v4/internal/sincedate"
-	"github.com/cplieger/arrapi/v4/internal/transport"
 	"github.com/cplieger/go/core/masked"
+	"go.escarcelle.dev/arrapi"
+	"go.escarcelle.dev/arrapi/internal/detect"
+	"go.escarcelle.dev/arrapi/internal/sincedate"
+	"go.escarcelle.dev/arrapi/internal/transport"
 )
 
 // Client reads one Sonarr server. It is safe for concurrent use.

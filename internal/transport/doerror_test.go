@@ -10,8 +10,8 @@ import (
 	"testing"
 	"testing/iotest"
 
-	"github.com/cplieger/arrapi/v4/internal/transport"
 	"github.com/cplieger/go/core/textsafe"
+	"go.escarcelle.dev/arrapi/internal/transport"
 )
 
 func TestTransportErrorCarriesNoURL(t *testing.T) {

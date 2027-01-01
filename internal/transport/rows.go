@@ -8,8 +8,8 @@ import (
 	"net/http"
 	"reflect"
 
-	"github.com/cplieger/arrapi/v4"
 	"github.com/cplieger/go/core/jsonx"
+	"go.escarcelle.dev/arrapi"
 )
 
 // readRows reads a list answer row by row and gives each row's JSON to a.row, so the

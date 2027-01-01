@@ -5,8 +5,8 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/cplieger/arrapi/v4/internal/noanswer"
 	"github.com/cplieger/go/httpclient/v2"
+	"go.escarcelle.dev/arrapi/internal/noanswer"
 )
 
 // ErrorKind is the class of a failed call: what the caller can do about it.
