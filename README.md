@@ -2,6 +2,8 @@
 
 [![Go Reference](https://pkg.go.dev/badge/go.escarcelle.dev/arrapi.svg)](https://pkg.go.dev/go.escarcelle.dev/arrapi) [![Go version](https://img.shields.io/github/go-mod/go-version/escarcelle/arrapi)](https://github.com/escarcelle/arrapi/blob/dev/go.mod) [![Mutation](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/escarcelle/arrapi/badges/mutation.json)](https://github.com/escarcelle/arrapi/issues?q=is%3Aissue+%22Changes+that+no+test+notices%22)
 
+This README may describe changes that are not released yet. For the newest stable release, follow the [README on the `main` branch](https://github.com/escarcelle/arrapi/blob/main/README.md).
+
 arrapi gives your Go code typed clients for Sonarr and Radarr. They read a media library with its history, queue and tags, queue rescans and searches, retry brief failures and detect which Sonarr API the server speaks.
 
 It replaces the `net/http` calls, response types, version checks and retry loop you would write around a Sonarr or Radarr instance. It depends on [httpclient/v2](https://github.com/cplieger/go/tree/main/httpclient) for redirect policy and backoff and on [textsafe](https://github.com/cplieger/go/tree/main/core/textsafe) for log-safe error text, both from the same author. It is licensed under Apache-2.0.
@@ -25,7 +27,7 @@ Consider [golift/starr](https://github.com/golift/starr) if you need to edit med
 go get go.escarcelle.dev/arrapi@latest
 ```
 
-[Upgrading](docs/migrating.md) says what a caller moving from v3 to v4, or from one dev release to the next, must act on. Read it before you move a pin.
+[Upgrading](docs/migrating.md) says what you have to change when you move to a newer version, the new name of the module first. Read it before you move a pin.
 
 ## Usage
 
