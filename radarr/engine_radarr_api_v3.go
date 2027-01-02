@@ -267,10 +267,10 @@ const radarrFlagsAll = FlagFreeleech | FlagHalfleech | FlagDoubleUpload | FlagPT
 	FlagInternal | FlagAHDInternal | FlagScene | FlagFreeleech75 | FlagFreeleech25 | FlagAHDUserRelease | FlagNuked
 
 func (f *radarrIndexerFlags) UnmarshalJSON(b []byte) error {
-	switch c := b[0]; {
-	case c == 'n':
+	switch b[0] {
+	case 'n':
 		return nil
-	case c == '[':
+	case '[':
 		var entries []json.RawMessage
 		if err := json.Unmarshal(b, &entries); err != nil {
 			return err
