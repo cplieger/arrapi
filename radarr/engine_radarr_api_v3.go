@@ -284,14 +284,13 @@ func (f *radarrIndexerFlags) UnmarshalJSON(b []byte) error {
 		}
 		*f = radarrIndexerFlags(v)
 		return nil
-	case c == '-', c >= '0' && c <= '9':
-		var n uint32
-		if json.Unmarshal(b, &n) == nil {
-			*f = radarrIndexerFlags(IndexerFlags(n) & radarrFlagsAll)
-			return nil
-		}
 	}
-	return errors.New("neither flag names nor their sum")
+	var n uint32
+	if json.Unmarshal(b, &n) != nil {
+		return errors.New("neither flag names nor their sum")
+	}
+	*f = radarrIndexerFlags(IndexerFlags(n) & radarrFlagsAll)
+	return nil
 }
 
 func (w *radarrRelease) release() Release {
